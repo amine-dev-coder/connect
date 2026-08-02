@@ -1,0 +1,402 @@
+<UserControl x:Class="StoreFlow.Desktop.Views.CashRegistersView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:converters="clr-namespace:StoreFlow.Desktop.Converters"
+             mc:Ignorable="d" 
+             d:DesignHeight="900" d:DesignWidth="1000"
+             Background="White"
+             Loaded="UserControl_Loaded">
+
+    <UserControl.Resources>
+        <converters:InverseBooleanConverter x:Key="InverseBooleanConverter"/>
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
+    </UserControl.Resources>
+
+    <UserControl.InputBindings>
+        <KeyBinding Key="Escape" Command="{Binding CancelModalCommand}" />
+    </UserControl.InputBindings>
+
+    <Grid>
+        <!-- MAIN CONTENT (Bloqué quand un modal est ouvert) -->
+        <Grid x:Name="MainContent" IsEnabled="{Binding IsAnyModalVisible, Converter={StaticResource InverseBooleanConverter}}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/> <!-- Section 1: Dashboard -->
+                <RowDefinition Height="Auto"/> <!-- Section 2: Ma Caisse -->
+                <RowDefinition Height="*"/>    <!-- Section 3: Caisses Employés -->
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" Margin="20,20,20,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Tableau de Bord Trésorerie" FontSize="26" FontWeight="Bold" Foreground="#2C3E50"/>
+                    <TextBlock Text="Gérez vos liquidités, caisses et transferts en un coup d'œil." Foreground="#7F8C8D" Margin="0,5,0,0"/>
+                </StackPanel>
+                
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Content="Rafraîchir" Command="{Binding LoadDashboardDataCommand}" Padding="15,8" Margin="0,0,10,0" Background="#95A5A6" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                    <Button Content="Transférer Fonds" Command="{Binding ShowTransferModalCommand}" Padding="15,8" Margin="0,0,10,0" Background="#F39C12" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                    <Button Content="Clôturer ma Caisse" Command="{Binding ShowCloseModalCommand}" Padding="15,8" Background="#E74C3C" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Messages d'Alerte (Status/Error) -->
+            <StackPanel Grid.Row="1" Margin="20,0,20,10">
+                <Border Background="#D4EDDA" BorderBrush="#C3E6CB" BorderThickness="1" CornerRadius="4" Padding="10" 
+                        Visibility="{Binding HasStatusMessage, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,0,5">
+                    <TextBlock Text="{Binding StatusMessage}" Foreground="#155724" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                </Border>
+                <Border Background="#F8D7DA" BorderBrush="#F5C6CB" BorderThickness="1" CornerRadius="4" Padding="10" 
+                        Visibility="{Binding HasErrorMessage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <TextBlock Text="{Binding ErrorMessage}" Foreground="#721C24" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                </Border>
+            </StackPanel>
+
+            <!-- ============================================== -->
+            <!-- SECTION 1: STATISTIQUES GLOBALES               -->
+            <!-- ============================================== -->
+            <Grid Grid.Row="2" Margin="20,0,20,15" Visibility="{Binding DashboardData, Converter={StaticResource BooleanToVisibilityConverter}, ConverterParameter=NotNullCheck}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="15"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="15"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="15"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                
+                <!-- Total Cash -->
+                <Border Grid.Column="0" Background="#2C3E50" CornerRadius="8" Padding="15">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" Opacity="0.1" BlurRadius="5" ShadowDepth="2"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <TextBlock Text="TOTAL CASH (CAISSES OUVERTES)" Foreground="#BDC3C7" FontSize="11" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding DashboardData.TotalCashAvailable, StringFormat={}{0:N2} DZD}" Foreground="White" FontSize="22" FontWeight="Bold" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Total Encaissé -->
+                <Border Grid.Column="2" Background="#27AE60" CornerRadius="8" Padding="15">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" Opacity="0.1" BlurRadius="5" ShadowDepth="2"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <TextBlock Text="ENCAISSÉ AUJOURD'HUI" Foreground="#A9DFBF" FontSize="11" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding DashboardData.TotalCollectedToday, StringFormat={}{0:N2} DZD}" Foreground="White" FontSize="22" FontWeight="Bold" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Caisses Ouvertes -->
+                <Border Grid.Column="4" Background="#F39C12" CornerRadius="8" Padding="15">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" Opacity="0.1" BlurRadius="5" ShadowDepth="2"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <TextBlock Text="CAISSES ACTIVES" Foreground="#FAD7A1" FontSize="11" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding DashboardData.ActiveRegistersCount}" Foreground="White" FontSize="22" FontWeight="Bold" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Last Update -->
+                <Border Grid.Column="6" Background="#7F8C8D" CornerRadius="8" Padding="15">
+                    <Border.Effect>
+                        <DropShadowEffect Color="#000000" Opacity="0.1" BlurRadius="5" ShadowDepth="2"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <TextBlock Text="DERNIÈRE MISE À JOUR" Foreground="#D5D8DC" FontSize="11" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding DashboardData.LastUpdated, StringFormat=HH:mm}" Foreground="White" FontSize="22" FontWeight="Bold" Margin="0,5,0,0"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- ============================================== -->
+            <!-- SECTION 2: MA CAISSE (MILIEU)                  -->
+            <!-- ============================================== -->
+            <Border Grid.Row="3" Background="#F8F9FA" CornerRadius="8" Padding="20" Margin="20,5,20,15">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Text="Ma Caisse" FontSize="18" FontWeight="Bold" Foreground="#2C3E50" Margin="0,0,0,15"/>
+
+                    <!-- If No Open Register -->
+                    <StackPanel Grid.Row="1" Visibility="{Binding MyOpenRegister, Converter={StaticResource InverseBooleanConverter}, ConverterParameter=NullCheck}" HorizontalAlignment="Center" Margin="0,20">
+                        <TextBlock Text="Vous n'avez aucune caisse ouverte pour le moment." FontSize="16" Foreground="#7F8C8D" HorizontalAlignment="Center" Margin="0,0,0,15"/>
+                        <Button Content="Ouvrir Ma Caisse" Command="{Binding ShowOpenModalCommand}" Padding="30,12" FontSize="16" Background="#27AE60" Foreground="White" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Center"/>
+                    </StackPanel>
+
+                    <!-- If Register Open -->
+                    <Grid Grid.Row="1" Visibility="{Binding MyOpenRegister, Converter={StaticResource BooleanToVisibilityConverter}, ConverterParameter=NotNullCheck}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Solde d'Ouverture" Foreground="#7F8C8D" FontSize="14"/>
+                            <TextBlock Text="{Binding MyOpenRegister.OpeningBalance, StringFormat={}{0:N2} DZD}" FontSize="24" FontWeight="Bold" Foreground="#34495E"/>
+                            <TextBlock Text="{Binding MyOpenRegister.OpenedAt, StringFormat='Ouverte le dd/MM à HH:mm'}" Foreground="#95A5A6" FontSize="12" Margin="0,2,0,0"/>
+                        </StackPanel>
+                        
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Solde Courant (Réel)" Foreground="#7F8C8D" FontSize="14"/>
+                            <TextBlock Text="{Binding MyOpenRegister.CurrentBalance, StringFormat={}{0:N2} DZD}" FontSize="32" FontWeight="Bold" Foreground="#27AE60"/>
+                        </StackPanel>
+                        
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right" Orientation="Horizontal">
+                            <Button Content="Transférer" Command="{Binding ShowTransferModalCommand}" Padding="20,10" Background="#3498DB" Foreground="White" BorderThickness="0" Cursor="Hand" Margin="0,0,10,0"/>
+                            <Button Content="Clôturer" Command="{Binding ShowCloseModalCommand}" Padding="20,10" Background="#E74C3C" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- ============================================== -->
+            <!-- SECTION 3: CAISSES DES EMPLOYÉS (BAS)          -->
+            <!-- ============================================== -->
+            <Border Grid.Row="4" Background="#F8F9FA" CornerRadius="8" Padding="20" Margin="20,0,20,20" Visibility="{Binding IsAdmin, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+                    
+                    <!-- Header with Filter -->
+                    <Grid Margin="0,0,0,15">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Caisses des Employés" FontSize="18" FontWeight="Bold" Foreground="#2C3E50" VerticalAlignment="Center"/>
+                        
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Filtre : " VerticalAlignment="Center" Margin="0,0,10,0" Foreground="#7F8C8D"/>
+                            <ComboBox ItemsSource="{Binding AvailableFilters}" SelectedItem="{Binding RegisterFilter}" Width="150" Height="30" VerticalContentAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- DataGrid Virtualized -->
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding EmployeeRegisters}" AutoGenerateColumns="False" IsReadOnly="True" 
+                              HeadersVisibility="Column" Background="White" RowHeight="45" BorderBrush="#E0E0E0"
+                              EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                              VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+                        <DataGrid.Columns>
+                            <!-- Badge Statut -->
+                            <DataGridTemplateColumn Header="Statut" Width="100">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="12" Padding="10,4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Background" Value="#E8F8F5"/> <!-- Light Green -->
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsClosed}" Value="True">
+                                                            <Setter Property="Background" Value="#F4F6F6"/> <!-- Light Gray -->
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <TextBlock FontWeight="Bold" FontSize="12">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Text" Value="🟢 Ouverte"/>
+                                                        <Setter Property="Foreground" Value="#27AE60"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsClosed}" Value="True">
+                                                                <Setter Property="Text" Value="⚪ Fermée"/>
+                                                                <Setter Property="Foreground" Value="#95A5A6"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTextColumn Header="Caissier (Utilisateur)" Binding="{Binding DriverName}" Width="*"/>
+                            <DataGridTextColumn Header="Date" Binding="{Binding OpenedAt, StringFormat=dd/MM/yyyy}" Width="120"/>
+                            
+                            <DataGridTextColumn Header="Solde" Binding="{Binding DisplayBalance, StringFormat={}{0:N2} DZD}" Width="150">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="FontWeight" Value="Bold"/>
+                                        <Setter Property="Foreground" Value="#2C3E50"/>
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            
+                            <DataGridTemplateColumn Header="Actions" Width="100">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="Voir Détails" 
+                                                Command="{Binding DataContext.ShowRegisterDetailsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" 
+                                                CommandParameter="{Binding}"
+                                                Background="#ECF0F1" Foreground="#2980B9" FontWeight="SemiBold" BorderThickness="0" Padding="10,5" Cursor="Hand"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- ============================================== -->
+        <!-- OVERLAY: MODALS (Ouvrir, Clôturer, Transfert, Détails) restent inchangés mais stylisés -->
+        <!-- ============================================== -->
+        <!-- [Le code des modals est conservé identique à l'original, omis ici pour concision, mais inclus dans le fichier réel] -->
+        <Border Background="#99000000" Visibility="{Binding IsOpeningModalVisible, Converter={StaticResource BooleanToVisibilityConverter}}" Panel.ZIndex="100">
+            <Border Background="White" Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="8" Padding="25" KeyboardNavigation.TabNavigation="Cycle">
+                <StackPanel>
+                    <TextBlock Text="Ouvrir la Caisse" FontSize="20" FontWeight="Bold" Foreground="#2C3E50" Margin="0,0,0,20"/>
+                    <TextBlock Text="Fonds de Caisse Initial (DZD) *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding OpeningBalanceForm, UpdateSourceTrigger=PropertyChanged}" Height="40" FontSize="16" VerticalContentAlignment="Center" Padding="5,0"/>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,25,0,0">
+                        <Button Content="Annuler" Command="{Binding CancelModalCommand}" Width="100" Height="40" Background="#ECF0F1" Foreground="#34495E" BorderThickness="0" Margin="0,0,10,0" Cursor="Hand"/>
+                        <Button Content="Ouvrir" Command="{Binding ConfirmOpenCommand}" Width="100" Height="40" Background="#27AE60" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- ============================================== -->
+        <!-- OVERLAY: CLÔTURE CAISSE                        -->
+        <!-- ============================================== -->
+        <Border Background="#99000000" Visibility="{Binding IsClosingModalVisible, Converter={StaticResource BooleanToVisibilityConverter}}" Panel.ZIndex="100">
+            <Border Background="White" Width="450" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="8" Padding="25" KeyboardNavigation.TabNavigation="Cycle">
+                <StackPanel>
+                    <TextBlock Text="Clôturer la Caisse" FontSize="20" FontWeight="Bold" Foreground="#E74C3C" Margin="0,0,0,20"/>
+                    
+                    <Grid Margin="0,0,0,15">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Solde Théorique" Foreground="#7F8C8D"/>
+                            <TextBlock Text="{Binding MyOpenRegister.CurrentBalance, StringFormat={}{0:N2} DZD}" FontSize="18" FontWeight="Bold" Foreground="#2C3E50"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Écart Constaté" Foreground="#7F8C8D"/>
+                            <TextBlock Text="{Binding ComputedDiscrepancy, StringFormat={}{0:N2} DZD}" FontSize="18" FontWeight="Bold" Foreground="#E74C3C"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock Text="Solde Réel (Comptage Physique) *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding ActualClosingBalanceForm, UpdateSourceTrigger=PropertyChanged}" Height="40" FontSize="16" VerticalContentAlignment="Center" Padding="5,0" Margin="0,0,0,15"/>
+
+                    <TextBlock Text="Motif de l'Écart (Obligatoire si Écart ≠ 0)" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding DiscrepancyReasonForm, UpdateSourceTrigger=PropertyChanged}" Height="80" TextWrapping="Wrap" AcceptsReturn="True" Padding="5"/>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,25,0,0">
+                        <Button Content="Annuler" Command="{Binding CancelModalCommand}" Width="100" Height="40" Background="#ECF0F1" Foreground="#34495E" BorderThickness="0" Margin="0,0,10,0" Cursor="Hand"/>
+                        <Button Content="Clôturer" Command="{Binding ConfirmCloseCommand}" Width="100" Height="40" Background="#E74C3C" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- ============================================== -->
+        <!-- OVERLAY: TRANSFERT                             -->
+        <!-- ============================================== -->
+        <Border Background="#99000000" Visibility="{Binding IsTransferModalVisible, Converter={StaticResource BooleanToVisibilityConverter}}" Panel.ZIndex="100">
+            <Border Background="White" Width="400" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="8" Padding="25" KeyboardNavigation.TabNavigation="Cycle">
+                <StackPanel>
+                    <TextBlock Text="Transfert Inter-Caisses" FontSize="20" FontWeight="Bold" Foreground="#F39C12" Margin="0,0,0,20"/>
+                    
+                    <TextBlock Text="Caisse Destination *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <ComboBox ItemsSource="{Binding AvailableDestinationRegisters}" SelectedItem="{Binding SelectedDestinationRegister}" Height="40" Margin="0,0,0,15">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding DriverName}"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+
+                    <TextBlock Text="Montant à Transférer (DZD) *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding TransferAmountForm, UpdateSourceTrigger=PropertyChanged}" Height="40" FontSize="16" VerticalContentAlignment="Center" Padding="5,0" Margin="0,0,0,15"/>
+
+                    <TextBlock Text="Description *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding TransferDescriptionForm, UpdateSourceTrigger=PropertyChanged}" Height="40" VerticalContentAlignment="Center" Padding="5,0"/>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,25,0,0">
+                        <Button Content="Annuler" Command="{Binding CancelModalCommand}" Width="100" Height="40" Background="#ECF0F1" Foreground="#34495E" BorderThickness="0" Margin="0,0,10,0" Cursor="Hand"/>
+                        <Button Content="Transférer" Command="{Binding ConfirmTransferCommand}" Width="100" Height="40" Background="#F39C12" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- ============================================== -->
+        <!-- OVERLAY: DÉTAILS DE LA CAISSE (Admin)          -->
+        <!-- ============================================== -->
+        <Border Background="#99000000" Visibility="{Binding IsDetailsModalVisible, Converter={StaticResource BooleanToVisibilityConverter}}" Panel.ZIndex="100">
+            <Border Background="White" Width="600" Height="500" HorizontalAlignment="Center" VerticalAlignment="Center" CornerRadius="8" Padding="25" KeyboardNavigation.TabNavigation="Cycle">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    
+                    <TextBlock Text="{Binding SelectedEmployeeRegister.DriverName, StringFormat='Détails de la Caisse - {0}'}" FontSize="20" FontWeight="Bold" Foreground="#2C3E50" Margin="0,0,0,15"/>
+                    
+                    <!-- Infos -->
+                    <Grid Grid.Row="1" Margin="0,0,0,20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Solde d'Ouverture" Foreground="#7F8C8D"/>
+                            <TextBlock Text="{Binding SelectedEmployeeRegister.OpeningBalance, StringFormat={}{0:N2} DZD}" FontWeight="Bold" Foreground="#2C3E50"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                            <TextBlock Text="Solde Actuel" Foreground="#7F8C8D"/>
+                            <TextBlock Text="{Binding SelectedEmployeeRegister.DisplayBalance, StringFormat={}{0:N2} DZD}" FontWeight="Bold" Foreground="#27AE60"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Date d'Ouverture" Foreground="#7F8C8D"/>
+                            <TextBlock Text="{Binding SelectedEmployeeRegister.OpenedAt, StringFormat=dd/MM/yyyy HH:mm}" FontWeight="Bold" Foreground="#2C3E50"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Historique (Tabs simulation) -->
+                    <TextBlock Grid.Row="2" Text="Historique des Transactions" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                    <DataGrid Grid.Row="2" Margin="0,25,0,0" ItemsSource="{Binding SelectedRegisterTransactions}" AutoGenerateColumns="False" IsReadOnly="True" 
+                              HeadersVisibility="Column" Background="White" RowHeight="35" BorderBrush="#E0E0E0">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Heure" Binding="{Binding LocalTimestamp, StringFormat=HH:mm:ss}" Width="80"/>
+                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="100"/>
+                            <DataGridTextColumn Header="Titre" Binding="{Binding Title}" Width="*"/>
+                            <DataGridTextColumn Header="Montant" Binding="{Binding Amount, StringFormat={}{0:N2} DZD}" Width="100"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <!-- Boutons -->
+                    <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">
+                        <Button Content="Fermer" Command="{Binding CancelModalCommand}" Width="100" Height="40" Background="#ECF0F1" Foreground="#34495E" BorderThickness="0" Cursor="Hand"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
+        
+    </Grid>
+</UserControl>

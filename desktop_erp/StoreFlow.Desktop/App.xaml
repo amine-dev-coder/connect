@@ -1,0 +1,115 @@
+<Application x:Class="StoreFlow.Desktop.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:viewModels="clr-namespace:StoreFlow.Desktop.ViewModels"
+             xmlns:Views="clr-namespace:StoreFlow.Desktop.Views">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="pack://application:,,,/Resources/Styles/AppStyles.xaml"/>
+            </ResourceDictionary.MergedDictionaries>
+            
+            <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
+
+            <!-- View Mapping -->
+            <DataTemplate DataType="{x:Type viewModels:DashboardViewModel}">
+                <Views:DashboardView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:CustomersViewModel}">
+                <Views:CustomersView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:ProductsViewModel}">
+                <Views:ProductsView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:SuppliersViewModel}">
+                <Views:SuppliersView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:TransactionsViewModel}">
+                <Views:TransactionsView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:VentesHistoriqueViewModel}">
+                <Views:VentesHistoriqueView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:AchatsHistoriqueViewModel}">
+                <Views:AchatsHistoriqueView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:CollectionRemindersViewModel}">
+                <Views:CollectionRemindersView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:SalesViewModel}">
+                <Views:SalesView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:PurchasesViewModel}">
+                <Views:PurchasesView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type viewModels:DevisViewModel}">
+                <Views:DevisView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type viewModels:DevisDetailViewModel}">
+                <Views:DevisDetailView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type viewModels:PaymentListViewModel}">
+                <Views:PaymentListView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:BonsDeCommandeViewModel}">
+                <Views:BonsDeCommandeView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type viewModels:BonsDeCommandeDetailViewModel}">
+                <Views:BonsDeCommandeDetailView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:JournalPEViewModel}">
+                <Views:JournalPEView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:CreatePreOrderViewModel}">
+                <Views:CreatePreOrderView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:CompanySettingsViewModel}">
+                <Views:CompanySettingsView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:AvoirsViewModel}">
+                <Views:AvoirsView/>
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type viewModels:DebtsViewModel}">
+                <Views:DebtsView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:CreateAvoirViewModel}">
+                <Views:CreateAvoirView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:ExpensesViewModel}">
+                <Views:ExpensesView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:CashRegistersViewModel}">
+                <Views:CashRegistersView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:InventoryViewModel}">
+                <Views:InventoryView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:FinancialReportViewModel}">
+                <Views:FinancialReportView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:AnalyticsViewModel}">
+                <Views:AnalyticsView/>
+            </DataTemplate>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

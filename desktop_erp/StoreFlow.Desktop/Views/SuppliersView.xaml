@@ -1,0 +1,1373 @@
+<UserControl x:Class="StoreFlow.Desktop.Views.SuppliersView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             xmlns:viewModels="clr-namespace:StoreFlow.Desktop.ViewModels"
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1100"
+             Background="#F9FAFB">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </UserControl.Resources>
+    
+    <Grid>
+        <!-- Main Content -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="350"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT PANEL: Supplier List -->
+            <Border Grid.Column="0" Background="White" BorderBrush="#E5E7EB" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Header -->
+                    <StackPanel Grid.Row="0" Margin="20">
+                        <TextBlock Text="Fournisseurs" FontSize="24" FontWeight="Bold" Foreground="#111827"/>
+                        <TextBlock Text="{Binding Suppliers.Count, StringFormat='{}Liste des fournisseurs ({0})'}" Foreground="#6B7280" Margin="0,5,0,0"/>
+                    </StackPanel>
+
+                    <!-- Search and Actions -->
+                    <StackPanel Grid.Row="1" Margin="20,0,20,10">
+                        <Border Background="#F3F4F6" CornerRadius="8" Padding="10,5" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="🔍" VerticalAlignment="Center" Foreground="#6B7280" Margin="0,0,10,0"/>
+                                <TextBox Grid.Column="1" 
+                                         Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                         Background="Transparent" BorderThickness="0" 
+                                         VerticalAlignment="Center"
+                                         Tag="Rechercher un fournisseur...">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Enter" Command="{Binding SearchCommand}"/>
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                            </Grid>
+                        </Border>
+                        
+                        <Button Content="+ Ajouter un Fournisseur" 
+                                Command="{Binding AddSupplierCommand}"
+                                Background="#2563EB" Foreground="White"
+                                FontWeight="SemiBold"
+                                Padding="0,10"
+                                BorderThickness="0">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="8"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Financial Summary Card -->
+                    <Border Margin="20,0,20,10" Height="80" Background="White" CornerRadius="8" Padding="15" BorderThickness="1" BorderBrush="#E5E7EB">
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Total des dettes fournisseurs" Foreground="#6B7280" FontSize="12" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding TotalBalance, StringFormat='{}{0:N2} DA'}" FontSize="16" FontWeight="Bold" Margin="0,5,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="#EF4444"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding TotalBalance}" Value="0">
+                                                <Setter Property="Foreground" Value="#10B981"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ListBox with Virtualization -->
+                    <ListBox Grid.Row="3" 
+                             ItemsSource="{Binding Suppliers}" 
+                             SelectedItem="{Binding SelectedSupplier}"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             Background="Transparent" BorderThickness="0"
+                             Margin="10,0">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0"/>
+                                <Setter Property="Margin" Value="10,5"/>
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="Bd" Background="{TemplateBinding Background}" 
+                                                    CornerRadius="8" Padding="15">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#EFF6FF"/>
+                                                    <!-- Slight blue border for selected -->
+                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="#3B82F6"/>
+                                                    <Setter TargetName="Bd" Property="BorderThickness" Value="1"/>
+                                                </Trigger>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="Bd" Property="Background" Value="#F9FAFB"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- Avatar -->
+                                    <Border Width="40" Height="40" CornerRadius="20" Background="#DBEAFE" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" 
+                                                   Foreground="#1D4ED8" FontWeight="Bold"/>
+                                    </Border>
+
+                                    <!-- Name and Email -->
+                                    <StackPanel Grid.Column="1" Margin="15,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding Email}" FontSize="12" Foreground="#6B7280" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+
+                                    <!-- Debt Status -->
+                                    <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                        <TextBlock x:Name="DebtText" Text="{Binding TotalDebt, StringFormat='{}{0:N2} DA'}" 
+                                                   FontWeight="Bold" FontSize="14" HorizontalAlignment="Right" Foreground="#EF4444"/>
+                                    </StackPanel>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding TotalDebt}" Value="0">
+                                        <Setter TargetName="DebtText" Property="Foreground" Value="#10B981"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding TotalDebt}" Value="{x:Null}">
+                                        <Setter TargetName="DebtText" Property="Foreground" Value="#10B981"/>
+                                        <Setter TargetName="DebtText" Property="Text" Value="0.00 DA"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+            </Border>
+
+            <!-- RIGHT PANEL: Supplier Details -->
+            <Border Grid.Column="1" Background="#F9FAFB">
+                <Grid Margin="30">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Top Bar Actions -->
+                    <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,20">
+                        <!-- Status message -->
+                        <TextBlock Text="{Binding StatusMessage}" Foreground="#10B981" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,15,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding StatusMessage}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <!-- Refresh Button -->
+                        <Button Content="🔄 Actualiser" Command="{Binding RefreshDataCommand}" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" 
+                                Padding="15,8" Margin="0,0,10,0" Foreground="#374151" FontWeight="SemiBold">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+
+                        <!-- Collection Reminders Button -->
+                        <Button Command="{Binding OpenCollectionRemindersCommand}" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" 
+                                Padding="15,8" Margin="0,0,10,0" Cursor="Hand">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </Button.Resources>
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="🔔 Rappels de paiement" Foreground="#374151" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <Border Background="#EF4444" CornerRadius="10" Padding="6,2" MinWidth="20">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding PendingRemindersCount}" Value="0">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                    <TextBlock Text="{Binding PendingRemindersCount}" Foreground="White" FontSize="11" FontWeight="Bold" HorizontalAlignment="Center"/>
+                                </Border>
+                            </StackPanel>
+                        </Button>
+
+                        <!-- Import Button -->
+                        <Button Content="📥 Import" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" 
+                                Padding="15,8" Margin="0,0,10,0" Foreground="#374151" FontWeight="SemiBold">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+
+                        <!-- Export Button -->
+                        <Button Content="📤 Export" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" 
+                                Padding="15,8" Foreground="#374151" FontWeight="SemiBold">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+                    </StackPanel>
+
+                    <!-- Content when a customer is selected -->
+                    <Grid Grid.Row="1" Grid.RowSpan="2">
+                        <Grid.Style>
+                            <Style TargetType="Grid">
+                                <Setter Property="Visibility" Value="Visible"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedSupplier}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
+
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <!-- Header Info -->
+                        <Grid Grid.Row="0" Margin="0,0,0,30">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Border Width="60" Height="60" CornerRadius="30" Background="#DBEAFE" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SelectedSupplier.Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" 
+                                           Foreground="#1D4ED8" FontWeight="Bold" FontSize="20"/>
+                            </Border>
+
+                            <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SelectedSupplier.Name}" FontSize="28" FontWeight="Bold" Foreground="#111827"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                    <TextBlock Text="📝 Note fournisseur :" Foreground="#6B7280" FontSize="14"/>
+                                    <TextBlock Text="{Binding SelectedSupplier.NoteFournisseur, TargetNullValue='-'}" Foreground="#374151" FontSize="14" FontWeight="SemiBold" Margin="5,0,0,0"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
+                                <Button Content="Modifier" Command="{Binding EditSupplierCommand}" CommandParameter="{Binding SelectedSupplier}"
+                                        Background="White" BorderBrush="#E5E7EB" BorderThickness="1" Padding="15,8" Margin="0,0,10,0"/>
+                                <Button Content="Supprimer" Command="{Binding DeleteSupplierCommand}" CommandParameter="{Binding SelectedSupplier}"
+                                        Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1" Foreground="#DC2626" Padding="15,8"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Tabs Area -->
+                        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
+                            <TabControl.Resources>
+                                <Style TargetType="TabItem">
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="TabItem">
+                                                <Border Name="Border" BorderThickness="0,0,0,2" BorderBrush="Transparent" Padding="10,5" Margin="0,0,20,0">
+                                                    <ContentPresenter x:Name="ContentSite"
+                                                                    VerticalAlignment="Center"
+                                                                    HorizontalAlignment="Center"
+                                                                    ContentSource="Header"
+                                                                    Margin="10,2"/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter TargetName="Border" Property="BorderBrush" Value="#2563EB" />
+                                                        <Setter Property="Foreground" Value="#2563EB" />
+                                                        <Setter Property="FontWeight" Value="SemiBold" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="False">
+                                                        <Setter Property="Foreground" Value="#6B7280" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </TabControl.Resources>
+
+                            <!-- Profile Tab -->
+                            <TabItem Header="Profil">
+                                <Grid Margin="0,20,0,0">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Supplier Information Card -->
+                                    <Border Grid.Row="0" Background="White" CornerRadius="12" Padding="25" Margin="0,0,0,20"
+                                            BorderBrush="#E5E7EB" BorderThickness="1">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+
+                                            <TextBlock Text="Informations du fournisseur" FontWeight="SemiBold" FontSize="16" Foreground="#111827" 
+                                                       Grid.ColumnSpan="2" Margin="0,0,0,20"/>
+
+                                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,20,0">
+                                                <TextBlock Text="Nom de contact" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
+                                                <TextBlock Text="{Binding SelectedSupplier.ContactName, TargetNullValue='-'}" Foreground="#111827" FontSize="14" FontWeight="Medium" Margin="0,0,0,20"/>
+
+                                                <TextBlock Text="Numéro de téléphone" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
+                                                <TextBlock Text="{Binding SelectedSupplier.Phone}" Foreground="#111827" FontSize="14" FontWeight="Medium" Margin="0,0,0,20"/>
+                                                
+                                                <TextBlock Text="Adresse" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
+                                                <TextBlock Text="{Binding SelectedSupplier.Address}" Foreground="#111827" FontSize="14" FontWeight="Medium" TextWrapping="Wrap"/>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="1" Grid.Column="1">
+                                                <TextBlock Text="Adresse email" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
+                                                <TextBlock Text="{Binding SelectedSupplier.Email}" Foreground="#111827" FontSize="14" FontWeight="Medium" Margin="0,0,0,20"/>
+                                                
+                                                <TextBlock Text="Registre commercial (RC)" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
+                                                <TextBlock Text="{Binding SelectedSupplier.RC, TargetNullValue='-'}" Foreground="#111827" FontSize="14" FontWeight="Medium" Margin="0,0,0,20"/>
+
+                                                <TextBlock Text="NIF" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
+                                                <TextBlock Text="{Binding SelectedSupplier.NIF, TargetNullValue='-'}" Foreground="#111827" FontSize="14" FontWeight="Medium"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Statistics Cards -->
+                                    <UniformGrid Grid.Row="1" Columns="2" Rows="2" VerticalAlignment="Top">
+                                        <!-- Total Purchases -->
+                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="0,0,10,10" BorderBrush="#E5E7EB" BorderThickness="1">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                                    <TextBlock Text="💰" FontSize="18" Margin="0,0,10,0"/>
+                                                    <TextBlock Text="Total des achats" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding SelectedSupplier.TotalPurchasesAmount, StringFormat='{}{0:N2} DA'}" 
+                                                           FontSize="24" FontWeight="Bold" Foreground="#111827"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Number of Purchases -->
+                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="10,0,0,10" BorderBrush="#E5E7EB" BorderThickness="1">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                                    <TextBlock Text="🛒" FontSize="18" Margin="0,0,10,0"/>
+                                                    <TextBlock Text="Nombre d'achats" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding SelectedSupplier.PurchaseCount}" 
+                                                           FontSize="24" FontWeight="Bold" Foreground="#111827"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- First Purchase -->
+                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="0,10,10,0" BorderBrush="#E5E7EB" BorderThickness="1">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                                    <TextBlock Text="📅" FontSize="18" Margin="0,0,10,0"/>
+                                                    <TextBlock Text="Premier achat" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding SelectedSupplier.FirstPurchase, StringFormat='{}{0:dd/MM/yyyy}', TargetNullValue='-'}" 
+                                                           FontSize="18" FontWeight="SemiBold" Foreground="#111827"/>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Last Purchase -->
+                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="10,10,0,0" BorderBrush="#E5E7EB" BorderThickness="1">
+                                            <StackPanel>
+                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
+                                                    <TextBlock Text="🕒" FontSize="18" Margin="0,0,10,0"/>
+                                                    <TextBlock Text="Dernier achat" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                                <TextBlock Text="{Binding SelectedSupplier.LastPurchase, StringFormat='{}{0:dd/MM/yyyy}', TargetNullValue='-'}" 
+                                                           FontSize="18" FontWeight="SemiBold" Foreground="#111827"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </UniformGrid>
+                                </Grid>
+                            </TabItem>
+
+                            <TabItem Header="Solde">
+                                <Grid Margin="20">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Balance Card -->
+                                    <Border Background="White" CornerRadius="12" Padding="25" BorderBrush="#E5E7EB" BorderThickness="1" Margin="0,0,0,20">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                                                <TextBlock Text="Dette actuelle" FontSize="14" Foreground="#6B7280" FontWeight="SemiBold"/>
+                                                <TextBlock Text="{Binding SelectedSupplier.TotalDebt, StringFormat='{}{0:N2} DA', TargetNullValue='0.00 DA'}" FontSize="32" FontWeight="Bold" Margin="0,5,0,0">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#EF4444"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding SelectedSupplier.TotalDebt}" Value="0">
+                                                                    <Setter Property="Foreground" Value="#10B981"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" 
+                                                    Command="{Binding OpenPaymentOverlayCommand}"
+                                                    Background="#10B981" Foreground="White" 
+                                                    Padding="20,12" BorderThickness="0" 
+                                                    FontWeight="SemiBold" FontSize="14"
+                                                    VerticalAlignment="Center" Cursor="Hand">
+                                                <Button.Resources>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="CornerRadius" Value="8"/>
+                                                    </Style>
+                                                </Button.Resources>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="💵" FontSize="16" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="Enregistrer un paiement" VerticalAlignment="Center"/>
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Title -->
+                                    <TextBlock Grid.Row="1" Text="Historique des encaissements" FontSize="16" FontWeight="Bold" Foreground="#111827" Margin="0,0,0,15"/>
+
+                                    <!-- Payments DataGrid -->
+                                    <DataGrid Grid.Row="2" 
+                                              ItemsSource="{Binding SupplierPayments}" 
+                                              AutoGenerateColumns="False" 
+                                              IsReadOnly="True" 
+                                              HeadersVisibility="Column"
+                                              GridLinesVisibility="Horizontal"
+                                              HorizontalGridLinesBrush="#F3F4F6"
+                                              VerticalGridLinesBrush="Transparent"
+                                              BorderThickness="1"
+                                              BorderBrush="#E5E7EB"
+                                              Background="White"
+                                              RowHeight="50"
+                                              ColumnHeaderHeight="40">
+                                        
+                                        <!-- Modern Column Headers Style inside DataGrid -->
+                                        <DataGrid.ColumnHeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader">
+                                                <Setter Property="Background" Value="#F9FAFB"/>
+                                                <Setter Property="Foreground" Value="#6B7280"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                <Setter Property="Padding" Value="10,0"/>
+                                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                                <Setter Property="BorderBrush" Value="#E5E7EB"/>
+                                            </Style>
+                                        </DataGrid.ColumnHeaderStyle>
+
+                                        <!-- Row Style for Padding -->
+                                        <DataGrid.RowStyle>
+                                            <Style TargetType="DataGridRow">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="BorderThickness" Value="0"/>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="#F9FAFB"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter Property="Background" Value="#EFF6FF"/>
+                                                        <Setter Property="Foreground" Value="#111827"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.RowStyle>
+
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                            
+                                            <DataGridTextColumn Header="Montant Payé" Binding="{Binding TotalAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#10B981"/>
+                                                        <Setter Property="FontWeight" Value="Bold"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Mode de paiement" Binding="{Binding PaymentMethod}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Dette Avant" Binding="{Binding DebtBefore, StringFormat='{}{0:N2} DA'}" Width="*">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Dette Après" Binding="{Binding DebtAfter, StringFormat='{}{0:N2} DA'}" Width="*">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="Historique des transactions">
+                                <Grid Margin="20">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Title -->
+                                    <TextBlock Text="Historique des transactions du fournisseur" FontSize="16" FontWeight="Bold" Foreground="#111827" Margin="0,0,0,15"/>
+
+                                    <!-- Sales DataGrid -->
+                                    <DataGrid Grid.Row="1" 
+                                              ItemsSource="{Binding SupplierTransactions}" 
+                                              AutoGenerateColumns="False" 
+                                              IsReadOnly="True" 
+                                              HeadersVisibility="Column"
+                                              GridLinesVisibility="Horizontal"
+                                              HorizontalGridLinesBrush="#F3F4F6"
+                                              VerticalGridLinesBrush="Transparent"
+                                              BorderThickness="1"
+                                              BorderBrush="#E5E7EB"
+                                              Background="White"
+                                              RowHeight="50"
+                                              ColumnHeaderHeight="40">
+                                        
+                                        <DataGrid.ColumnHeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader">
+                                                <Setter Property="Background" Value="#F9FAFB"/>
+                                                <Setter Property="Foreground" Value="#6B7280"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                <Setter Property="Padding" Value="10,0"/>
+                                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                                <Setter Property="BorderBrush" Value="#E5E7EB"/>
+                                            </Style>
+                                        </DataGrid.ColumnHeaderStyle>
+
+                                        <DataGrid.RowStyle>
+                                            <Style TargetType="DataGridRow">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="BorderThickness" Value="0"/>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="#F9FAFB"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter Property="Background" Value="#EFF6FF"/>
+                                                        <Setter Property="Foreground" Value="#111827"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.RowStyle>
+
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                            
+                                            <DataGridTextColumn Header="Type" Binding="{Binding Category}" Width="100">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Category}" Value="purchase">
+                                                                <Setter Property="Text" Value="Achat"/>
+                                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Category}" Value="purchase_return">
+                                                                <Setter Property="Text" Value="Retour"/>
+                                                                <Setter Property="Foreground" Value="#EF4444"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Category}" Value="supplier_payment">
+                                                                <Setter Property="Text" Value="Paiement"/>
+                                                                <Setter Property="Foreground" Value="#10B981"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Total" Binding="{Binding TotalAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="FontWeight" Value="Bold"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Category}" Value="purchase">
+                                                                <Setter Property="Foreground" Value="#111827"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Category}" Value="purchase_return">
+                                                                <Setter Property="Foreground" Value="#EF4444"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Category}" Value="supplier_payment">
+                                                                <Setter Property="Foreground" Value="#10B981"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Payé" Binding="{Binding AmountPaid, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#10B981"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Dette Avant" Binding="{Binding DebtBefore, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#6B7280"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Dette Après" Binding="{Binding DebtAfter, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#111827"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+                            <TabItem Header="Factures">
+                                <Grid Margin="20">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Title -->
+                                    <TextBlock Text="Factures du fournisseur" FontSize="16" FontWeight="Bold" Foreground="#111827" Margin="0,0,0,15"/>
+
+                                    <!-- Invoices DataGrid -->
+                                    <DataGrid Grid.Row="1" 
+                                              ItemsSource="{Binding SupplierInvoices}" 
+                                              AutoGenerateColumns="False" 
+                                              IsReadOnly="True" 
+                                              HeadersVisibility="Column"
+                                              GridLinesVisibility="Horizontal"
+                                              HorizontalGridLinesBrush="#F3F4F6"
+                                              VerticalGridLinesBrush="Transparent"
+                                              BorderThickness="1"
+                                              BorderBrush="#E5E7EB"
+                                              Background="White"
+                                              RowHeight="50"
+                                              ColumnHeaderHeight="40">
+                                        
+                                        <DataGrid.ColumnHeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader">
+                                                <Setter Property="Background" Value="#F9FAFB"/>
+                                                <Setter Property="Foreground" Value="#6B7280"/>
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                                <Setter Property="Padding" Value="10,0"/>
+                                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                                <Setter Property="BorderBrush" Value="#E5E7EB"/>
+                                            </Style>
+                                        </DataGrid.ColumnHeaderStyle>
+
+                                        <DataGrid.RowStyle>
+                                            <Style TargetType="DataGridRow">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="BorderThickness" Value="0"/>
+                                                <Style.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter Property="Background" Value="#F9FAFB"/>
+                                                    </Trigger>
+                                                    <Trigger Property="IsSelected" Value="True">
+                                                        <Setter Property="Background" Value="#EFF6FF"/>
+                                                        <Setter Property="Foreground" Value="#111827"/>
+                                                    </Trigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </DataGrid.RowStyle>
+
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="N° Facture" Binding="{Binding Id, StringFormat='{}#FAC-{0}'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        <Setter Property="Foreground" Value="#374151"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <!-- Visual Status for Payment -->
+                                            <DataGridTemplateColumn Header="Statut" Width="120">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Border CornerRadius="4" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="#FEE2E2"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding CalculatedStatus}" Value="Payée">
+                                                                            <Setter Property="Background" Value="#D1FAE5"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding CalculatedStatus}" Value="Partiellement payée">
+                                                                            <Setter Property="Background" Value="#FEF3C7"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding CalculatedStatus}" Value="Retour">
+                                                                            <Setter Property="Background" Value="#F3F4F6"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock FontWeight="SemiBold" FontSize="12">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Text" Value="{Binding CalculatedStatus}"/>
+                                                                        <Setter Property="Foreground" Value="#DC2626"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding CalculatedStatus}" Value="Payée">
+                                                                                <Setter Property="Foreground" Value="#059669"/>
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding CalculatedStatus}" Value="Partiellement payée">
+                                                                                <Setter Property="Foreground" Value="#D97706"/>
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding CalculatedStatus}" Value="Retour">
+                                                                                <Setter Property="Foreground" Value="#4B5563"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+
+                                            <DataGridTextColumn Header="Montant Total" Binding="{Binding TotalAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="FontWeight" Value="Bold"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Montant Payé" Binding="{Binding CalculatedPaidAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#10B981"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Reste à Payer" Binding="{Binding CalculatedRemainingAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#DC2626"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                            
+                                            <DataGridTextColumn Header="Remise" Binding="{Binding Discount, StringFormat='{}{0:N2} DA'}" Width="120">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#6B7280"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+
+                                            <DataGridTemplateColumn Header="Action" Width="200">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Button Content="👁️ Détails" 
+                                                                    Command="{Binding DataContext.ViewInvoiceDetailsCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    Background="Transparent" BorderThickness="0" Foreground="#2563EB" FontWeight="SemiBold" 
+                                                                    Margin="10,0" Cursor="Hand"/>
+                                                            
+                                                            <Button Content="💳 PE" 
+                                                                    Command="{Binding DataContext.OpenExclusivePaymentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                    CommandParameter="{Binding}"
+                                                                    ToolTip="Paiement Exclusif"
+                                                                    Background="Transparent" BorderThickness="0" Foreground="#10B981" FontWeight="SemiBold" 
+                                                                    Margin="10,0" Cursor="Hand"/>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </Grid>
+                            </TabItem>
+
+
+                        </TabControl>
+                    </Grid>
+
+                    <!-- Placeholder when no customer is selected -->
+                    <StackPanel Grid.Row="1" Grid.RowSpan="2" VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedSupplier}" Value="{x:Null}">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
+                        <TextBlock Text="👥" FontSize="48" HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                        <TextBlock Text="Sélectionnez un fournisseur pour voir les détails" Foreground="#9CA3AF" FontSize="16"/>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- INVOICE DETAILS OVERLAY -->
+        <Border Background="#99000000">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsInvoiceDetailsVisible}" Value="False">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Border Background="White" Width="800" MaxHeight="700" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Header -->
+                    <Border Grid.Row="0" Background="#F9FAFB" Padding="30,20" CornerRadius="12,12,0,0" BorderBrush="#E5E7EB" BorderThickness="0,0,0,1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            
+                            <StackPanel>
+                                <TextBlock Text="{Binding SelectedInvoice.Id, StringFormat='Facture #FAC-{0}'}" FontSize="24" FontWeight="Bold" Foreground="#111827"/>
+                                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                    <TextBlock Text="Date : " Foreground="#6B7280"/>
+                                    <TextBlock Text="{Binding SelectedInvoice.LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="  •  " Foreground="#D1D5DB"/>
+                                    <TextBlock Text="Vendeur : " Foreground="#6B7280"/>
+                                    <TextBlock Text="{Binding SelectedInvoice.DriverName, TargetNullValue='Administrateur'}" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Button Grid.Column="1" Content="✕" Command="{Binding CloseInvoiceDetailsCommand}" 
+                                    Background="Transparent" BorderThickness="0" Foreground="#9CA3AF" FontSize="20" FontWeight="Bold" 
+                                    VerticalAlignment="Top" HorizontalAlignment="Right" Cursor="Hand" Margin="0,-10,-10,0"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Items Table -->
+                    <DataGrid Grid.Row="1" Margin="30,20" ItemsSource="{Binding SelectedInvoiceItems}" AutoGenerateColumns="False" IsReadOnly="True" 
+                              HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F3F4F6" VerticalGridLinesBrush="Transparent"
+                              BorderThickness="1" BorderBrush="#E5E7EB" Background="White" RowHeight="45">
+                        
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#F9FAFB"/>
+                                <Setter Property="Foreground" Value="#6B7280"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Padding" Value="10,0"/>
+                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                <Setter Property="BorderBrush" Value="#E5E7EB"/>
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow">
+                                <Setter Property="Background" Value="White"/>
+                                <Setter Property="BorderThickness" Value="0"/>
+                            </Style>
+                        </DataGrid.RowStyle>
+
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Article" Binding="{Binding ProductName}" Width="*">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="10,0"/>
+                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Qté" Binding="{Binding Quantity}" Width="80">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="10,0"/>
+                                        <Setter Property="HorizontalAlignment" Value="Center"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Prix Unitaire" Binding="{Binding UnitPrice, StringFormat='{}{0:N2} DA'}" Width="150">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="10,0"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+
+                            <DataGridTextColumn Header="Sous-total" Binding="{Binding TotalPrice, StringFormat='{}{0:N2} DA'}" Width="150">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                        <Setter Property="Margin" Value="10,0"/>
+                                        <Setter Property="FontWeight" Value="Bold"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <!-- Financial Summary -->
+                    <Border Grid.Row="2" Background="#F9FAFB" Padding="30,20" BorderBrush="#E5E7EB" BorderThickness="0,1,0,0">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="1" Width="250">
+                                <!-- Remise -->
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="Remise :" Foreground="#6B7280" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="{Binding SelectedInvoice.Discount, StringFormat='{}{0:N2} DA'}" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                </Grid>
+                                
+                                <!-- Total -->
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="Total :" Foreground="#374151" FontWeight="Bold" FontSize="16" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="{Binding SelectedInvoice.TotalAmount, StringFormat='{}{0:N2} DA'}" Foreground="#111827" FontWeight="Bold" FontSize="16" HorizontalAlignment="Right"/>
+                                </Grid>
+                                
+                                <Rectangle Height="1" Fill="#E5E7EB" Margin="0,5,0,15"/>
+
+                                <!-- Montant Payé -->
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock Text="Montant payé :" Foreground="#6B7280" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="{Binding SelectedInvoice.CalculatedPaidAmount, StringFormat='{}{0:N2} DA'}" Foreground="#10B981" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                                </Grid>
+
+                                <!-- Reste à payer -->
+                                <Grid>
+                                    <TextBlock Text="Reste à payer :" Foreground="#6B7280" HorizontalAlignment="Left"/>
+                                    <TextBlock Text="{Binding SelectedInvoice.CalculatedRemainingAmount, StringFormat='{}{0:N2} DA'}" Foreground="#DC2626" FontWeight="Bold" HorizontalAlignment="Right"/>
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                    
+                    <!-- Footer -->
+                    <Border Grid.Row="3" Padding="20" Background="White" CornerRadius="0,0,12,12">
+                        <Button Content="Fermer" Command="{Binding CloseInvoiceDetailsCommand}" Background="#E5E7EB" Foreground="#374151" 
+                                Padding="30,10" BorderThickness="0" FontWeight="SemiBold" HorizontalAlignment="Right" Cursor="Hand">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+                    </Border>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Collection Reminders Overlay -->
+        <Border Panel.ZIndex="99">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsCollectionRemindersVisible}" Value="True">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <local:CollectionRemindersView DataContext="{Binding CollectionRemindersVM}" />
+        </Border>
+
+        <!-- Quick Add Supplier Overlay -->
+        <Border Panel.ZIndex="100" Visibility="{Binding QuickAddSupplierVM.IsOpen, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}">
+            <local:QuickAddSupplierView DataContext="{Binding QuickAddSupplierVM}" />
+        </Border>
+
+        <!-- PAYMENT OVERLAY -->
+        <Border Background="#99000000" Panel.ZIndex="100">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsPaymentOverlayVisible}" Value="False">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Border Background="White" Width="500" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="30">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <StackPanel Grid.Row="0" Margin="0,0,0,20">
+                        <TextBlock Text="Enregistrer un paiement" FontSize="20" FontWeight="Bold" Margin="0,0,0,10"/>
+                        <TextBlock Text="{Binding SelectedSupplier.TotalDebt, StringFormat='{}Dette actuelle: {0:N2} DA'}" FontSize="16" Foreground="#EF4444" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                        
+                        <TextBlock FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="{Binding NewDebt, StringFormat='{}Nouvelle dette estimée: {0:N2} DA'}"/>
+                                    <Setter Property="Foreground" Value="#EF4444"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsNewDebtCredit}" Value="True">
+                                            <Setter Property="Text" Value="{Binding NewDebt, StringFormat='{}Avance fournisseur: {0:N2} DA'}"/>
+                                            <Setter Property="Foreground" Value="#10B981"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding NewDebt}" Value="0">
+                                            <Setter Property="Foreground" Value="#10B981"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        
+                        <TextBlock Text="{Binding PaymentErrorMessage}" Foreground="#DC2626" FontWeight="SemiBold" TextWrapping="Wrap">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding PaymentErrorMessage}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding PaymentErrorMessage}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+
+                    <!-- Montant -->
+                    <StackPanel Grid.Row="1" Margin="0,0,0,15">
+                        <TextBlock Text="Montant du paiement (DA) *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <TextBox Text="{Binding PaymentAmount, UpdateSourceTrigger=PropertyChanged}" Padding="10" BorderBrush="#E5E7EB">
+                            <TextBox.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </TextBox.Resources>
+                        </TextBox>
+                    </StackPanel>
+
+                    <!-- Mode de paiement -->
+                    <StackPanel Grid.Row="2" Margin="0,0,0,15">
+                        <TextBlock Text="Mode de paiement *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <ComboBox ItemsSource="{Binding AvailablePaymentMethods}" SelectedItem="{Binding PaymentMethod}" Padding="10" BorderBrush="#E5E7EB">
+                            <ComboBox.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </ComboBox.Resources>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <!-- Date -->
+                    <StackPanel Grid.Row="3" Margin="0,0,0,15">
+                        <TextBlock Text="Date de paiement" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <DatePicker SelectedDate="{Binding PaymentDate}" Padding="10" BorderBrush="#E5E7EB">
+                            <DatePicker.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </DatePicker.Resources>
+                        </DatePicker>
+                    </StackPanel>
+
+                    <!-- Notes -->
+                    <StackPanel Grid.Row="4" Margin="0,0,0,25">
+                        <TextBlock Text="Notes (Optionnel)" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <TextBox Text="{Binding PaymentNotes}" Padding="10" BorderBrush="#E5E7EB" Height="60" TextWrapping="Wrap" AcceptsReturn="True">
+                            <TextBox.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </TextBox.Resources>
+                        </TextBox>
+                    </StackPanel>
+
+                    <!-- Actions -->
+                    <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="Annuler" Command="{Binding CancelPaymentCommand}" Background="Transparent" BorderThickness="0" Foreground="#6B7280" Margin="0,0,15,0" FontWeight="SemiBold"/>
+                        <Button Content="Enregistrer" Command="{Binding SavePaymentCommand}" Background="#10B981" Foreground="White" Padding="20,10" BorderThickness="0" FontWeight="SemiBold">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Exclusive Payment Overlay -->
+        <Border Background="#80000000" Visibility="{Binding IsExclusivePaymentVisible, Converter={StaticResource BoolToVis}}" Panel.ZIndex="100">
+            <Border Background="White" Width="500" CornerRadius="12" Padding="30" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="30" ShadowDepth="10" Opacity="0.3"/>
+                </Border.Effect>
+
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Header -->
+                    <StackPanel Grid.Row="0" Margin="0,0,0,20">
+                        <TextBlock Text="Paiement Exclusif (PE)" FontSize="22" FontWeight="Bold" Foreground="#1F2937"/>
+                        <TextBlock Text="Régler cette facture spécifique" Foreground="#6B7280" Margin="0,5,0,0"/>
+                        
+                        <TextBlock Text="{Binding ExclusivePaymentErrorMessage}" Foreground="#DC2626" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ExclusivePaymentErrorMessage}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ExclusivePaymentErrorMessage}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+
+                    <!-- Facture Info -->
+                    <Border Grid.Row="1" Background="#F3F4F6" CornerRadius="6" Padding="15" Margin="0,0,0,20">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Montant de la Facture :" Foreground="#4B5563" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SelectedInvoice.TotalAmount, StringFormat='{}{0:N2} DA'}" FontWeight="Bold"/>
+                            </Grid>
+                            
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Déjà payé :" Foreground="#10B981" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SelectedInvoice.CalculatedPaidAmount, StringFormat='{}{0:N2} DA'}" Foreground="#10B981" FontWeight="Bold"/>
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Reste à Payer :" Foreground="#DC2626" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SelectedInvoice.CalculatedRemainingAmount, StringFormat='{}{0:N2} DA'}" Foreground="#DC2626" FontWeight="Bold"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Montant -->
+                    <StackPanel Grid.Row="2" Margin="0,0,0,15">
+                        <TextBlock Text="Montant à Payer (DA) *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <TextBox Text="{Binding ExclusivePaymentAmount, UpdateSourceTrigger=PropertyChanged}" Padding="10" BorderBrush="#E5E7EB">
+                            <TextBox.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </TextBox.Resources>
+                        </TextBox>
+                    </StackPanel>
+
+                    <!-- Mode de paiement -->
+                    <StackPanel Grid.Row="3" Margin="0,0,0,25">
+                        <TextBlock Text="Méthode de Paiement *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                        <ComboBox ItemsSource="{Binding PaymentMethods}" SelectedItem="{Binding ExclusivePaymentMethod}" Padding="10" BorderBrush="#E5E7EB">
+                            <ComboBox.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </ComboBox.Resources>
+                        </ComboBox>
+                    </StackPanel>
+
+                    <!-- Actions -->
+                    <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button Content="Annuler" Command="{Binding CancelExclusivePaymentCommand}" Background="Transparent" BorderThickness="0" Foreground="#6B7280" Margin="0,0,15,0" FontWeight="SemiBold"/>
+                        <Button Content="Confirmer le Paiement" Command="{Binding ConfirmExclusivePaymentCommand}" Background="#10B981" Foreground="White" Padding="20,10" BorderThickness="0" FontWeight="SemiBold">
+                            <Button.Resources>
+                                <Style TargetType="Border">
+                                    <Setter Property="CornerRadius" Value="6"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Create PreOrder Overlay -->
+        <Border Panel.ZIndex="101" Visibility="{Binding IsCreatePreOrderVisible, Converter={StaticResource BoolToVis}}">
+            <local:CreatePreOrderView DataContext="{Binding CreatePreOrderVM}" />
+        </Border>
+
+        <!-- Loading Overlay -->
+        <Border Background="#88FFFFFF">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible"/>
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsLoading}" Value="False">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <StackPanel VerticalAlignment="Center">
+                <ProgressBar IsIndeterminate="True" Height="4" Width="200" HorizontalAlignment="Center"/>
+                <TextBlock Text="Chargement..." HorizontalAlignment="Center" Margin="0,10,0,0" FontWeight="SemiBold"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

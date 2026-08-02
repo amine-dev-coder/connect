@@ -1,0 +1,287 @@
+<UserControl x:Class="StoreFlow.Desktop.Views.BonsDeCommandeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1100"
+             Background="#F9FAFB">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </UserControl.Resources>
+
+    <Grid>
+        <!-- Main Content -->
+        <Grid Margin="20">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header Info -->
+            <StackPanel Grid.Row="0" Margin="0,0,0,20">
+                <TextBlock Text="Gestion des Bons de Commande (Fournisseurs)" FontSize="24" FontWeight="Bold" Foreground="#111827"/>
+                
+                <TextBlock Text="{Binding StatusMessage}" Foreground="#10B981" FontWeight="SemiBold" Margin="0,10,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Visible"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding StatusMessage}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding StatusMessage}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
+
+            <!-- Action Bar -->
+            <Grid Grid.Row="1" Margin="0,0,0,20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Background="White" CornerRadius="8" Padding="10,5" BorderBrush="#E5E7EB" BorderThickness="1" Width="300" HorizontalAlignment="Left">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="🔍" VerticalAlignment="Center" Foreground="#6B7280" Margin="0,0,10,0"/>
+                        <TextBox Grid.Column="1" 
+                                 Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                 Background="Transparent" BorderThickness="0" 
+                                 VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="Rechercher par ID ou nom..." Foreground="#9CA3AF" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Hidden"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SearchQuery}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding SearchQuery}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </Border>
+
+                <!-- Date Filter -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="0,0,10,0">
+                    <TextBlock Text="Date:" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold" Foreground="#374151"/>
+                    <ComboBox SelectedItem="{Binding SelectedDateFilter}" Width="130" Height="35" Margin="0,0,10,0" Background="White" BorderBrush="#E5E7EB">
+                        <System:String xmlns:System="clr-namespace:System;assembly=mscorlib">Tout</System:String>
+                        <System:String xmlns:System="clr-namespace:System;assembly=mscorlib">Aujourd'hui</System:String>
+                        <System:String xmlns:System="clr-namespace:System;assembly=mscorlib">Hier</System:String>
+                        <System:String xmlns:System="clr-namespace:System;assembly=mscorlib">Date spécifique</System:String>
+                    </ComboBox>
+                    
+                    <DatePicker SelectedDate="{Binding SpecificDateFilter}" Width="130" Height="35" Background="White" BorderBrush="#E5E7EB">
+                        <DatePicker.Style>
+                            <Style TargetType="DatePicker">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding SelectedDateFilter}" Value="Date spécifique">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </DatePicker.Style>
+                    </DatePicker>
+                </StackPanel>
+
+                <Button Grid.Column="3" Content="+ Nouveau Bon de Commande" Command="{Binding OpenCreateBonDeCommandeCommand}" 
+                        Background="#2563EB" Foreground="White" Padding="20,0" Height="35" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand">
+                    <Button.Resources>
+                        <Style TargetType="Border">
+                            <Setter Property="CornerRadius" Value="6"/>
+                        </Style>
+                    </Button.Resources>
+                </Button>
+            </Grid>
+
+            <!-- DataGrid -->
+            <Border Grid.Row="2" Background="White" CornerRadius="8" BorderBrush="#E5E7EB" BorderThickness="1">
+                <DataGrid ItemsSource="{Binding FilteredBonsDeCommande}" AutoGenerateColumns="False" 
+                          IsReadOnly="True" HeadersVisibility="Column" Background="Transparent" 
+                          BorderThickness="0" RowHeight="60"
+                          SelectedItem="{Binding SelectedBon}">
+                    <DataGrid.InputBindings>
+                        <MouseBinding Gesture="LeftDoubleClick" Command="{Binding OpenDetailCommand}" CommandParameter="{Binding SelectedBon}"/>
+                    </DataGrid.InputBindings>
+                    <DataGrid.Resources>
+                        <Style TargetType="DataGridColumnHeader">
+                            <Setter Property="Background" Value="#F9FAFB"/>
+                            <Setter Property="Foreground" Value="#6B7280"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter Property="Padding" Value="10,12"/>
+                            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                            <Setter Property="BorderBrush" Value="#E5E7EB"/>
+                        </Style>
+                        <Style TargetType="DataGridRow">
+                            <Setter Property="Background" Value="White"/>
+                            <Setter Property="BorderBrush" Value="#F3F4F6"/>
+                            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="#F9FAFB"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.Resources>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Date" Binding="{Binding CreatedAt, StringFormat='{}{0:dd/MM/yyyy}'}" Width="120">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="Margin" Value="10,0"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTextColumn Header="ID" Binding="{Binding ShortId}" Width="100">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="Margin" Value="10,0"/>
+                                    <Setter Property="Foreground" Value="#6B7280"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTextColumn Header="Fournisseur" Binding="{Binding PartyName}" Width="200">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="Margin" Value="10,0"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+                        
+                        <DataGridTemplateColumn Header="Statut" Width="150">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border CornerRadius="4" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0">
+                                        <Border.Style>
+                                            <Style TargetType="Border">
+                                                <Setter Property="Background" Value="#F3F4F6"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Status}" Value="Envoyé">
+                                                        <Setter Property="Background" Value="#DBEAFE"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="Confirmé">
+                                                        <Setter Property="Background" Value="#D1FAE5"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="Refusé">
+                                                        <Setter Property="Background" Value="#FEE2E2"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding Status}" Value="Converti">
+                                                        <Setter Property="Background" Value="#E0E7FF"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Border.Style>
+                                        <TextBlock FontWeight="SemiBold" FontSize="12">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Text" Value="{Binding Status}"/>
+                                                    <Setter Property="Foreground" Value="#4B5563"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Status}" Value="Envoyé">
+                                                            <Setter Property="Foreground" Value="#1D4ED8"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="Confirmé">
+                                                            <Setter Property="Foreground" Value="#059669"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="Refusé">
+                                                            <Setter Property="Foreground" Value="#DC2626"/>
+                                                        </DataTrigger>
+                                                        <DataTrigger Binding="{Binding Status}" Value="Converti">
+                                                            <Setter Property="Foreground" Value="#4338CA"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTextColumn Header="Montant" Binding="{Binding TotalAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="FontWeight" Value="Bold"/>
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="Margin" Value="10,0"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTextColumn Header="Date de validité" Binding="{Binding ValidUntil, StringFormat='{}{0:dd/MM/yyyy}'}" Width="150">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="Margin" Value="10,0"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+
+                    </DataGrid.Columns>
+                </DataGrid>
+            </Border>
+        </Grid>
+
+        <!-- ADD/EDIT OVERLAY -->
+        <Border Background="#99000000" Panel.ZIndex="99" Visibility="{Binding IsCreateOverlayVisible, Converter={StaticResource BoolToVis}}">
+            <Border Background="White" Width="900" Height="600" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ContentControl Content="{Binding CreatePreOrderVM}"/>
+            </Border>
+        </Border>
+
+        <!-- DETAIL OVERLAY -->
+        <Border Background="#99000000" Panel.ZIndex="100" Visibility="{Binding IsDetailOverlayVisible, Converter={StaticResource BoolToVis}}">
+            <Border Background="White" Width="950" Height="750" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ContentControl Content="{Binding BonsDeCommandeDetailVM}"/>
+            </Border>
+        </Border>
+
+        <!-- PAYMENT OVERLAY -->
+        <Border Background="#99000000" Panel.ZIndex="101" Visibility="{Binding IsPaymentOverlayVisible, Converter={StaticResource BoolToVis}}">
+            <Border Background="White" Width="800" Height="500" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center">
+                <ContentControl Content="{Binding PaymentListVM}"/>
+            </Border>
+        </Border>
+
+        <!-- Loading Overlay -->
+        <Border Background="#33000000" Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
+            <Border Background="White" Padding="20" CornerRadius="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="⏳" FontSize="20" Margin="0,0,10,0"/>
+                    <TextBlock Text="Chargement..." VerticalAlignment="Center" FontSize="16" FontWeight="SemiBold"/>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Quick Add Modal -->
+        <local:QuickAddSupplierView Panel.ZIndex="105" DataContext="{Binding QuickAddSupplierVM}" />
+
+    </Grid>
+</UserControl>

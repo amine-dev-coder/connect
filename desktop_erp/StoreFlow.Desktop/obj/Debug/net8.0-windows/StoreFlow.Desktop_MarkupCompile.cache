@@ -1,0 +1,20 @@
+﻿StoreFlow.Desktop
+
+
+winexe
+C#
+.cs
+D:\dev1\my app TEST\desktop_erp\StoreFlow.Desktop\obj\Debug\net8.0-windows\
+StoreFlow.Desktop
+none
+false
+TRACE;DEBUG;NET;NET8_0;NETCOREAPP
+D:\dev1\my app TEST\desktop_erp\StoreFlow.Desktop\App.xaml
+39205434460
+
+1351551053694
+2471743094732
+MainWindow.xaml;Resources\Styles\AppStyles.xaml;Resources\Styles\Colors.xaml;Resources\Styles\Typography.xaml;Views\AchatsHistoriqueView.xaml;Views\AnalyticsView.xaml;Views\AvoirsView.xaml;Views\BonsDeCommandeDetailView.xaml;Views\BonsDeCommandeView.xaml;Views\CashRegistersView.xaml;Views\CollectionRemindersView.xaml;Views\CompanySettingsView.xaml;Views\CreateAvoirView.xaml;Views\CreatePreOrderView.xaml;Views\CustomersView.xaml;Views\DashboardView.xaml;Views\DebtPaymentWindow.xaml;Views\DebtsView.xaml;Views\DevisDetailView.xaml;Views\DevisView.xaml;Views\ExpensesView.xaml;Views\FinancialReportView.xaml;Views\InventoryView.xaml;Views\JournalPEView.xaml;Views\LoginView.xaml;Views\MainView.xaml;Views\PaymentListView.xaml;Views\ProductsView.xaml;Views\PurchasesView.xaml;Views\QuickAddClientView.xaml;Views\QuickAddProductView.xaml;Views\QuickAddSupplierView.xaml;Views\SalesHistoryView.xaml;Views\SalesView.xaml;Views\StockAdjustmentWindow.xaml;Views\SuppliersView.xaml;Views\TransactionDetailsWindow.xaml;Views\TransactionsView.xaml;Views\VentesHistoriqueView.xaml;
+
+True
+

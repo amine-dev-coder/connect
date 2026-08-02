@@ -1,0 +1,1 @@
+{"net": 58026070.00, "brut": 58039510.0, "paye": 493000.00, "remises": 0.0, "retours": 13440.00, "nb_factures": 9, "panier_moyen": 6447341.11, "reste_a_payer": 57533070.00}

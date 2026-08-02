@@ -1,0 +1,65 @@
+<Window x:Class="StoreFlow.Desktop.Views.StockAdjustmentWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Ajustement de Stock" Height="420" Width="450"
+        WindowStartupLocation="CenterOwner" ResizeMode="NoResize"
+        Background="#F8FAFC" WindowStyle="ToolWindow">
+    
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,20">
+            <TextBlock Text="Ajustement de Stock" FontSize="20" FontWeight="Bold" Foreground="#1E293B"/>
+            <TextBlock x:Name="TxtProductName" FontSize="14" Foreground="#64748B" Margin="0,4,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+
+        <!-- Form -->
+        <StackPanel Grid.Row="1">
+            
+            <TextBlock Text="Type d'Ajustement" Foreground="#64748B" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <ComboBox x:Name="CmbAdjustmentType" Height="36" Margin="0,0,0,16" Padding="8,0" SelectionChanged="CmbAdjustmentType_SelectionChanged">
+                <ComboBoxItem Content="Ajout (Entrée de stock)" IsSelected="True"/>
+                <ComboBoxItem Content="Perte / Shrinkage (Sortie de stock)"/>
+            </ComboBox>
+            
+            <Grid Margin="0,0,0,16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Quantité" Foreground="#64748B" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <TextBox x:Name="TxtQuantity" Height="36" Padding="8" FontSize="14"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2" x:Name="PanelUnitCost">
+                    <TextBlock Text="Coût Unitaire (DA)" Foreground="#64748B" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                    <TextBox x:Name="TxtUnitCost" Height="36" Padding="8" FontSize="14"/>
+                </StackPanel>
+            </Grid>
+
+            <TextBlock Text="Motif / Raison" Foreground="#64748B" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBox x:Name="TxtReason" Height="60" Padding="8" FontSize="14" TextWrapping="Wrap" AcceptsReturn="True"/>
+            
+            <TextBlock x:Name="TxtError" Foreground="#EF4444" Margin="0,12,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+        </StackPanel>
+
+        <!-- Actions -->
+        <Grid Grid.Row="2" Margin="0,20,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            
+            <Button Grid.Column="0" Content="Annuler" Height="40" Margin="0,0,8,0" Background="White" BorderBrush="#E2E8F0" Foreground="#64748B" Click="BtnCancel_Click"/>
+            <Button Grid.Column="1" Content="Confirmer" Height="40" Margin="8,0,0,0" Background="#3B82F6" BorderThickness="0" Foreground="White" Click="BtnConfirm_Click"/>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,130 @@
+<UserControl x:Class="StoreFlow.Desktop.Views.ExpensesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:viewModels="clr-namespace:StoreFlow.Desktop.ViewModels"
+             mc:Ignorable="d" 
+             d:DesignHeight="600" d:DesignWidth="900"
+             Background="{StaticResource BackgroundBrush}">
+             
+    <Grid>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- Top Header & Filters -->
+            <Border Grid.Row="0" Background="{StaticResource WhiteBrush}" CornerRadius="8" Margin="20,20,20,10" Padding="15">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <!-- Search Box -->
+                        <Border Background="{StaticResource BackgroundBrush}" CornerRadius="6" Padding="10,0" Width="250">
+                            <Grid>
+                                <TextBlock Text="🔍 Rechercher..." Foreground="{StaticResource SecondaryBrush}" VerticalAlignment="Center" Margin="5,0"
+                                           Visibility="{Binding IsSearchQueryEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                <TextBox Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}" 
+                                         Background="Transparent" BorderThickness="0" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+
+                        <ComboBox ItemsSource="{Binding Categories}" 
+                                  SelectedItem="{Binding SelectedFilterCategory}"
+                                  DisplayMemberPath="Name"
+                                  Width="150" Margin="15,0,0,0"/>
+
+                        <DatePicker SelectedDate="{Binding FilterStartDate}" Width="130" Margin="15,0,0,0" />
+                        <TextBlock Text="au" VerticalAlignment="Center" Margin="10,0"/>
+                        <DatePicker SelectedDate="{Binding FilterEndDate}" Width="130" Margin="10,0,0,0" />
+                    </StackPanel>
+
+                    <Button Grid.Column="1" Content="➕ Nouvelle Dépense" 
+                            Command="{Binding OpenCreateFormCommand}"
+                            Style="{StaticResource PrimaryButton}" 
+                            Padding="20,10"/>
+                </Grid>
+            </Border>
+
+            <!-- DataGrid -->
+            <Border Grid.Row="1" Background="{StaticResource WhiteBrush}" CornerRadius="8" Margin="20,10,20,20" Padding="10">
+                <Grid>
+                    <DataGrid ItemsSource="{Binding FilteredExpenses}" 
+                              AutoGenerateColumns="False" IsReadOnly="True"
+                              Style="{StaticResource ModernDataGrid}"
+                              RowHeight="45">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Date" Binding="{Binding Timestamp, StringFormat=dd/MM/yyyy HH:mm}" Width="140"/>
+                            <DataGridTextColumn Header="Créateur" Binding="{Binding DriverName}" Width="140"/>
+                            <DataGridTextColumn Header="Catégorie" Binding="{Binding ExpenseCategoryName}" Width="140"/>
+                            <DataGridTextColumn Header="Montant (DZD)" Binding="{Binding Amount, StringFormat=N2}" Width="120"/>
+                            <DataGridTextColumn Header="Description" Binding="{Binding Title}" Width="*"/>
+                            
+                            <!-- Actions Column -->
+                            <DataGridTemplateColumn Header="Actions" Width="60">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                            <Button Content="🗑️" 
+                                                    Command="{Binding DataContext.DeleteExpenseCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="Transparent" BorderThickness="0" Foreground="Red" ToolTip="Supprimer"/>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+
+                    <TextBlock Text="Chargement en cours..." 
+                               Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               FontSize="16" Foreground="{StaticResource SecondaryBrush}"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Form Overlay -->
+        <Border Background="#80000000" Visibility="{Binding IsFormVisible, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <Border Background="{StaticResource WhiteBrush}" CornerRadius="12" Width="500" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="30">
+                <StackPanel>
+                    <TextBlock Text="{Binding FormTitle}" FontSize="20" FontWeight="Bold" Foreground="{StaticResource PrimaryBrush}" Margin="0,0,0,20"/>
+
+                    <TextBlock Text="Catégorie *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <ComboBox ItemsSource="{Binding Categories}" 
+                              SelectedItem="{Binding SelectedFormCategory}"
+                              DisplayMemberPath="Name"
+                              Height="40" Margin="0,0,0,15"/>
+
+                    <TextBlock Text="Montant (DZD) *" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding CurrentExpenseAmount}" Height="40" Margin="0,0,0,15"/>
+
+                    <TextBlock Text="Description / Motif" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding CurrentExpenseTitle}" Height="80" TextWrapping="Wrap" AcceptsReturn="True" Margin="0,0,0,25"/>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="10"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Annuler" Command="{Binding CancelFormCommand}" Height="45"/>
+                        <Button Grid.Column="2" Content="Enregistrer" Command="{Binding SaveExpenseCommand}" Style="{StaticResource PrimaryButton}" Height="45"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Status Toast -->
+        <Border Background="{StaticResource SuccessBrush}" CornerRadius="8" Padding="15,10" 
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,30"
+                Visibility="{Binding HasStatusMessage, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock Text="{Binding StatusMessage}" Foreground="White" FontWeight="SemiBold"/>
+        </Border>
+    </Grid>
+</UserControl>

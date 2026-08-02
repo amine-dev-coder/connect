@@ -1,0 +1,315 @@
+<UserControl x:Class="StoreFlow.Desktop.Views.CreatePreOrderView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="900"
+             Background="#99000000">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </UserControl.Resources>
+    
+    <Border Background="White" Width="900" MaxHeight="800" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="0">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Border Grid.Row="0" Background="#F3F4F6" Padding="20" CornerRadius="12,12,0,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    
+                    <TextBlock Grid.Column="0" FontSize="20" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="Nouvelle Facture Proforma"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PreOrderType}" Value="bon_commande">
+                                        <Setter Property="Text" Value="Nouveau Bon de Commande"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    
+                    <!-- Customer / Supplier Search -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        
+                        <!-- Dynamic Label -->
+                        <TextBlock FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,10,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Client :"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsDevis}" Value="False">
+                                            <Setter Property="Text" Value="Fournisseur :"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        
+                        <!-- Search Box -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            
+                            <Grid Grid.Column="0">
+                                <TextBox x:Name="CustomerSearchBox" Width="250" Padding="8" BorderBrush="#E5E7EB" 
+                                         Text="{Binding CustomerSearchText, UpdateSourceTrigger=PropertyChanged}">
+                                    <TextBox.Resources>
+                                        <Style TargetType="Border">
+                                            <Setter Property="CornerRadius" Value="6"/>
+                                        </Style>
+                                    </TextBox.Resources>
+                                </TextBox>
+                                
+                                <TextBlock Foreground="#9CA3AF" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Setter Property="Text" Value="Sélectionner un client..."/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Party}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsDevis}" Value="False">
+                                                    <Setter Property="Text" Value="Sélectionner un fournisseur..."/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                
+                                <Popup IsOpen="{Binding IsCustomerDropdownOpen}" StaysOpen="False" PlacementTarget="{Binding ElementName=CustomerSearchBox}">
+                                    <Border Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" MaxHeight="300" Width="250">
+                                        <ListBox ItemsSource="{Binding CustomersView}" SelectedItem="{Binding SelectedCustomer}" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Margin="5">
+                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                                        <TextBlock Text="{Binding Phone}" Foreground="#6B7280" FontSize="12"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Border>
+                                </Popup>
+                            </Grid>
+
+                            <!-- Add Client Button -->
+                            <Button Grid.Column="1" Content="+ Nouveau" Command="{Binding QuickAddClientVM.OpenCommand}"
+                                    Background="#F3F4F6" Foreground="#374151" BorderBrush="#D1D5DB" BorderThickness="1"
+                                    Height="35" Padding="10,0" Margin="10,0,0,0" Cursor="Hand">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDevis}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+
+                            <!-- Add Supplier Button -->
+                            <Button Grid.Column="1" Content="+ Nouveau" Command="{Binding QuickAddSupplierVM.OpenCommand}"
+                                    Background="#F3F4F6" Foreground="#374151" BorderBrush="#D1D5DB" BorderThickness="1"
+                                    Height="35" Padding="10,0" Margin="10,0,0,0" Cursor="Hand">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PrimaryButton}">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsDevis}" Value="False">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Body -->
+            <Grid Grid.Row="1" Margin="20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="3*"/>
+                    <ColumnDefinition Width="20"/>
+                    <ColumnDefinition Width="2*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Left Column: Search & Cart -->
+                <Grid Grid.Column="0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <!-- Product Search -->
+                    <Grid Grid.Row="0" Margin="0,0,0,15">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Rechercher un produit" FontWeight="SemiBold" Margin="0,0,0,5" VerticalAlignment="Top"/>
+                            <Grid>
+                                <TextBox x:Name="SearchBox" Margin="0,0,0,0" Padding="10" BorderBrush="#E5E7EB" Text="{Binding ProductSearchText, UpdateSourceTrigger=PropertyChanged}">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Return" Command="{Binding AddProductFromSearchCommand}"/>
+                                    </TextBox.InputBindings>
+                                    <TextBox.Resources>
+                                        <Style TargetType="Border">
+                                            <Setter Property="CornerRadius" Value="6"/>
+                                        </Style>
+                                    </TextBox.Resources>
+                                </TextBox>
+                                <Popup IsOpen="{Binding IsProductDropdownOpen}" StaysOpen="False" PlacementTarget="{Binding ElementName=SearchBox}">
+                                    <Border Background="White" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="6" MaxHeight="300" Width="400">
+                                        <ListBox ItemsSource="{Binding ProductsView}" SelectedItem="{Binding SelectedProduct}" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate>
+                                                    <StackPanel Margin="5">
+                                                        <TextBlock Text="{Binding PurchaseDisplayName}" FontWeight="SemiBold"/>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Border>
+                                </Popup>
+                            </Grid>
+                        </StackPanel>
+                        
+                        <Button Grid.Column="1" Content="+ Nouveau" Command="{Binding QuickAddProductVM.OpenCommand}"
+                                Background="#F3F4F6" Foreground="#374151" BorderBrush="#D1D5DB" BorderThickness="1"
+                                Height="38" Padding="10,0" Margin="10,21,0,0" Style="{StaticResource PrimaryButton}" Cursor="Hand" VerticalAlignment="Top" />
+                    </Grid>
+
+                    <!-- Cart DataGrid -->
+                    <DataGrid Grid.Row="1" ItemsSource="{Binding CartItems}" AutoGenerateColumns="False" 
+                              CanUserAddRows="False" HeadersVisibility="Column" Background="White" BorderBrush="#E5E7EB" BorderThickness="1" RowHeight="50">
+                        <DataGrid.Resources>
+                            <Style TargetType="DataGridColumnHeader">
+                                <Setter Property="Background" Value="#F9FAFB"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="Padding" Value="10"/>
+                                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                                <Setter Property="BorderBrush" Value="#E5E7EB"/>
+                            </Style>
+                        </DataGrid.Resources>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Produit" Binding="{Binding ProductName}" IsReadOnly="True" Width="*"/>
+                            
+                            <DataGridTemplateColumn Header="Qté" Width="80">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBox Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" Margin="5" Padding="5"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTemplateColumn Header="Prix U." Width="100">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <TextBox Text="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" Margin="5" Padding="5"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+
+                            <DataGridTextColumn Header="Total" Binding="{Binding TotalPrice, StringFormat='{}{0:N2}'}" IsReadOnly="True" Width="100"/>
+                            
+                            <DataGridTemplateColumn Header="" Width="50">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Button Content="❌" Command="{Binding DataContext.RemoveItemFromCartCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}" 
+                                                CommandParameter="{Binding}" Background="Transparent" BorderThickness="0" Cursor="Hand"/>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+
+                <!-- Right Column: Summary & Options -->
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Résumé" FontSize="18" FontWeight="Bold" Margin="0,0,0,15"/>
+                    
+                    <Grid Margin="0,0,0,10">
+                        <TextBlock Text="Sous-total :" FontWeight="SemiBold"/>
+                        <TextBlock Text="{Binding SubtotalAmount, StringFormat='{}{0:N2} DA'}" FontWeight="Bold" HorizontalAlignment="Right"/>
+                    </Grid>
+
+                    <Grid Margin="0,0,0,15">
+                        <TextBlock Text="Remise Globale (DA) :" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <TextBox Text="{Binding DiscountAmount, UpdateSourceTrigger=PropertyChanged}" Width="100" HorizontalAlignment="Right" Padding="5"/>
+                    </Grid>
+
+                    <Border Background="#F3F4F6" Padding="15" CornerRadius="6" Margin="0,0,0,20">
+                        <Grid>
+                            <TextBlock Text="Total Net :" FontSize="16" FontWeight="Bold"/>
+                            <TextBlock Text="{Binding TotalAmount, StringFormat='{}{0:N2} DA'}" FontSize="18" FontWeight="Bold" Foreground="#2563EB" HorizontalAlignment="Right"/>
+                        </Grid>
+                    </Border>
+
+                    <TextBlock Text="Valable jusqu'au :" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <DatePicker SelectedDate="{Binding ValidUntil}" Margin="0,0,0,15"/>
+
+                    <TextBlock Text="Notes :" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                    <TextBox Text="{Binding Notes}" Height="80" TextWrapping="Wrap" AcceptsReturn="True" Padding="5" BorderBrush="#E5E7EB"/>
+                    
+                    <TextBlock Text="{Binding ErrorMessage}" Foreground="#DC2626" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,15,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- Footer Actions -->
+            <Border Grid.Row="2" Background="#F9FAFB" Padding="20" CornerRadius="0,0,12,12">
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Annuler" Command="{Binding CancelCommand}" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" 
+                            Foreground="#374151" Padding="20,10" FontWeight="SemiBold" Margin="0,0,10,0" Cursor="Hand">
+                        <Button.Resources>
+                            <Style TargetType="Border">
+                                <Setter Property="CornerRadius" Value="6"/>
+                            </Style>
+                        </Button.Resources>
+                    </Button>
+                    <Button Content="Enregistrer" Command="{Binding SavePreOrderCommand}" Background="#2563EB" BorderThickness="0" 
+                            Foreground="White" Padding="30,10" FontWeight="SemiBold" Cursor="Hand">
+                        <Button.Resources>
+                            <Style TargetType="Border">
+                                <Setter Property="CornerRadius" Value="6"/>
+                            </Style>
+                        </Button.Resources>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- Loading Indicator -->
+            <Border Grid.RowSpan="3" Background="#88FFFFFF" Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <ProgressBar IsIndeterminate="True" Width="100" Height="4"/>
+                    <TextBlock Text="Enregistrement..." Margin="0,10,0,0" FontWeight="SemiBold"/>
+                </StackPanel>
+            </Border>
+            
+            <!-- Quick Add Modals -->
+            <local:QuickAddClientView Grid.RowSpan="3" DataContext="{Binding QuickAddClientVM}" />
+            <local:QuickAddSupplierView Grid.RowSpan="3" DataContext="{Binding QuickAddSupplierVM}" />
+            <local:QuickAddProductView Grid.RowSpan="3" DataContext="{Binding QuickAddProductVM}" />
+        </Grid>
+    </Border>
+</UserControl>

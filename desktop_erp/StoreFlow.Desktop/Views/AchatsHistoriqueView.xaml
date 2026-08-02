@@ -1,0 +1,118 @@
+<UserControl x:Class="StoreFlow.Desktop.Views.AchatsHistoriqueView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             xmlns:viewModels="clr-namespace:StoreFlow.Desktop.ViewModels"
+             mc:Ignorable="d" 
+             d:DesignHeight="700" d:DesignWidth="1000"
+             Background="Transparent">
+
+    <UserControl.Resources>
+        <!-- DataGrid Style -->
+        <Style TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="SelectionMode" Value="Single"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
+            <Setter Property="Margin" Value="0,10,0,0"/>
+            <Setter Property="RowDetailsVisibilityMode" Value="VisibleWhenSelected"/>
+        </Style>
+
+        <!-- Template for showing TransactionItems inside Sales and Purchases -->
+        <DataTemplate x:Key="TransactionItemsDetailsTemplate">
+            <Border Background="#F9F9F9" BorderThickness="1" BorderBrush="#DDDDDD" Margin="10" Padding="10">
+                <StackPanel>
+                    <TextBlock Text="Détails de la transaction" FontWeight="Bold" Margin="0,0,0,10" Foreground="#333333"/>
+                    <DataGrid ItemsSource="{Binding Items}" AutoGenerateColumns="False" IsReadOnly="True" 
+                              Background="White" BorderThickness="1" BorderBrush="#EEEEEE" SelectionMode="Single">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Produit" Binding="{Binding ProductName}" Width="200"/>
+                            <DataGridTextColumn Header="Référence" Binding="{Binding ProductReference}" Width="150"/>
+                            <DataGridTextColumn Header="Marque" Binding="{Binding ProductBrand}" Width="120"/>
+                            <DataGridTextColumn Header="Quantité" Binding="{Binding Quantity}" Width="100"/>
+                            <DataGridTextColumn Header="Prix Unitaire (DA)" Binding="{Binding UnitPrice, StringFormat={}{0:N2}}" Width="150"/>
+                            <DataGridTextColumn Header="Remise (%)" Binding="{Binding DiscountPercent}" Width="100"/>
+                            <DataGridTextColumn Header="Total (DA)" Binding="{Binding TotalPrice, StringFormat={}{0:N2}}" Width="150"/>
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header Actions -->
+        <Border Grid.Row="0" Margin="0,0,0,10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal">
+                    <Button Content="Actualiser" Command="{Binding LoadTransactionsCommand}" Width="100"/>
+                    <Button Content="Voir Détails" Command="{Binding ViewDetailsCommand}" Width="120" Margin="10,0,0,0"
+                            Style="{DynamicResource PrimaryButton}"/>
+                    <TextBlock Text="{Binding ErrorMessage}" Foreground="Red" VerticalAlignment="Center" Margin="20,0,0,0" FontWeight="Bold"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Tabs -->
+        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
+            <!-- Achats Tab -->
+            <TabItem Header="Achats" FontSize="16" Padding="15,5">
+                <DataGrid ItemsSource="{Binding Purchases}" SelectedItem="{Binding SelectedTransaction}" RowDetailsTemplate="{StaticResource TransactionItemsDetailsTemplate}">
+                    <DataGrid.InputBindings>
+                        <MouseBinding MouseAction="LeftDoubleClick" Command="{Binding ViewDetailsCommand}" CommandParameter="{Binding SelectedTransaction}"/>
+                    </DataGrid.InputBindings>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat={}{0:dd/MM/yyyy HH:mm}}" Width="150"/>
+                        <DataGridTextColumn Header="Fournisseur" Binding="{Binding PartyName}" Width="150"/>
+                        <DataGridTextColumn Header="Total (DA)" Binding="{Binding TotalAmount, StringFormat={}{0:N2}}" Width="120"/>
+                        <DataGridTextColumn Header="Payé (DA)" Binding="{Binding AmountPaid, StringFormat={}{0:N2}}" Width="120"/>
+                        <DataGridTextColumn Header="Remise (DA)" Binding="{Binding Discount, StringFormat={}{0:N2}}" Width="120"/>
+                        <DataGridTextColumn Header="Méthode de Paiement" Binding="{Binding PaymentMethod}" Width="150"/>
+                        <DataGridTextColumn Header="Note" Binding="{Binding Notes}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+
+            <!-- Paiement Fournisseurs Tab -->
+            <TabItem Header="Paiements Fournisseurs" FontSize="16" Padding="15,5">
+                <DataGrid ItemsSource="{Binding SupplierPayments}" SelectedItem="{Binding SelectedTransaction}">
+                    <DataGrid.InputBindings>
+                        <MouseBinding MouseAction="LeftDoubleClick" Command="{Binding ViewDetailsCommand}" CommandParameter="{Binding SelectedTransaction}"/>
+                    </DataGrid.InputBindings>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat={}{0:dd/MM/yyyy HH:mm}}" Width="150"/>
+                        <DataGridTextColumn Header="Fournisseur" Binding="{Binding PartyName}" Width="150"/>
+                        <DataGridTextColumn Header="Montant Payé (DA)" Binding="{Binding AmountPaid, StringFormat={}{0:N2}}" Width="150"/>
+                        <DataGridTextColumn Header="Dette Avant (DA)" Binding="{Binding DebtBefore, StringFormat={}{0:N2}}" Width="150"/>
+                        <DataGridTextColumn Header="Dette Après (DA)" Binding="{Binding DebtAfter, StringFormat={}{0:N2}}" Width="150"/>
+                        <DataGridTextColumn Header="Méthode de Paiement" Binding="{Binding PaymentMethod}" Width="150"/>
+                        <DataGridTextColumn Header="Note" Binding="{Binding Notes}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </TabItem>
+        </TabControl>
+
+        <!-- Loading Overlay -->
+        <Border Grid.RowSpan="2" Background="#88FFFFFF" 
+                Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <StackPanel VerticalAlignment="Center">
+                <ProgressBar IsIndeterminate="True" Height="4" Width="200" HorizontalAlignment="Center"/>
+                <TextBlock Text="Chargement..." HorizontalAlignment="Center" Margin="0,10,0,0"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>
