@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:ui';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:provider/provider.dart';
@@ -6,61 +8,119 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
-
+import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'providers/cart_provider.dart';
 import 'providers/locale_provider.dart';
 import 'providers/theme_provider.dart';
 import 'services/storage_service.dart';
-import 'services/notification_service.dart';
 import 'services/sync_service.dart';
 import 'services/connectivity_service.dart';
+import 'services/supplier_service.dart';
 import 'screens/driver_dashboard_screen.dart';
 import 'screens/driver_home_screen.dart';
+import 'screens/driver_targets_screen.dart';
 import 'screens/auth_wrapper.dart';
+import 'screens/today_sales_screen.dart';
+import 'screens/admin_dashboard_screen.dart';
+import 'screens/admin_audit_backup_screen.dart';
+import 'screens/admin_directory_screen.dart';
+import 'screens/admin_cash_register_screen.dart';
+import 'screens/sales_volume_detail_screen.dart';
+import 'screens/unified_cash_overview_screen.dart';
+import 'screens/cash_register_history_screen.dart';
+import 'screens/dashboard_screen.dart';
 import 'l10n/app_localizations.dart';
 import 'widgets/config_error_app.dart';
+import 'utils/constants.dart';
+
+import 'utils/http_overrides.dart';
+import 'env/env.dart';
 
 Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: ".env");
-  await StorageService().init();
+  await runZonedGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
+    HttpOverrides.global = GlobalHttpOverrides();
+    await initializeDateFormatting('fr_DZ', null);
 
-  // VALIDATION: Check for obviously wrong keys
-  final apiKey = dotenv.env['SUPABASE_ANON_KEY'] ?? '';
-  final supabaseUrl = dotenv.env['SUPABASE_URL'] ?? '';
+    await StorageService().init();
 
-  if (apiKey.isEmpty || supabaseUrl.isEmpty || apiKey.startsWith('sb_')) {
-    runApp(const ConfigErrorApp(
-      errorMessage: 'INVALID SUPABASE CONFIGURATION!\n\n'
-          'Please check your .env file.\n'
-          'SUPABASE_URL and SUPABASE_ANON_KEY are required.',
-    ));
-    return;
-  }
+    try {
+      await dotenv.load(fileName: '.env');
+    } catch (e) {
+      runApp(
+        ConfigErrorApp(
+          errorMessage:
+              'FAILED TO LOAD .env CONFIGURATION!\n\n'
+              'Please verify that .env exists and is declared in pubspec.yaml assets.\n'
+              'Details: $e',
+        ),
+      );
+      return;
+    }
 
-  await Supabase.initialize(
-    url: supabaseUrl,
-    anonKey: apiKey,
-  );
+    // VALIDATION: Check for obviously wrong keys
+    final apiKey = Env.supabaseAnonKey;
+    final supabaseUrl = Env.supabaseUrl;
 
-  // Initialize Sync Service for offline support
-  SyncService().init();
+    if (apiKey.isEmpty || supabaseUrl.isEmpty || apiKey.startsWith('sb_')) {
+      runApp(
+        const ConfigErrorApp(
+          errorMessage:
+              'INVALID SUPABASE CONFIGURATION!\n\n'
+              'Please check your .env file.\n'
+              'SUPABASE_URL and SUPABASE_ANON_KEY are required.',
+        ),
+      );
+      return;
+    }
 
-  try {
-    await Firebase.initializeApp();
-    // Pass all uncaught "fatal" errors from the framework to Crashlytics
-    FlutterError.onError = FirebaseCrashlytics.instance.recordFlutterFatalError;
+    await Supabase.initialize(
+      url: supabaseUrl,
+      anonKey: apiKey,
+    );
 
-    // Pass errors outside of Flutter framework (e.g., inside async calls) to Crashlytics
-    PlatformDispatcher.instance.onError = (error, stack) {
-      FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
-      return true;
+    // Initialize Sync Service for offline support
+    await SyncService().init();
+    SupplierService(); // Initialize supplier sync early
+
+    bool firebaseInitialized = false;
+    if (!kIsWeb && !Platform.isWindows && !Platform.isLinux) {
+      try {
+        await Firebase.initializeApp();
+        firebaseInitialized = true;
+        // Pass all uncaught "fatal" errors from the framework to Crashlytics
+        FlutterError.onError =
+            FirebaseCrashlytics.instance.recordFlutterFatalError;
+
+        // Pass errors outside of Flutter framework (e.g., inside async calls) to Crashlytics
+        PlatformDispatcher.instance.onError = (error, stack) {
+          FirebaseCrashlytics.instance.recordError(error, stack, fatal: true);
+          return true;
+        };
+      } catch (e) {
+        debugPrint('Firebase initialization warning: $e');
+      }
+    } else {
+      debugPrint('Skipping Firebase initialization on this platform');
+    }
+
+    FlutterError.onError ??= (details) {
+      FlutterError.presentError(details);
     };
-  } catch (e) {
-    debugPrint('Firebase initialization warning: $e');
-  }
 
-  runApp(const MyApp());
+    runApp(const MyApp());
+    // Keep reference to avoid unused local warning when Firebase isn't configured
+    if (!firebaseInitialized) {
+      debugPrint('Running without Firebase Crashlytics');
+    }
+  }, (error, stackTrace) {
+    debugPrint('runZonedGuarded caught error: $error');
+    if (!kIsWeb && !Platform.isWindows && !Platform.isLinux && Firebase.apps.isNotEmpty) {
+      FirebaseCrashlytics.instance.recordError(error, stackTrace, fatal: true);
+    }
+  });
 }
 
 class MyApp extends StatefulWidget {
@@ -70,10 +130,10 @@ class MyApp extends StatefulWidget {
   State<MyApp> createState() => _MyAppState();
 }
 
-class _MyAppState extends State<MyApp> {
-  final GlobalKey<ScaffoldMessengerState> _messengerKey =
-      GlobalKey<ScaffoldMessengerState>();
+final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
 
+class _MyAppState extends State<MyApp> {
   @override
   void initState() {
     super.initState();
@@ -83,10 +143,11 @@ class _MyAppState extends State<MyApp> {
   void _setupConnectivityListener() {
     ConnectivityService().connectivityStream.listen((results) {
       final isConnected = results.any((res) => res != ConnectivityResult.none);
-      _messengerKey.currentState?.showSnackBar(
+      scaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(
-          content:
-              Text(isConnected ? 'Back Online' : 'You are working offline'),
+          content: Text(
+            isConnected ? 'Back Online' : 'You are working offline',
+          ),
           backgroundColor: isConnected ? Colors.green : Colors.orange,
           duration: const Duration(seconds: 4),
         ),
@@ -99,14 +160,15 @@ class _MyAppState extends State<MyApp> {
     return MultiProvider(
       providers: [
         ChangeNotifierProvider(
-            create: (ctx) => CartProvider()..loadFromPrefs()),
+          create: (ctx) => CartProvider()..loadFromPrefs(),
+        ),
         ChangeNotifierProvider(create: (ctx) => LocaleProvider()..loadLocale()),
         ChangeNotifierProvider(create: (ctx) => ThemeProvider()..loadTheme()),
       ],
       child: Consumer2<LocaleProvider, ThemeProvider>(
         builder: (context, localeProvider, themeProvider, child) {
           return MaterialApp(
-            scaffoldMessengerKey: _messengerKey,
+            scaffoldMessengerKey: scaffoldMessengerKey,
             title: 'Connect',
             debugShowCheckedModeBanner: false,
             theme: ThemeData(
@@ -157,7 +219,7 @@ class _MyAppState extends State<MyApp> {
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(color: Colors.white.withOpacity(0.05)),
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
                 ),
                 color: const Color(0xFF161B22),
               ),
@@ -177,16 +239,79 @@ class _MyAppState extends State<MyApp> {
               GlobalWidgetsLocalizations.delegate,
               GlobalCupertinoLocalizations.delegate,
             ],
-            supportedLocales: const [
-              Locale('en'),
-              Locale('ar'),
-              Locale('fr'),
-            ],
+            supportedLocales: const [Locale('en'), Locale('ar'), Locale('fr')],
             locale: localeProvider.locale,
             home: const AuthWrapper(),
-            routes: {
-              '/driver_dashboard': (context) => const DriverDashboardScreen(),
-              '/driver_home': (context) => const DriverHomeScreen(),
+            onGenerateRoute: (settings) {
+              final role = StorageService().getUserRole();
+
+              // Block ALL routes for admin except the dashboard and their cash register
+              if (role == AppConstants.roleAdmin &&
+                  settings.name != '/' &&
+                  settings.name != '/admin_dashboard' &&
+                  settings.name != '/admin_cash_register' &&
+                  settings.name != '/admin_sales_volume' &&
+                  settings.name != '/unified_cash_overview' &&
+                  settings.name != '/cash_register_history' &&
+                  settings.name != '/admin_audit_backup' &&
+                  settings.name != '/admin_directory') {
+                return MaterialPageRoute(
+                  builder: (context) => const AdminDashboardScreen(),
+                );
+              }
+
+              // Define routes
+              WidgetBuilder? builder;
+              switch (settings.name) {
+                case '/driver_dashboard':
+                  builder = (context) => const DriverDashboardScreen();
+                  break;
+                case '/driver_home':
+                  builder = (context) => const DriverHomeScreen();
+                  break;
+                case '/driver_targets':
+                  builder = (context) => const DriverTargetsScreen();
+                  break;
+                case '/today_sales':
+                  builder = (context) => const TodaySalesScreen();
+                  break;
+                case '/dashboard':
+                  builder = (context) => const DashboardScreen();
+                  break;
+                case '/admin_dashboard':
+                  builder = (context) => const AdminDashboardScreen();
+                  break;
+                case '/admin_cash_register':
+                  builder = (context) => const AdminCashRegisterScreen();
+                  break;
+                case '/admin_sales_volume':
+                  builder = (context) => const SalesVolumeDetailScreen();
+                  break;
+                case '/unified_cash_overview':
+                  builder = (context) => const UnifiedCashOverviewScreen();
+                  break;
+                case '/admin_audit_backup':
+                  builder = (context) => const AdminAuditBackupScreen();
+                  break;
+                case '/admin_directory':
+                  builder = (context) => const AdminDirectoryScreen();
+                  break;
+                case '/cash_register_history':
+                  final args = settings.arguments as Map<String, dynamic>?;
+                  if (args != null) {
+                    builder = (context) => CashRegisterHistoryScreen(
+                      registerId: args['registerId'],
+                      ownerName: args['ownerName'],
+                      driverId: args['driverId'],
+                    );
+                  }
+                  break;
+              }
+
+              if (builder != null) {
+                return MaterialPageRoute(builder: builder, settings: settings);
+              }
+              return null;
             },
           );
         },

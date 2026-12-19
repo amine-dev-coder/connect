@@ -3,1031 +3,839 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:lvc="clr-namespace:LiveChartsCore.SkiaSharpView.WPF;assembly=LiveChartsCore.SkiaSharpView.WPF"
+             xmlns:controls="clr-namespace:StoreFlow.Desktop.Controls"
              xmlns:viewModels="clr-namespace:StoreFlow.Desktop.ViewModels"
-             xmlns:lvc="clr-namespace:LiveCharts.Wpf;assembly=LiveCharts.Wpf"
-             xmlns:media="clr-namespace:System.Windows.Media;assembly=PresentationCore"
              mc:Ignorable="d" 
-             d:DesignHeight="720" d:DesignWidth="1080"
-             >
-    <UserControl.Background>
-        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-            <GradientStop Color="#F8FAFC" Offset="0.0"/>
-            <GradientStop Color="#F1F5F9" Offset="0.5"/>
-            <GradientStop Color="#EEF2FF" Offset="1.0"/>
-        </LinearGradientBrush>
-    </UserControl.Background>
-             
-        <UserControl.Resources>
+             d:DataContext="{d:DesignInstance Type=viewModels:DashboardViewModel}"
+             d:DesignHeight="1200" d:DesignWidth="1280"
+             Background="#F8FAFC">
 
+    <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
-        <Style TargetType="lvc:LineSeries">
-            <Setter Property="LineSmoothness" Value="0.8"/>
-            <Setter Property="StrokeThickness" Value="3"/>
-            <Setter Property="Fill">
+
+        <!-- Clean Lightweight Executive Card Style (Zero multi-pass shadow lag) -->
+        <Style x:Key="ExecutiveCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="BorderBrush" Value="#E2E8F0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="18,16"/>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="BorderBrush" Value="#94A3B8"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- Static Panel Card Style (for charts) -->
+        <Style x:Key="ChartPanelStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="BorderBrush" Value="#E2E8F0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="20"/>
+        </Style>
+
+        <!-- Compact Pill Toggle Button -->
+        <Style x:Key="PillButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#475569"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
                 <Setter.Value>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#608B5CF6" Offset="0"/>
-                        <GradientStop Color="#008B5CF6" Offset="1"/>
-                    </LinearGradientBrush>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
 
+        <!-- Alert Pill Button -->
+        <Style x:Key="AlertPillButtonStyle" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Margin" Value="0,0,10,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <ContentPresenter/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
-    <Grid Margin="24">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="26,22,26,32">
 
-        <!-- Header -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,24">
-            <TextBlock Text="{Binding WelcomeMessage}" FontSize="28" FontWeight="Bold" Foreground="#1E293B"/>
-            <TextBlock Text="Voici un aperçu de vos activités analytiques" FontSize="14" Foreground="#64748B" Margin="0,4,0,0"/>
-        </StackPanel>
-
-        <!-- Dashboard Content -->
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="True" PreviewMouseWheel="MainScrollViewer_PreviewMouseWheel">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/> <!-- Filter Bar -->
-                    <RowDefinition Height="140"/> <!-- KPI Cards -->
-                    <RowDefinition Height="Auto"/> <!-- Main Chart -->
-                </Grid.RowDefinitions>
-
-            <!-- Filter Bar -->
-            <Border Grid.Row="0" Background="White" CornerRadius="12" Margin="0,0,20,20">
-                <Border.Effect>
-                    <DropShadowEffect Color="#0F172A" Opacity="0.06" BlurRadius="20" Direction="270" ShadowDepth="4"/>
-                </Border.Effect>
-                <StackPanel Orientation="Horizontal" Margin="16,12" HorizontalAlignment="Center">
-                    <Button Content="Aujourd'hui" Command="{Binding SelectTimeRangeCommand}" CommandParameter="Aujourd'hui" Width="120" Height="36" Margin="5" Background="#3B82F6" Foreground="White" BorderThickness="0"  FontWeight="Medium">
-                        <Button.Resources>
-                            <Style TargetType="Border">
-                                <Setter Property="CornerRadius" Value="20"/>
-                            </Style>
-                        </Button.Resources>
-                    </Button>
-                    <Button Content="Cette Semaine" Command="{Binding SelectTimeRangeCommand}" CommandParameter="Cette Semaine" Width="120" Height="36" Margin="5" Background="#3B82F6" Foreground="White" BorderThickness="0"  FontWeight="Medium">
-                        <Button.Resources>
-                            <Style TargetType="Border">
-                                <Setter Property="CornerRadius" Value="20"/>
-                            </Style>
-                        </Button.Resources>
-                    </Button>
-                    <Button Content="Ce Mois" Command="{Binding SelectTimeRangeCommand}" CommandParameter="Ce Mois" Width="120" Height="36" Margin="5" Background="#3B82F6" Foreground="White" BorderThickness="0"  FontWeight="Medium">
-                        <Button.Resources>
-                            <Style TargetType="Border">
-                                <Setter Property="CornerRadius" Value="20"/>
-                            </Style>
-                        </Button.Resources>
-                    </Button>
-                    <Button Content="Année" Command="{Binding SelectTimeRangeCommand}" CommandParameter="Année" Width="120" Height="36" Margin="5" Background="#3B82F6" Foreground="White" BorderThickness="0"  FontWeight="Medium">
-                        <Button.Resources>
-                            <Style TargetType="Border">
-                                <Setter Property="CornerRadius" Value="20"/>
-                            </Style>
-                        </Button.Resources>
-                    </Button>
-                    <Button Content="Période Personnalisée" Command="{Binding SelectTimeRangeCommand}" CommandParameter="Période Personnalisée" Width="160" Height="36" Margin="5" Background="#3B82F6" Foreground="White" BorderThickness="0"  FontWeight="Medium">
-                        <Button.Resources>
-                            <Style TargetType="Border">
-                                <Setter Property="CornerRadius" Value="20"/>
-                            </Style>
-                        </Button.Resources>
-                    </Button>
-                    
-                    <StackPanel Orientation="Horizontal" Visibility="{Binding IsCustomDateRangeVisible, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="10,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="Du:" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="#64748B" FontWeight="Medium"/>
-                        <DatePicker SelectedDate="{Binding CustomStartDate}" Width="110" Margin="0,0,10,0" Background="Transparent" Foreground="#1E293B" Language="fr-FR"/>
-                        <TextBlock Text="Au:" VerticalAlignment="Center" Margin="0,0,5,0" Foreground="#64748B" FontWeight="Medium"/>
-                        <DatePicker SelectedDate="{Binding CustomEndDate}" Width="110" Background="Transparent" Foreground="#1E293B" Language="fr-FR"/>
+            <!-- ==================== 1. HEADER & PERIOD TOOLBAR ==================== -->
+            <DockPanel Margin="0,0,0,14" LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Tableau de Bord Exécutif" FontSize="25" FontWeight="Bold" Foreground="#0F172A"/>
+                        <Border Background="#E2E8F0" CornerRadius="10" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center"
+                                Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <TextBlock Text="Chargement..." FontSize="11" FontWeight="SemiBold" Foreground="#334155"/>
+                        </Border>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <TextBlock Text="Pilotage financier, trésorerie &amp; performance commerciale" FontSize="13" Foreground="#64748B"/>
+                        <TextBlock Text=" • " FontSize="13" Foreground="#94A3B8"
+                                   Visibility="{Binding HasLastUpdated, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        <TextBlock Text="{Binding LastUpdatedText}" FontSize="12" Foreground="#64748B" VerticalAlignment="Center"/>
                     </StackPanel>
                 </StackPanel>
-            </Border>
-            
-            <!-- KPI Cards Row -->
-            <Grid Grid.Row="1" Grid.RowSpan="4" VerticalAlignment="Top" Panel.ZIndex="10">
-                <ScrollViewer x:Name="KpiScrollViewer" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Background="{x:Null}" VerticalAlignment="Top" Margin="0,0,0,0" ScrollChanged="KpiScrollViewer_ScrollChanged" PreviewMouseWheel="CardsScrollViewer_PreviewMouseWheel" >
-                <StackPanel Orientation="Horizontal" Background="{x:Null}" VerticalAlignment="Top" Margin="0,0,20,20">
-                    
-                    <!-- Card 1: Volume des Ventes -->
-                    <Grid VerticalAlignment="Top">
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#8B5CF6" Offset="0.0" />
-                                        <GradientStop Color="#6D28D9" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        
-                        <Border.Effect>
-                            <DropShadowEffect Color="#8B5CF6" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="📈" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Volume des Ventes" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding Net, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
-                                        
-                                        <Grid Margin="0,16,0,0">
-                                            <Grid.Style>
-                                                <Style TargetType="Grid">
-                                                    <Setter Property="Opacity" Value="0"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Border}}" Value="True">
-                                                            <DataTrigger.EnterActions>
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.2" />
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </DataTrigger.EnterActions>
-                                                            <DataTrigger.ExitActions>
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2" />
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </DataTrigger.ExitActions>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Grid.Style>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                            </Grid.RowDefinitions>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            
-                                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Brut :" Foreground="#E2E8F0" FontSize="12"/>
-                                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Brut, StringFormat='{}+{0:N2} DA'}" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
-                                            
-                                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Remises :" Foreground="#E2E8F0" FontSize="12" Margin="0,4,0,0"/>
-                                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Remises, StringFormat='{}-{0:N2} DA'}" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                            
-                                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Retours :" Foreground="#E2E8F0" FontSize="12" Margin="0,4,0,0"/>
-                                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Retours, StringFormat='{}-{0:N2} DA'}" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                            
-                                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Factures :" Foreground="#E2E8F0" FontSize="12" Margin="0,4,0,0"/>
-                                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding NbFactures, StringFormat='{}{0} unités'}" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                        </Grid>
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
-                    </Grid>
 
-                    <!-- Card 3: Volume des Achats -->
-                    <Grid VerticalAlignment="Top">
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#3B82F6" Offset="0.0" />
-                                        <GradientStop Color="#1D4ED8" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        
-                        <Border.Effect>
-                            <DropShadowEffect Color="#3B82F6" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="📦" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Volume des Achats" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding AchatsNet, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
-                                        
-                                        <Grid Margin="0,16,0,0">
-                                            <Grid.Style>
-                                                <Style TargetType="Grid">
-                                                    <Setter Property="Opacity" Value="0"/>
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Border}}" Value="True">
-                                                            <DataTrigger.EnterActions>
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <DoubleAnimation Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.2" />
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </DataTrigger.EnterActions>
-                                                            <DataTrigger.ExitActions>
-                                                                <BeginStoryboard>
-                                                                    <Storyboard>
-                                                                        <DoubleAnimation Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2" />
-                                                                    </Storyboard>
-                                                                </BeginStoryboard>
-                                                            </DataTrigger.ExitActions>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Grid.Style>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                            </Grid.RowDefinitions>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            
-                                            <TextBlock Grid.Row="0" Grid.Column="0" Text="Brut :" Foreground="#E2E8F0" FontSize="12"/>
-                                            <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding AchatsBrut, StringFormat='{}+{0:N2} DA'}" Foreground="White" FontSize="12" FontWeight="SemiBold"/>
-                                            
-                                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Remises :" Foreground="#E2E8F0" FontSize="12" Margin="0,4,0,0"/>
-                                            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding AchatsRemises, StringFormat='{}-{0:N2} DA'}" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                            
-                                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Retours :" Foreground="#E2E8F0" FontSize="12" Margin="0,4,0,0"/>
-                                            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding AchatsRetours, StringFormat='{}-{0:N2} DA'}" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                            
-                                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Factures :" Foreground="#E2E8F0" FontSize="12" Margin="0,4,0,0"/>
-                                            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding AchatsNbFactures, StringFormat='{}{0} unités'}" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0"/>
-                                        </Grid>
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
-                    </Grid>
-
-                    <!-- Card 4: Valeur du Stock -->
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#F59E0B" Offset="0.0" />
-                                        <GradientStop Color="#D97706" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        
-                        <Border.Effect>
-                            <DropShadowEffect Color="#F59E0B" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="📦" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Valeur du Stock" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding ValeurDuStock, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
+                <!-- Period Presets + DateRangePicker + Refresh -->
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 1-Click Presets -->
+                    <Border Background="#E2E8F0" CornerRadius="9" Padding="3" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Aujourd'hui" Command="{Binding SelectPresetRangeCommand}" CommandParameter="Today">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPresetToday}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="7J" Command="{Binding SelectPresetRangeCommand}" CommandParameter="7Days">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPreset7Days}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="Ce Mois" Command="{Binding SelectPresetRangeCommand}" CommandParameter="ThisMonth">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPresetThisMonth}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="Mois Dernier" Command="{Binding SelectPresetRangeCommand}" CommandParameter="LastMonth">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPresetLastMonth}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </StackPanel>
                     </Border>
 
-                    <!-- Card 5: Créances Clients -->
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#EF4444" Offset="0.0" />
-                                        <GradientStop Color="#B91C1C" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        
-                        <Border.Effect>
-                            <DropShadowEffect Color="#EF4444" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="📉" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Créances Clients" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding CustomerDebts, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
+                    <!-- Date Range Picker -->
+                    <controls:DateRangePickerControl
+                        StartDate="{Binding StartDate, Mode=TwoWay}"
+                        EndDate="{Binding EndDate, Mode=TwoWay}"
+                        ApplyCommand="{Binding LoadDashboardDataCommand}"
+                        Margin="0,0,10,0"
+                        VerticalAlignment="Center"/>
 
-                    <!-- Card 6: Dettes Fournisseurs -->
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#F97316" Offset="0.0" />
-                                        <GradientStop Color="#C2410C" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        
-                        <Border.Effect>
-                            <DropShadowEffect Color="#F97316" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="🧾" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Dettes Fournisseurs" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding SupplierDebts, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
+                    <!-- Manual Refresh -->
+                    <Button Command="{Binding LoadDashboardDataCommand}" Padding="14,9" Background="#0F172A" Foreground="White"
+                            FontWeight="SemiBold" FontSize="12.5" BorderThickness="0" Cursor="Hand" VerticalAlignment="Center">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="↻ " FontSize="13" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Actualiser" VerticalAlignment="Center"/>
                                     </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <!-- Card 7: Total Dépenses -->
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#EF4444" Offset="0.0" />
-                                        <GradientStop Color="#991B1B" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        
-                        <Border.Effect>
-                            <DropShadowEffect Color="#EF4444" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="📉" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Dépenses d'Exploitation" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding TotalExpenses, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <!-- Card 8: Total Liquidité -->
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#10B981" Offset="0.0" />
-                                        <GradientStop Color="#047857" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        
-                        <Border.Effect>
-                            <DropShadowEffect Color="#10B981" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="💰" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Liquidité Totale" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding TotalLiquidity, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
-
-                    <!-- Card 9: Bénéfice Net -->
-                    <Border Width="340" Height="110" CornerRadius="16" Margin="0,0,20,20"  ToolTip="Cliquez pour voir le rapport financier détaillé" ClipToBounds="True" VerticalAlignment="Top">
-<Border.Background>
-<LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#FBBF24" Offset="0.0" />
-                                        <GradientStop Color="#D97706" Offset="1.0" />
-                                    </LinearGradientBrush>
-</Border.Background>
-                        <Border.InputBindings>
-                            <MouseBinding MouseAction="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" />
-                        </Border.InputBindings>
-                        <Border.Effect>
-                            <DropShadowEffect Color="#F59E0B" BlurRadius="20" ShadowDepth="8" Opacity="0.25"/>
-                        </Border.Effect>
-                        
-                        <Grid>
-                            <!-- Top Gradient Header -->
-                            
-                            
-                            <!-- Content -->
-                            <Grid Margin="20,12,20,12">
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <!-- Title & Loader -->
-                                <Grid Grid.Row="0" Margin="0,0,0,4">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    
-                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" Background="#40FFFFFF">
-                                        <TextBlock Text="📊" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16"/>
-                                    </Border>
-                                    <TextBlock Grid.Column="1" Text="Bénéfice Net" Foreground="White" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                                    <TextBlock Grid.Column="2" Text="..." Foreground="White" FontSize="14" FontWeight="Bold" Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"/>
-                                </Grid>
-                                
-                                <!-- Main Stats Grid -->
-                                <Grid Grid.Row="1">
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsLoading}" Value="True">
-                                                    <Setter Property="Visibility" Value="Hidden"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    
-                                    <StackPanel VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding NetProfit, StringFormat='{}{0:N2} DA'}" Foreground="White" FontSize="34" FontWeight="Bold" Margin="0,0,0,0"/>
-                                        <TextBlock Text="Consulter le rapport détaillé ➔" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,10,0,0"  />
-                                    </StackPanel>
-                                </Grid>
-                            </Grid>
-                        </Grid>
-                    </Border>
+                                </Border>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter TargetName="Bd" Property="Background" Value="#1E293B"/>
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
                 </StackPanel>
-                </ScrollViewer>
-                
-                <!-- Left Button -->
-                <Button x:Name="ScrollLeftBtn" Width="42" Height="42" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,34,0,0" 
-                         Click="ScrollLeftBtn_Click" Visibility="Collapsed" Panel.ZIndex="20">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="BgBorder" CornerRadius="21" Background="#D0F8FAFC" BorderBrush="#A0FFFFFF" BorderThickness="1">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="15" ShadowDepth="4" Opacity="0.15" Color="#000000"/>
-                                </Border.Effect>
-                                <Path Data="M 15,7 L 7,15 L 15,23" Stroke="#334155" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="-2,0,0,0"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="BgBorder" Property="RenderTransformOrigin" Value="0.5,0.5"/>
-                                    <Setter TargetName="BgBorder" Property="RenderTransform">
-                                        <Setter.Value>
-                                            <ScaleTransform ScaleX="1.08" ScaleY="1.08"/>
-                                        </Setter.Value>
-                                    </Setter>
-                                    <Setter TargetName="BgBorder" Property="Background" Value="#F8FAFC"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Button.Template>
-                </Button>
+            </DockPanel>
 
-                <!-- Right Button -->
-                <Button x:Name="ScrollRightBtn" Width="42" Height="42" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,34,10,0" 
-                         Click="ScrollRightBtn_Click" Panel.ZIndex="20">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Border x:Name="BgBorder" CornerRadius="21" Background="#D0F8FAFC" BorderBrush="#A0FFFFFF" BorderThickness="1">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="15" ShadowDepth="4" Opacity="0.15" Color="#000000"/>
-                                </Border.Effect>
-                                <Path Data="M 7,7 L 15,15 L 7,23" Stroke="#334155" StrokeThickness="2.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="2,0,0,0"/>
-                            </Border>
-                            <ControlTemplate.Triggers>
-                                <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="BgBorder" Property="RenderTransformOrigin" Value="0.5,0.5"/>
-                                    <Setter TargetName="BgBorder" Property="RenderTransform">
-                                        <Setter.Value>
-                                            <ScaleTransform ScaleX="1.08" ScaleY="1.08"/>
-                                        </Setter.Value>
-                                    </Setter>
-                                    <Setter TargetName="BgBorder" Property="Background" Value="#F8FAFC"/>
-                                </Trigger>
-                            </ControlTemplate.Triggers>
-                        </ControlTemplate>
-                    </Button.Template>
-                </Button>
-            </Grid>
+            <!-- ==================== 2. ERROR BANNER ==================== -->
+            <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,14"
+                    Visibility="{Binding HasErrorMessage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <DockPanel LastChildFill="True">
+                    <Button DockPanel.Dock="Right" Content="Réessayer" Command="{Binding LoadDashboardDataCommand}"
+                            Background="#DC2626" Foreground="White" Padding="12,5" FontSize="12" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand">
+                        <Button.Resources>
+                            <Style TargetType="Border">
+                                <Setter Property="CornerRadius" Value="6"/>
+                            </Style>
+                        </Button.Resources>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="⚠ " FontSize="15" Foreground="#DC2626" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding ErrorMessage}" Foreground="#991B1B" FontSize="13" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
 
-            <!-- Middle Row: Main Analytics Panel -->
-            <Border Grid.Row="2"  CornerRadius="16" Margin="0,0,20,0" MinHeight="850">
-                <Grid Margin="24">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="420"/>
-                        <RowDefinition Height="320"/>
-                        <RowDefinition Height="320"/>
-                    </Grid.RowDefinitions>
-                    
-                    <!-- Top Ribbon -->
-                    <Grid Grid.Row="0" Margin="0,0,0,20">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        
-                        <StackPanel Grid.Column="0">
-                            <TextBlock Text="Performance Analytique Multidimensionnelle" FontSize="18" FontWeight="SemiBold" Foreground="#1E293B"/>
-                            <TextBlock Text="Filtrage asynchrone par Client, Marque ou Produit" FontSize="12" Foreground="#64748B" Margin="0,4,0,0"/>
-                        </StackPanel>
-
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                            <!-- Filters moved to dedicated panels -->
-                        </StackPanel>
-                    </Grid>
-                    
-                    <!-- Split BI View -->
-                    <Grid Grid.Row="1">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="55*"/>
-                            <ColumnDefinition Width="45*"/>
-                        </Grid.ColumnDefinitions>
-                        
-                        <!-- Left: Time Series -->
-                        <Border Grid.Column="0"  CornerRadius="16" Padding="16" Margin="0,0,10,0">
-<Border.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#FFFFFF" Offset="0"/>
-        <GradientStop Color="#F5F3FF" Offset="1"/>
-    </LinearGradientBrush>
-</Border.Background>
-<Border.Effect>
-<DropShadowEffect Color="#0F172A" Opacity="0.06" BlurRadius="20" Direction="270" ShadowDepth="4"/>
-</Border.Effect>
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,10">
-                                    <StackPanel.Resources>
-                                        <Style TargetType="ComboBoxItem">
-                                            <Setter Property="Foreground" Value="#1E293B"/>
-                                        </Style>
-                                    </StackPanel.Resources>
-                                    <ComboBox ItemsSource="{Binding AvailableBrands}" SelectedItem="{Binding SelectedBrand}" Width="120" Margin="0,0,8,0" IsEditable="True"/>
-                                    <ComboBox ItemsSource="{Binding AvailableProducts}" SelectedItem="{Binding SelectedProduct}" DisplayMemberPath="Name" Width="140" Margin="0,0,8,0" IsEditable="True"/>
-                                    <ComboBox ItemsSource="{Binding AvailableCustomers}" SelectedItem="{Binding SelectedCustomer}" DisplayMemberPath="Name" Width="180" IsEditable="True"/>
+            <!-- ==================== 3. OPERATIONAL ACTION CENTER BAR ==================== -->
+            <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,0,0,18">
+                <DockPanel LastChildFill="True">
+                    <TextBlock DockPanel.Dock="Left" Text="ALERTES OPÉRATIONNELLES" FontSize="11" FontWeight="Bold" Foreground="#64748B"
+                               VerticalAlignment="Center" Margin="0,0,14,0"/>
+                    <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <!-- Open Driver Registers Alert -->
+                        <Button Style="{StaticResource AlertPillButtonStyle}" Command="{Binding NavigateToOpenRegistersCommand}"
+                                Visibility="{Binding HasOpenDriverRegisters, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <Border Background="#FEF3C7" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="8" Padding="10,5">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="💼 " FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding OpenDriverRegistersLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#92400E" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" →" FontSize="12" FontWeight="Bold" Foreground="#B45309" VerticalAlignment="Center"/>
                                 </StackPanel>
+                            </Border>
+                        </Button>
 
-                                <lvc:CartesianChart  Background="Transparent" Grid.Row="1" Series="{Binding AnalyticsSeries}" LegendLocation="Top" DisableAnimations="True" Hoverable="True">
-                                    <lvc:CartesianChart.AxisX>
-                                        <lvc:Axis Labels="{Binding AnalyticsLabels}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                            <lvc:Axis.Separator>
-                                                <lvc:Separator IsEnabled="False" />
-                                            </lvc:Axis.Separator>
-                                        </lvc:Axis>
-                                    </lvc:CartesianChart.AxisX>
-                                    <lvc:CartesianChart.AxisY>
-                                        <lvc:Axis LabelFormatter="{Binding YFormatter}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                            <lvc:Axis.Separator>
-                                                <lvc:Separator Stroke="#E2E8F0" StrokeThickness="1" StrokeDashArray="4"/>
-                                            </lvc:Axis.Separator>
-                                        </lvc:Axis>
-                                    </lvc:CartesianChart.AxisY>
-                                </lvc:CartesianChart>
-                            </Grid>
+                        <!-- Due Collection Reminders Alert -->
+                        <Button Style="{StaticResource AlertPillButtonStyle}" Command="{Binding NavigateToRemindersCommand}"
+                                Visibility="{Binding HasDueReminders, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <Border Background="#FFE4E6" BorderBrush="#FECDD3" BorderThickness="1" CornerRadius="8" Padding="10,5">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="🔔 " FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding DueRemindersLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#9F1239" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" →" FontSize="12" FontWeight="Bold" Foreground="#BE123C" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+
+                        <!-- Low / Out-of-Stock Products Alert -->
+                        <Button Style="{StaticResource AlertPillButtonStyle}" Command="{Binding NavigateToLowStockCommand}"
+                                Visibility="{Binding HasLowStockProducts, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <Border Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="8" Padding="10,5">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="📦 " FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding LowStockProductsLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#3730A3" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" →" FontSize="12" FontWeight="Bold" Foreground="#4338CA" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+
+                        <!-- Admin-Only Pending FIFO Deficit / Uncosted Products Alert -->
+                        <Button Style="{StaticResource AlertPillButtonStyle}" Command="{Binding OpenDeficitProductsCommand}"
+                                Visibility="{Binding HasDeficitProducts, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                ToolTip="Voir les produits vendus sans lot d'achat disponible (déficit FIFO)">
+                            <Border Background="#FEE2E2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="8" Padding="10,5">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="⚠️ " FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding DeficitProductsLabel}" FontSize="12" FontWeight="Bold" Foreground="#B91C1C" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" →" FontSize="12" FontWeight="Bold" Foreground="#DC2626" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+
+                        <!-- All Clear State -->
+                        <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="10,5"
+                                Visibility="{Binding AllClearAlerts, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="✓ " FontSize="12" FontWeight="Bold" Foreground="#059669" VerticalAlignment="Center"/>
+                                <TextBlock Text="Toutes les caisses livreurs, échéances et seuils critiques sont à jour"
+                                           FontSize="12" FontWeight="Medium" Foreground="#065F46" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </Border>
+                    </WrapPanel>
+                </DockPanel>
+            </Border>
 
-                        <!-- Right: Breakdown Donut -->
-                        <Border Grid.Column="1"  CornerRadius="16" Padding="16" Margin="10,0,0,0">
-<Border.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#FFFFFF" Offset="0"/>
-        <GradientStop Color="#F0F9FF" Offset="1"/>
-    </LinearGradientBrush>
-</Border.Background>
-<Border.Effect>
-<DropShadowEffect Color="#0F172A" Opacity="0.06" BlurRadius="20" Direction="270" ShadowDepth="4"/>
-</Border.Effect>
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <Grid Grid.Row="0" Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="Répartition des Revenus" FontSize="14" FontWeight="SemiBold" Foreground="#334155" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                                    <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableGroupByOptions}" SelectedItem="{Binding SelectedGroupBy}" Width="110" HorizontalAlignment="Right">
-                                        <ComboBox.Resources>
-                                            <Style TargetType="ComboBoxItem">
-                                                <Setter Property="Foreground" Value="#1E293B"/>
-                                            </Style>
-                                        </ComboBox.Resources>
-                                    </ComboBox>
-                                </Grid>
-                                <Grid Grid.Row="1" Margin="0,10,0,10">
-    <lvc:PieChart  Background="Transparent" Series="{Binding DonutSeries}" LegendLocation="Bottom" Hoverable="True" InnerRadius="105">
+            <!-- ==================== 4. KPI CARDS GRID (2x4) ==================== -->
+            <UniformGrid Columns="4" Margin="0,0,0,8">
 
-    </lvc:PieChart>
-    <!-- Centered KPI -->
-    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-        <TextBlock Text="{Binding Net, StringFormat='{}{0:N0} DA'}" FontSize="22" FontWeight="Bold" Foreground="#1E293B" HorizontalAlignment="Center"/>
-        <TextBlock Text="Total Revenus" FontSize="11" FontWeight="Medium" Foreground="#64748B" HorizontalAlignment="Center" Margin="0,2,0,0"/>
-    </StackPanel>
-</Grid>
-                            </Grid>
-                        </Border>
-                    </Grid>
-                    
-                    <!-- Bottom Split Grid -->
-                    <Grid Grid.Row="2" Margin="0,20,0,0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="50*"/>
-                            <ColumnDefinition Width="50*"/>
-                        </Grid.ColumnDefinitions>
-
-                        <!-- Left: Top Clients Chart -->
-                        <Border Grid.Column="0"  CornerRadius="16" Padding="16" Margin="0,0,10,0">
-<Border.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#FFFFFF" Offset="0"/>
-        <GradientStop Color="#ECFDF5" Offset="1"/>
-    </LinearGradientBrush>
-</Border.Background>
-<Border.Effect>
-<DropShadowEffect Color="#0F172A" Opacity="0.06" BlurRadius="20" Direction="270" ShadowDepth="4"/>
-</Border.Effect>
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                
-                                <TextBlock Grid.Row="0" Text="Meilleurs Clients (Chiffre d'Affaires)" FontSize="14" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,10"/>
-                                
-                                <lvc:CartesianChart  Background="Transparent" Grid.Row="1" Series="{Binding TopClientsSeries}" LegendLocation="Top" DisableAnimations="True" Hoverable="True">
-                                    <lvc:CartesianChart.AxisY>
-                                        <lvc:Axis Labels="{Binding TopClientsLabels}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                            <lvc:Axis.Separator>
-                                                <lvc:Separator IsEnabled="False" />
-                                            </lvc:Axis.Separator>
-                                        </lvc:Axis>
-                                    </lvc:CartesianChart.AxisY>
-                                    <lvc:CartesianChart.AxisX>
-                                        <lvc:Axis LabelFormatter="{Binding YFormatter}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                            <lvc:Axis.Separator>
-                                                <lvc:Separator Stroke="#E2E8F0" StrokeThickness="1" StrokeDashArray="4"/>
-                                            </lvc:Axis.Separator>
-                                        </lvc:Axis>
-                                    </lvc:CartesianChart.AxisX>
-                                </lvc:CartesianChart>
-                            </Grid>
-                        </Border>
-
-                    <!-- Right: Top Products Chart -->
-                    <Border Grid.Column="1"  CornerRadius="16" Padding="16" Margin="10,0,0,0">
-<Border.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#FFFFFF" Offset="0"/>
-        <GradientStop Color="#FFFBEB" Offset="1"/>
-    </LinearGradientBrush>
-</Border.Background>
-<Border.Effect>
-<DropShadowEffect Color="#0F172A" Opacity="0.06" BlurRadius="20" Direction="270" ShadowDepth="4"/>
-</Border.Effect>
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            
-                                                        <Grid Grid.Row="0" Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Performance des Meilleurs Produits" FontSize="14" FontWeight="SemiBold" Foreground="#334155" VerticalAlignment="Center"/>
-                                <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableCategories}" SelectedItem="{Binding SelectedCategory}" Width="160" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <ComboBox.Resources>
-                                        <Style TargetType="ComboBoxItem">
-                                            <Setter Property="Foreground" Value="#1E293B"/>
-                                        </Style>
-                                    </ComboBox.Resources>
-                                </ComboBox>
-                            </Grid>
-                            
-                            <lvc:CartesianChart  Background="Transparent" Grid.Row="1" Series="{Binding TopProductsSeries}" LegendLocation="Top" DisableAnimations="True" Hoverable="True" MinHeight="420" FontSize="10">
-                                <lvc:CartesianChart.AxisY>
-                                    <lvc:Axis Labels="{Binding TopProductsLabels}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                        <lvc:Axis.Separator>
-                                            <lvc:Separator IsEnabled="False" />
-                                        </lvc:Axis.Separator>
-                                    </lvc:Axis>
-                                </lvc:CartesianChart.AxisY>
-                                <lvc:CartesianChart.AxisX>
-                                    <lvc:Axis LabelFormatter="{Binding YFormatter}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                        <lvc:Axis.Separator>
-                                            <lvc:Separator Stroke="#E2E8F0" StrokeThickness="1" StrokeDashArray="4"/>
-                                        </lvc:Axis.Separator>
-                                    </lvc:Axis>
-                                </lvc:CartesianChart.AxisX>
-                            </lvc:CartesianChart>
-                        </Grid>
-                    </Border>
-                </Grid>
-
-                <!-- Best Sales Days Chart -->
-                <Border Grid.Row="3"  CornerRadius="16" Padding="16" Margin="0,20,0,0">
-<Border.Background>
-    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-        <GradientStop Color="#FFFFFF" Offset="0"/>
-        <GradientStop Color="#FFFBEB" Offset="1"/>
-    </LinearGradientBrush>
-</Border.Background>
-<Border.Effect>
-<DropShadowEffect Color="#0F172A" Opacity="0.06" BlurRadius="20" Direction="270" ShadowDepth="4"/>
-</Border.Effect>
+                <!-- CARD 1: Chiffre d'Affaires (CA Net) -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,14,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="Sales"/>
+                    </Border.InputBindings>
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
-                        
-                        <Grid Grid.Row="0" Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="Meilleurs Jours de Vente" FontSize="14" FontWeight="SemiBold" Foreground="#334155" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                            <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableBestDaysGroupings}" SelectedItem="{Binding SelectedBestDaysGrouping}" Width="180" HorizontalAlignment="Right">
-                                <ComboBox.Resources>
-                                    <Style TargetType="ComboBoxItem">
-                                        <Setter Property="Foreground" Value="#1E293B"/>
-                                    </Style>
-                                </ComboBox.Resources>
-                            </ComboBox>
-                        </Grid>
 
-                        <lvc:CartesianChart  Background="Transparent" Grid.Row="1" Series="{Binding BestDaysSeries}" LegendLocation="None" DisableAnimations="True" Hoverable="True">
-                            <lvc:CartesianChart.AxisX>
-                                <lvc:Axis Labels="{Binding BestDaysLabels}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                    <lvc:Axis.Separator>
-                                        <lvc:Separator IsEnabled="False" />
-                                    </lvc:Axis.Separator>
-                                </lvc:Axis>
-                            </lvc:CartesianChart.AxisX>
-                            <lvc:CartesianChart.AxisY>
-                                <lvc:Axis LabelFormatter="{Binding YFormatter}" Foreground="#64748B" FontSize="11" FontWeight="Medium">
-                                    <lvc:Axis.Separator>
-                                        <lvc:Separator Stroke="#E2E8F0" StrokeThickness="1" StrokeDashArray="4"/>
-                                    </lvc:Axis.Separator>
-                                </lvc:Axis>
-                            </lvc:CartesianChart.AxisY>
-                        </lvc:CartesianChart>
+                        <DockPanel Grid.Row="0" LastChildFill="True">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#EFF6FF" Margin="0,0,10,0">
+                                <TextBlock Text="💰" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Border DockPanel.Dock="Right" Background="#DCFCE7" CornerRadius="8" Padding="7,3" VerticalAlignment="Center"
+                                    ToolTip="{Binding RevenueTargetTooltip}"
+                                    Visibility="{Binding HasRevenueTarget, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="{Binding RevenueTargetRatio}" FontSize="11" FontWeight="Bold" Foreground="#166534"/>
+                            </Border>
+                            <TextBlock Text="Chiffre d'Affaires" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,4">
+                            <TextBlock Text="{Binding FormattedRevenue}" FontSize="24" FontWeight="Bold" Foreground="#0F172A"/>
+                        </Viewbox>
+
+                        <ProgressBar Grid.Row="2" Minimum="0" Maximum="100" Value="{Binding RevenueTargetProgress, Mode=OneWay}"
+                                     Height="4" Foreground="#22C55E" Background="#E2E8F0" BorderThickness="0" Margin="0,0,0,6"
+                                     Visibility="{Binding HasRevenueTarget, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+
+                        <DockPanel Grid.Row="3" LastChildFill="True" Margin="0,2,0,0">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding RevenueDeltaText}" Foreground="{Binding RevenueDeltaColor}"
+                                       FontSize="11" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding HasRevenueDelta, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            <TextBlock Text="{Binding SalesSubtitle}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip="{Binding SalesSubtitle}"/>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+
+                <!-- CARD 2: Profit Net (+ Marge Brute FIFO subtitle + NetProfit KPI Target) -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,14,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="PnL"/>
+                    </Border.InputBindings>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" LastChildFill="True">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#ECFDF5" Margin="0,0,10,0">
+                                <TextBlock Text="📈" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Border DockPanel.Dock="Right" Background="#DCFCE7" CornerRadius="8" Padding="7,3" VerticalAlignment="Center"
+                                    ToolTip="{Binding NetProfitTargetTooltip}"
+                                    Visibility="{Binding HasNetProfitTarget, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="{Binding NetProfitTargetRatio}" FontSize="11" FontWeight="Bold" Foreground="#166534"/>
+                            </Border>
+                            <TextBlock Text="Profit Net" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,4">
+                            <TextBlock Text="{Binding FormattedNetProfit}" FontSize="24" FontWeight="Bold" Foreground="#059669"/>
+                        </Viewbox>
+
+                        <ProgressBar Grid.Row="2" Minimum="0" Maximum="100" Value="{Binding NetProfitTargetProgress, Mode=OneWay}"
+                                     Height="4" Foreground="#10B981" Background="#E2E8F0" BorderThickness="0" Margin="0,0,0,6"
+                                     Visibility="{Binding HasNetProfitTarget, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+
+                        <DockPanel Grid.Row="3" LastChildFill="True" Margin="0,2,0,0">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding ProfitDeltaText}" Foreground="{Binding ProfitDeltaColor}"
+                                       FontSize="11" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding HasProfitDelta, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            <TextBlock Text="{Binding ProfitSubtitle}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip="{Binding ProfitSubtitle}"/>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+
+                <!-- CARD 3: Volume des Achats -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,14,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="Purchases"/>
+                    </Border.InputBindings>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#EEF2FF" Margin="0,0,10,0">
+                                <TextBlock Text="🛒" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Volume des Achats" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,8">
+                            <TextBlock Text="{Binding FormattedPurchases}" FontSize="24" FontWeight="Bold" Foreground="#0F172A"/>
+                        </Viewbox>
+
+                        <DockPanel Grid.Row="2" LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding PurchasesDeltaText}" Foreground="{Binding PurchasesDeltaColor}"
+                                       FontSize="11" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding HasPurchasesDelta, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            <TextBlock Text="{Binding PurchasesSubtitle}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip="{Binding PurchasesSubtitle}"/>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+
+                <!-- CARD 4: Dépenses Totales -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,0,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="Expenses"/>
+                    </Border.InputBindings>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#FEF2F2" Margin="0,0,10,0">
+                                <TextBlock Text="💸" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Dépenses Totales" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,8">
+                            <TextBlock Text="{Binding FormattedExpenses}" FontSize="24" FontWeight="Bold" Foreground="#DC2626"/>
+                        </Viewbox>
+
+                        <DockPanel Grid.Row="2" LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding ExpensesDeltaText}" Foreground="{Binding ExpensesDeltaColor}"
+                                       FontSize="11" FontWeight="Bold" Margin="8,0,0,0" VerticalAlignment="Center"
+                                       Visibility="{Binding HasExpensesDelta, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            <TextBlock Text="{Binding ExpensesSubtitle}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </Grid>
+                </Border>
+
+                <!-- CARD 5: Valeur du Stock -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,14,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="Stock"/>
+                    </Border.InputBindings>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#FFFBEB" Margin="0,0,10,0">
+                                <TextBlock Text="📦" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Valeur du Stock" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,8">
+                            <TextBlock Text="{Binding FormattedStockValue}" FontSize="24" FontWeight="Bold" Foreground="#0F172A"/>
+                        </Viewbox>
+
+                        <TextBlock Grid.Row="2" Text="Valorisation FIFO actuelle" FontSize="11" Foreground="#64748B"/>
+                    </Grid>
+                </Border>
+
+                <!-- CARD 6: Créances Clients -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,14,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="Debts|CustomerDebts"/>
+                    </Border.InputBindings>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#ECFEFF" Margin="0,0,10,0">
+                                <TextBlock Text="🤝" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Créances Clients" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,8">
+                            <TextBlock Text="{Binding FormattedCustomerDebts}" FontSize="24" FontWeight="Bold" Foreground="#0284C7"/>
+                        </Viewbox>
+
+                        <TextBlock Grid.Row="2" Text="Encours client à recouvrer" FontSize="11" Foreground="#64748B"/>
+                    </Grid>
+                </Border>
+
+                <!-- CARD 7: Dettes Fournisseurs -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,14,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="Debts|SupplierDebts"/>
+                    </Border.InputBindings>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#FFF7ED" Margin="0,0,10,0">
+                                <TextBlock Text="🧾" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Dettes Fournisseurs" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,8">
+                            <TextBlock Text="{Binding FormattedSupplierDebts}" FontSize="24" FontWeight="Bold" Foreground="#EA580C"/>
+                        </Viewbox>
+
+                        <TextBlock Grid.Row="2" Text="Reste à régler aux fournisseurs" FontSize="11" Foreground="#64748B"/>
+                    </Grid>
+                </Border>
+
+                <!-- CARD 8: Liquidité Globale -->
+                <Border Style="{StaticResource ExecutiveCardStyle}" Margin="0,0,0,14" Cursor="Hand">
+                    <Border.InputBindings>
+                        <MouseBinding Gesture="LeftClick" Command="{Binding NavigateToFinancialReportCommand}" CommandParameter="Liquidity"/>
+                    </Border.InputBindings>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0">
+                            <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#F0FDF4" Margin="0,0,10,0">
+                                <TextBlock Text="🏦" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Liquidité (Caisses)" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                        </DockPanel>
+
+                        <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,8">
+                            <TextBlock Text="{Binding FormattedLiquidity}" FontSize="24" FontWeight="Bold" Foreground="#15803D"/>
+                        </Viewbox>
+
+                        <TextBlock Grid.Row="2" Text="Trésorerie totale disponible" FontSize="11" Foreground="#64748B"/>
+                    </Grid>
+                </Border>
+            </UniformGrid>
+
+            <!-- ==================== 5. CHARTS ROW 1: TREND & BREAKDOWN ==================== -->
+            <Grid Margin="0,0,0,18">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="1*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Line Chart: Performance Financière -->
+                <Border Grid.Column="0" Style="{StaticResource ChartPanelStyle}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="320"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                            <StackPanel DockPanel.Dock="Left">
+                                <TextBlock Text="Évolution Financière" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
+                                <TextBlock Text="Chiffre d'affaires, marge brute et dépenses" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
+                            </StackPanel>
+
+                            <Border DockPanel.Dock="Right" Background="#F1F5F9" CornerRadius="8" Padding="3" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Jour" Command="{Binding ChangeIntervalCommand}" CommandParameter="day">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsIntervalDay}" Value="True">
+                                                        <Setter Property="Background" Value="White"/>
+                                                        <Setter Property="Foreground" Value="#2563EB"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Semaine" Command="{Binding ChangeIntervalCommand}" CommandParameter="week">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsIntervalWeek}" Value="True">
+                                                        <Setter Property="Background" Value="White"/>
+                                                        <Setter Property="Foreground" Value="#2563EB"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Mois" Command="{Binding ChangeIntervalCommand}" CommandParameter="month">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsIntervalMonth}" Value="True">
+                                                        <Setter Property="Background" Value="White"/>
+                                                        <Setter Property="Foreground" Value="#2563EB"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Année" Command="{Binding ChangeIntervalCommand}" CommandParameter="year">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsIntervalYear}" Value="True">
+                                                        <Setter Property="Background" Value="White"/>
+                                                        <Setter Property="Foreground" Value="#2563EB"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </DockPanel>
+
+                        <lvc:CartesianChart Grid.Row="1"
+                                            Background="Transparent"
+                                            Series="{Binding AnalyticsSeries}"
+                                            XAxes="{Binding AnalyticsXAxes}"
+                                            YAxes="{Binding CommonYAxes}"
+                                            LegendPosition="Top"
+                                            ZoomMode="X"
+                                            MouseWheel="Chart_MouseWheel"/>
+
+                        <StackPanel Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    Visibility="{Binding ShowLineChartEmpty, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <TextBlock Text="Aucune donnée financière sur cette période" FontSize="13.5" FontWeight="SemiBold" Foreground="#94A3B8" HorizontalAlignment="Center"/>
+                            <TextBlock Text="Sélectionnez un autre intervalle ou élargissez la période." FontSize="12" Foreground="#CBD5E1" Margin="0,4,0,0" HorizontalAlignment="Center"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Donut Chart: Répartition des Ventes -->
+                <Border Grid.Column="2" Style="{StaticResource ChartPanelStyle}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="210"/>
+                            <RowDefinition Height="110"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                            <TextBlock DockPanel.Dock="Left" Text="Répartition Ventes" FontSize="16" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                            <Border DockPanel.Dock="Right" Background="#F1F5F9" CornerRadius="8" Padding="3" HorizontalAlignment="Right">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="Marque" Command="{Binding ChangeDonutGroupingCommand}" CommandParameter="Marque">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsDonutByBrand}" Value="True">
+                                                        <Setter Property="Background" Value="White"/>
+                                                        <Setter Property="Foreground" Value="#2563EB"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Catégorie" Command="{Binding ChangeDonutGroupingCommand}" CommandParameter="Catégorie">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsDonutByCategory}" Value="True">
+                                                        <Setter Property="Background" Value="White"/>
+                                                        <Setter Property="Foreground" Value="#2563EB"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </Border>
+                        </DockPanel>
+
+                        <lvc:PieChart Grid.Row="1"
+                                      Series="{Binding DonutSeries}"
+                                      LegendPosition="Hidden"
+                                      Background="Transparent"
+                                      Margin="8"/>
+
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding DonutLegendItems}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,3">
+                                            <Ellipse DockPanel.Dock="Left" Width="9" Height="9" Fill="{Binding ColorHex}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding PercentageText}" FontSize="11.5" FontWeight="Bold" Foreground="#0F172A" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding FormattedRevenue}" FontSize="11.5" Foreground="#64748B" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="Medium" Foreground="#334155" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <TextBlock Grid.Row="1" Grid.RowSpan="2" Text="Aucune vente à répartir sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="{Binding ShowDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                     </Grid>
                 </Border>
             </Grid>
-        </Border>
 
+            <!-- ==================== 6. CHARTS ROW 2: TOP CLIENTS & TOP PRODUCTS ==================== -->
+            <Grid Margin="0,0,0,18">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
 
+                <!-- Top 5 Clients -->
+                <Border Grid.Column="0" Style="{StaticResource ChartPanelStyle}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="340"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableWilayas}"
+                                                                    DefaultText="Wilayas"
+                                                                    Width="145"
+                                                                    Margin="0,0,8,0"
+                                                                    ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                                <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableCommunes}"
+                                                                    DefaultText="Communes"
+                                                                    Width="150"
+                                                                    ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                            </StackPanel>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Top 5 Clients" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
+                                <TextBlock Text="CA réalisé vs dette actuelle" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <lvc:CartesianChart Grid.Row="1"
+                                            Background="Transparent"
+                                            Series="{Binding TopClientsSeries}"
+                                            YAxes="{Binding TopClientsYAxes}"
+                                            LegendPosition="Top"
+                                            TooltipFindingStrategy="CompareOnlyY"/>
+
+                        <TextBlock Grid.Row="1" Text="Aucun client trouvé pour ces critères" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="{Binding ShowTopClientsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    </Grid>
+                </Border>
+
+                <!-- Top 5 Produits -->
+                <Border Grid.Column="2" Style="{StaticResource ChartPanelStyle}">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="340"/>
+                        </Grid.RowDefinitions>
+
+                        <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
+                            <controls:ModernMultiSelectComboBox DockPanel.Dock="Right"
+                                                                ItemsSource="{Binding AvailableCategories}"
+                                                                DefaultText="Toutes les Catégories"
+                                                                Width="190"
+                                                                VerticalAlignment="Center"
+                                                                ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="Top 5 Produits" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
+                                <TextBlock Text="Chiffre d'affaires &amp; marge générée" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <lvc:CartesianChart Grid.Row="1"
+                                            Background="Transparent"
+                                            Series="{Binding TopProductsSeries}"
+                                            YAxes="{Binding TopProductsYAxes}"
+                                            LegendPosition="Top"
+                                            TooltipFindingStrategy="CompareOnlyY"/>
+
+                        <TextBlock Grid.Row="1" Text="Aucun produit vendu pour ces critères" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Visibility="{Binding ShowTopProductsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                    </Grid>
+                </Border>
             </Grid>
-        </ScrollViewer>
-        </Grid>
+
+            <!-- ==================== 7. CHARTS ROW 3: BEST DAYS ACTIVITY ==================== -->
+            <Border Style="{StaticResource ChartPanelStyle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="260"/>
+                    </Grid.RowDefinitions>
+
+                    <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                        <StackPanel DockPanel.Dock="Left">
+                            <TextBlock Text="Activité &amp; Pics de Vente" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
+                            <TextBlock Text="Performance par jour de la semaine ou dates les plus rentables" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
+                        </StackPanel>
+
+                        <Border DockPanel.Dock="Right" Background="#F1F5F9" CornerRadius="8" Padding="3" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Par Jour (Lun-Dim)" Command="{Binding ChangeBestDaysModeCommand}" CommandParameter="Par Jour">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBestDaysByWeekday}" Value="True">
+                                                    <Setter Property="Background" Value="White"/>
+                                                    <Setter Property="Foreground" Value="#2563EB"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Content="Meilleures Dates" Command="{Binding ChangeBestDaysModeCommand}" CommandParameter="Meilleures Dates">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsBestDaysByDate}" Value="True">
+                                                    <Setter Property="Background" Value="White"/>
+                                                    <Setter Property="Foreground" Value="#2563EB"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </DockPanel>
+
+                    <lvc:CartesianChart Grid.Row="1"
+                                        Background="Transparent"
+                                        Series="{Binding BestDaysSeries}"
+                                        XAxes="{Binding BestDaysXAxes}"
+                                        YAxes="{Binding CommonYAxes}"
+                                        LegendPosition="Hidden"/>
+
+                    <TextBlock Grid.Row="1" Text="Aucune vente enregistrée sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Visibility="{Binding ShowBestDaysEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                </Grid>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

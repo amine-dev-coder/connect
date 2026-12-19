@@ -1,11 +1,11 @@
 <UserControl x:Class="StoreFlow.Desktop.Views.QuickAddProductView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
-             mc:Ignorable="d" 
-             d:DesignHeight="700" d:DesignWidth="800">
-             
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             d:DesignHeight="760" d:DesignWidth="820">
+
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
     </UserControl.Resources>
@@ -13,137 +13,217 @@
     <!-- Overlay Background -->
     <Border Background="#99000000" Visibility="{Binding IsOpen, Converter={StaticResource BoolToVis}}" Panel.ZIndex="100">
         <!-- Modal Card -->
-        <Border Background="White" Width="550" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="0">
+        <Border Background="White" Width="620" MaxHeight="740" CornerRadius="12" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="0">
             <Border.Effect>
-                <DropShadowEffect Color="Black" Opacity="0.1" BlurRadius="10" ShadowDepth="0"/>
+                <DropShadowEffect Color="Black" Opacity="0.14" BlurRadius="18" ShadowDepth="0"/>
             </Border.Effect>
-            
+
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
                 <!-- Header -->
-                <Border Grid.Row="0" Background="#F3F4F6" Padding="20" CornerRadius="12,12,0,0">
-                    <TextBlock Text="Nouveau Produit" FontSize="18" FontWeight="Bold" Foreground="#111827"/>
+                <Border Grid.Row="0" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="0,0,0,1" Padding="22,16" CornerRadius="12,12,0,0">
+                    <Grid>
+                        <TextBlock Text="{Binding ModalTitle}" FontSize="18" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                        <Button Content="✕" Command="{Binding CancelCommand}" HorizontalAlignment="Right"
+                                Background="Transparent" BorderThickness="0" FontSize="15" FontWeight="Bold"
+                                Foreground="#64748B" Cursor="Hand" Padding="6,2"/>
+                    </Grid>
                 </Border>
 
-                <!-- Form -->
-                <StackPanel Grid.Row="1" Margin="20">
-                    
-                    <!-- Row 1: Nom du Produit (full width) -->
-                    <TextBlock FontWeight="SemiBold" Margin="0,0,0,5">
-                        <Run Text="Nom du produit "/>
-                        <Run Text="*" Foreground="#DC2626"/>
-                    </TextBlock>
-                    <TextBox Text="{Binding Nom, UpdateSourceTrigger=PropertyChanged}" Height="35" Padding="5" Margin="0,0,0,15" />
-                    
-                    <!-- 2-Column Grid for the rest -->
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="15"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
+                <!-- Scrollable Form -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="22,18">
+                    <StackPanel>
+                        <!-- Nom du Produit -->
+                        <TextBlock FontWeight="SemiBold" FontSize="12.5" Foreground="#334155" Margin="0,0,0,5">
+                            <Run Text="Nom du produit "/>
+                            <Run Text="*" Foreground="#DC2626"/>
+                        </TextBlock>
+                        <TextBox Text="{Binding Nom, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0,0,0,12"/>
 
-                        <!-- Row 2: Référence | Marque -->
-                        <StackPanel Grid.Row="0" Grid.Column="0">
-                            <TextBlock Text="Référence (Optionnel)" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#6B7280"/>
-                            <TextBox Text="{Binding Reference, UpdateSourceTrigger=PropertyChanged}" Height="35" Padding="5" Margin="0,0,0,15" />
-                        </StackPanel>
+                        <!-- 2-Column Grid -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="14"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
 
-                        <StackPanel Grid.Row="0" Grid.Column="2">
-                            <TextBlock Text="Marque (Optionnel)" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#6B7280"/>
-                            <TextBox Text="{Binding Marque, UpdateSourceTrigger=PropertyChanged}" Height="35" Padding="5" Margin="0,0,0,15" />
-                        </StackPanel>
+                            <!-- Row 0: Référence | Marque -->
+                            <StackPanel Grid.Row="0" Grid.Column="0">
+                                <TextBlock Text="Référence" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <TextBox Text="{Binding Reference, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0,0,0,12"/>
+                            </StackPanel>
 
-                        <!-- Row 3: Pièces/Carton | Prix d'Achat -->
-                        <StackPanel Grid.Row="1" Grid.Column="0">
-                            <TextBlock Text="Pièces / Carton (Optionnel)" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#6B7280"/>
-                            <TextBox Text="{Binding PiecesPerCarton, UpdateSourceTrigger=PropertyChanged}" Height="35" Padding="5" Margin="0,0,0,15" />
-                        </StackPanel>
+                            <StackPanel Grid.Row="0" Grid.Column="2">
+                                <TextBlock Text="Marque" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <TextBox Text="{Binding Marque, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0,0,0,12"/>
+                            </StackPanel>
 
-                        <StackPanel Grid.Row="1" Grid.Column="2">
-                            <TextBlock Text="Prix d'Achat (Optionnel)" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#6B7280"/>
-                            <TextBox Text="{Binding PrixAchat, UpdateSourceTrigger=PropertyChanged}" Height="35" Padding="5" Margin="0,0,0,15" />
-                        </StackPanel>
+                            <!-- Row 1: Code-barres (+ auto-gen) | Catégorie (+ quick add) -->
+                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,0,12">
+                                <TextBlock Text="Code-barres (EAN / SKU)" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding Barcode, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0"/>
+                                    <Button Grid.Column="2" Content="⚡ Générer" Command="{Binding GenerateBarcodeCommand}"
+                                            ToolTip="Générer un code-barres EAN-13 valide"
+                                            Background="#F1F5F9" Foreground="#334155" BorderBrush="#CBD5E1" BorderThickness="1"
+                                            Padding="10,0" Height="36" FontSize="11.5" FontWeight="SemiBold" Cursor="Hand">
+                                        <Button.Resources>
+                                            <Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style>
+                                        </Button.Resources>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
 
-                        <!-- Row 4: Prix de Détail | Prix de Gros -->
-                        <StackPanel Grid.Row="2" Grid.Column="0">
-                            <TextBlock Text="Prix de Détail (Optionnel)" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#6B7280"/>
-                            <TextBox Text="{Binding PrixDetail, UpdateSourceTrigger=PropertyChanged}" Height="35" Padding="5" Margin="0,0,0,15" />
-                        </StackPanel>
+                            <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,12">
+                                <TextBlock Text="Catégorie" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox Grid.Column="0" ItemsSource="{Binding Categories}" SelectedItem="{Binding SelectedCategory}"
+                                              DisplayMemberPath="Name" Height="36" VerticalContentAlignment="Center"/>
+                                    <Button Grid.Column="2" Content="+" Command="{Binding ToggleAddCategoryCommand}"
+                                            ToolTip="Créer une nouvelle catégorie"
+                                            Background="#EFF6FF" Foreground="#1D4ED8" BorderBrush="#BFDBFE" BorderThickness="1"
+                                            Width="36" Height="36" FontSize="16" FontWeight="Bold" Cursor="Hand">
+                                        <Button.Resources>
+                                            <Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style>
+                                        </Button.Resources>
+                                    </Button>
+                                </Grid>
 
-                        <StackPanel Grid.Row="2" Grid.Column="2">
-                            <TextBlock Text="Prix de Gros (Optionnel)" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#6B7280"/>
-                            <TextBox Text="{Binding PrixGros, UpdateSourceTrigger=PropertyChanged}" Height="35" Padding="5" Margin="0,0,0,15" />
-                        </StackPanel>
-                    </Grid>
+                                <!-- Inline Category Creator -->
+                                <Grid Margin="0,6,0,0" Visibility="{Binding IsAddingCategory, Converter={StaticResource BoolToVis}}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="6"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox Grid.Column="0" Text="{Binding NewCategoryName, UpdateSourceTrigger=PropertyChanged}"
+                                             Height="32" Padding="8,4" Margin="0" FontSize="12"/>
+                                    <Button Grid.Column="2" Content="Ajouter" Command="{Binding CreateNewCategoryCommand}"
+                                            Background="#2563EB" Foreground="White" BorderThickness="0" Padding="10,0" Height="32" FontSize="11.5" FontWeight="SemiBold" Cursor="Hand">
+                                        <Button.Resources>
+                                            <Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style>
+                                        </Button.Resources>
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
 
-                    <!-- Error Message -->
-                    <Border Background="#FFEBEE" BorderBrush="#FFCDD2" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,15">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Visibility" Value="Visible"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ErrorMessage}" Value="">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding ErrorMessage}" Value="{x:Null}">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock Text="{Binding ErrorMessage}" Foreground="#D32F2F" TextWrapping="Wrap"/>
-                    </Border>
+                            <!-- Row 2: Pièces/Carton | Stock Minimum -->
+                            <StackPanel Grid.Row="2" Grid.Column="0">
+                                <TextBlock Text="Pièces / Carton" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <TextBox Text="{Binding PiecesPerCarton, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0,0,0,12"/>
+                            </StackPanel>
 
-                    <!-- Success Message -->
-                    <Border Background="#E8F5E9" BorderBrush="#C8E6C9" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,15">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Visibility" Value="Visible"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SuccessMessage}" Value="">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding SuccessMessage}" Value="{x:Null}">
-                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock Text="{Binding SuccessMessage}" Foreground="#2E7D32" TextWrapping="Wrap" FontWeight="Bold"/>
-                    </Border>
-                </StackPanel>
+                            <StackPanel Grid.Row="2" Grid.Column="2">
+                                <TextBlock Text="Stock Minimum (Seuil d'alerte)" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <TextBox Text="{Binding StockMinimum, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0,0,0,12"/>
+                            </StackPanel>
+
+                            <!-- Row 3: Prix d'Achat | Prix de Détail -->
+                            <StackPanel Grid.Row="3" Grid.Column="0" Margin="0,0,0,12">
+                                <TextBlock Text="Prix d'Achat (DA)" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <TextBox Text="{Binding PrixAchat, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0"/>
+                            </StackPanel>
+
+                            <StackPanel Grid.Row="3" Grid.Column="2" Margin="0,0,0,12">
+                                <TextBlock Text="Prix de Détail (DA)" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <TextBox Text="{Binding PrixDetail, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0"/>
+                                <TextBlock Text="{Binding RetailMarginPreviewText, Mode=OneWay}" Foreground="{Binding RetailMarginColor, Mode=OneWay}"
+                                           FontSize="11.5" FontWeight="SemiBold" Margin="2,4,0,0"/>
+                            </StackPanel>
+
+                            <!-- Row 4: Prix de Gros | Statut Actif -->
+                            <StackPanel Grid.Row="4" Grid.Column="0">
+                                <TextBlock Text="Prix de Gros (DA)" FontWeight="SemiBold" FontSize="12.5" Foreground="#475569" Margin="0,0,0,5"/>
+                                <TextBox Text="{Binding PrixGros, UpdateSourceTrigger=PropertyChanged}" Height="36" Padding="8,6" Margin="0"/>
+                                <TextBlock Text="{Binding WholesaleMarginPreviewText, Mode=OneWay}" Foreground="{Binding WholesaleMarginColor, Mode=OneWay}"
+                                           FontSize="11.5" FontWeight="SemiBold" Margin="2,4,0,0"/>
+                            </StackPanel>
+
+                            <Border Grid.Row="4" Grid.Column="2" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8"
+                                    Padding="12,8" VerticalAlignment="Top" Margin="0,20,0,0">
+                                <CheckBox IsChecked="{Binding IsActiveProduct}" Content="Produit actif (catalogue vente)"
+                                          FontWeight="SemiBold" FontSize="12.5" Foreground="#0F172A" VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+
+                        <!-- Error Message -->
+                        <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,12,0,0">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ErrorMessage}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ErrorMessage}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding ErrorMessage}" Foreground="#B91C1C" FontWeight="SemiBold" FontSize="12.5" TextWrapping="Wrap"/>
+                        </Border>
+
+                        <!-- Success Message -->
+                        <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,12,0,0">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding SuccessMessage}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding SuccessMessage}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding SuccessMessage}" Foreground="#047857" TextWrapping="Wrap" FontWeight="Bold" FontSize="12.5"/>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
 
                 <!-- Footer Actions -->
-                <Border Grid.Row="2" Background="#F9FAFB" Padding="20" CornerRadius="0,0,12,12">
+                <Border Grid.Row="2" Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="22,14" CornerRadius="0,0,12,12">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                        <Button Content="Annuler" Command="{Binding CancelCommand}" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" 
-                                Foreground="#374151" Padding="20,10" FontWeight="SemiBold" Margin="0,0,10,0" Cursor="Hand">
+                        <Button Content="Annuler" Command="{Binding CancelCommand}" Background="White" BorderBrush="#CBD5E1" BorderThickness="1"
+                                Foreground="#334155" Padding="18,9" FontWeight="SemiBold" Margin="0,0,10,0" Cursor="Hand">
                             <Button.Resources>
-                                <Style TargetType="Border">
-                                    <Setter Property="CornerRadius" Value="6"/>
-                                </Style>
+                                <Style TargetType="Border"><Setter Property="CornerRadius" Value="7"/></Style>
                             </Button.Resources>
                         </Button>
-                        <Button Content="Enregistrer" Command="{Binding SaveCommand}" Background="#2563EB" BorderThickness="0" 
-                                Foreground="White" Padding="30,10" FontWeight="SemiBold" Cursor="Hand">
+                        <Button Command="{Binding SaveCommand}" Background="#2563EB" BorderThickness="0"
+                                Foreground="White" Padding="24,9" FontWeight="SemiBold" Cursor="Hand">
                             <Button.Resources>
-                                <Style TargetType="Border">
-                                    <Setter Property="CornerRadius" Value="6"/>
-                                </Style>
+                                <Style TargetType="Border"><Setter Property="CornerRadius" Value="7"/></Style>
                             </Button.Resources>
                             <Button.Style>
                                 <Style TargetType="Button">
+                                    <Setter Property="Content" Value="Enregistrer"/>
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding IsLoading}" Value="True">
                                             <Setter Property="IsEnabled" Value="False"/>
@@ -155,7 +235,6 @@
                         </Button>
                     </StackPanel>
                 </Border>
-                
             </Grid>
         </Border>
     </Border>

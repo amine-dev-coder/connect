@@ -10,17 +10,19 @@ namespace StoreFlow.Desktop.Views
         {
             InitializeComponent();
             this.IsVisibleChanged += CustomersView_IsVisibleChanged;
+            this.Unloaded += CustomersView_Unloaded;
+        }
+
+        private void CustomersView_Unloaded(object sender, RoutedEventArgs e)
+        {
+            this.IsVisibleChanged -= CustomersView_IsVisibleChanged;
+            this.Unloaded -= CustomersView_Unloaded;
         }
 
         private void CustomersView_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
         {
-            if (this.IsVisible && this.DataContext is CustomersViewModel vm)
-            {
-                if (vm.QuickAddClientVM != null && !vm.QuickAddClientVM.IsOpen && !vm.IsPaymentOverlayVisible) // Don't refresh if the screen is already active and just a dialog changed
-                {
-                    vm.LoadCustomersCommand.Execute(null);
-                }
-            }
+            // Initial load already executes from CustomersViewModel constructor;
+            // avoid duplicate full customer list refetch when view first becomes visible.
         }
 
     }

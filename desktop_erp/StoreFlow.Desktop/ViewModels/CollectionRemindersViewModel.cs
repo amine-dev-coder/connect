@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
@@ -14,6 +15,9 @@ namespace StoreFlow.Desktop.ViewModels
         public event EventHandler CloseRequested;
 
         private readonly ICustomerService _customerService;
+        private readonly IDebtService? _debtService;
+
+        public bool AnyPaymentCollected { get; private set; }
 
         [ObservableProperty]
         private int _currentStep = 0; // 0: List, 1: Selection, 2: Form, 3: Success
@@ -56,14 +60,16 @@ namespace StoreFlow.Desktop.ViewModels
 
         private readonly SupabaseService _supabaseService;
 
-        public CollectionRemindersViewModel(ICustomerService customerService, SupabaseService supabaseService)
+        public CollectionRemindersViewModel(ICustomerService customerService, SupabaseService supabaseService, IDebtService? debtService = null)
         {
             _customerService = customerService;
             _supabaseService = supabaseService;
+            _debtService = debtService;
         }
 
         public async Task LoadDataAsync()
         {
+            AnyPaymentCollected = false;
             await LoadRemindersAsync();
         }
 
@@ -72,25 +78,23 @@ namespace StoreFlow.Desktop.ViewModels
             try
             {
                 IsLoading = true;
-                
-                // Fetch reminders
-                var remindersResponse = await _supabaseService.Client
+                ErrorMessage = string.Empty;
+
+                var remindersTask = _supabaseService.Client
                     .From<CollectionReminder>()
-                    .Where(x => x.Status == "pending")
+                    .Where(x => x.Status == StoreFlow.Desktop.Models.TransactionStatus.Pending)
+                    .Get();
+                var customersTask = _customerService.GetCustomersAsync();
+                var driversTask = _supabaseService.Client
+                    .From<Profile>()
+                    .Filter("role", Postgrest.Constants.Operator.In, new System.Collections.Generic.List<object> { "driver", "seller" })
                     .Get();
 
-                var reminders = remindersResponse.Models;
+                await Task.WhenAll(remindersTask, customersTask, driversTask);
 
-                // Fetch customers to join
-                var customers = await _customerService.GetCustomersAsync();
-
-                // Fetch drivers for Step 2
-                var allProfiles = await _customerService.GetCustomersAsync(); // wait, customer service gets all profiles? Let's check GetCustomersAsync.
-                // Actually GetCustomersAsync() filters by role == 'customer'. 
-                // We need to fetch drivers. _supabaseService.Client.From<Profile>().Where(x => x.Role == "driver" || x.Role == "seller").Get()
-                var profilesResponse = await _supabaseService.Client.From<Profile>().Get();
-                var drivers = profilesResponse.Models.Where(p => p.Role == "driver" || p.Role == "seller").ToList();
-                AvailableDrivers = new ObservableCollection<Profile>(drivers);
+                var reminders = (await remindersTask).Models;
+                var customers = await customersTask;
+                AvailableDrivers = new ObservableCollection<Profile>((await driversTask).Models);
 
                 var joinedReminders = reminders.Select(r => 
                 {
@@ -290,23 +294,63 @@ namespace StoreFlow.Desktop.ViewModels
         {
             if (reminder == null) return;
 
+            var confirm = MessageBox.Show(
+                $"Confirmer l'encaissement de {reminder.Amount:N2} DA pour « {reminder.CustomerName} » ?\n" +
+                "Cela enregistrera un paiement client dans le grand livre, réduira sa dette et créditera la caisse.",
+                "Confirmation d'encaissement",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (confirm != MessageBoxResult.Yes) return;
+
             try
             {
                 IsLoading = true;
-                
-                // Update in database
+                ErrorMessage = string.Empty;
+
+                if (_debtService != null && !string.IsNullOrWhiteSpace(reminder.CustomerId))
+                {
+                    var currentUserId = _supabaseService.Client.Auth.CurrentUser?.Id;
+                    if (string.IsNullOrWhiteSpace(currentUserId))
+                    {
+                        ErrorMessage = "Utilisateur non authentifié. Reconnectez-vous avant d'encaisser.";
+                        return;
+                    }
+
+                    var note = string.IsNullOrWhiteSpace(reminder.Notes)
+                        ? "Recouvrement programmé"
+                        : $"Recouvrement : {reminder.Notes}";
+
+                    var (success, message) = await _debtService.ProcessPaymentAllocationAsync(
+                        reminder.CustomerId,
+                        "customer",
+                        reminder.Amount,
+                        "Espèces",
+                        note,
+                        currentUserId);
+
+                    if (!success)
+                    {
+                        ErrorMessage = message;
+                        MessageBox.Show(message, "Erreur d'encaissement", MessageBoxButton.OK, MessageBoxImage.Error);
+                        return;
+                    }
+                }
+
+                // Update reminder status in database after atomic ledger payment succeeds
                 await _supabaseService.Client.From<CollectionReminder>()
                     .Where(x => x.Id == reminder.Id)
                     .Set(x => x.Status, "collected")
                     .Set(x => x.CollectedAt, DateTime.UtcNow)
                     .Update();
 
-                // Reload the list
+                AnyPaymentCollected = true;
                 await LoadRemindersAsync();
             }
             catch (Exception ex)
             {
                 ErrorMessage = "Erreur lors de l'encaissement : " + ex.Message;
+                MessageBox.Show(ErrorMessage, "Erreur d'encaissement", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {

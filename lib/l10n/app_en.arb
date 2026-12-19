@@ -13,6 +13,9 @@
   "logout": "Logout",
   "errorLoadingCategories": "Failed to load categories",
   "searchProduct": "Search product...",
+  "searchProductHint": "Search by name, brand or ref",
+  "byCategory": "By Category",
+  "byBrand": "By Brand",
   "noProducts": "No products found",
   "coulissage": "Coulissage: {count}",
   "retailPrice": "Retail Price: {price}",
@@ -61,6 +64,8 @@
   "cancelled": "Cancelled",
   "assignedOrders": "Assigned Orders",
   "confirmDelivery": "Confirm Delivery",
+  "total": "Total",
+  "deleteAll": "Delete All",
   "paidAmount": "Paid Amount",
   "location": "Location (City/Address)",
   "address": "Address",
@@ -72,7 +77,7 @@
   "editData": "Edit Data",
   "currency": "DA",
   "lastOrder": "Last Order",
-  "todaysCash": "Today's Cash",
+  "todaysCash": "Today's Revenue",
   "toDeliver": "To Deliver",
   "paidInFull": "Paid in Full",
   "paidInFullSubtitle": "Paid in Full",
@@ -112,11 +117,10 @@
   "debtorsList": "Debtors List",
   "noDebtorsFound": "No debtors found.",
   "noActiveOrders": "No active orders",
-  "openingBalance": "Opening Balance",
+
   "amount": "Amount",
   "confirm": "Confirm",
-  "initialCashPrompt": "Please enter the cash amount taken from the store this morning.",
-  "foodAllowanceDeduction": "* A 250 DZD deduction will be applied for food expenses.",
+
   "supplier": "Supplier",
   "newPurchase": "New Purchase",
   "priceChangedWarning": "Price changed from {oldPrice} to {newPrice}. Intentional?",
@@ -152,5 +156,359 @@
   "invalidPhone": "Invalid Algerian format (+213...)",
   "switchToEmail": "Use Email Login",
   "switchToPhone": "Use Phone Login",
-  "verifyAndLogin": "Verify & Login"
+  "verifyAndLogin": "Verify & Login",
+  "paySupplier": "Pay Supplier",
+  "searchForSupplier": "Search for a supplier",
+  "supplierNameLabel": "Supplier: {name}",
+  "currentSupplierDebt": "Current Debt: {amount}",
+  "soldeCaisse": "Cashbox Balance: {amount}",
+  "insufficientCashbox": "Insufficient cashbox balance",
+  "supplierCreditWarning": "Warning: Overpayment will create credit of {amount}",
+  "discrepancyReason": "Discrepancy Reason (Why is there a difference?)",
+  "confirmWithDifference": "Confirm with Difference",
+  "lightMode": "Light Mode",
+  "darkMode": "Dark Mode",
+  "language": "Language",
+  "connect": "Connect",
+  "add": "Add",
+  "cancel": "Cancel",
+  "ok": "OK",
+  "unknown": "Unknown",
+
+  "closingCashRegister": "Closing Cash Register",
+  "addExpense": "Add Expense",
+  "expenseName": "Expense Name (e.g., Fuel)",
+  "amountDzd": "Amount (DZD)",
+  "errorAddingExpense": "Error adding expense: {error}",
+  "cashRegister": "Cash Register",
+  "startYourDay": "Start your day",
+
+  "currentBalance": "Current Balance",
+  "actualCash": "Actual Cash:",
+  "difference": "Difference:",
+  "reasonLabel": "Reason: {reason}",
+  "registerClosed": "REGISTER CLOSED",
+
+  "inflow": "In",
+  "outflow": "Out",
+  "transactions": "Transactions",
+  "closeRegisterLong": "CLOSE REGISTER FOR TODAY",
+  "selectLanguage": "Select Language",
+  "english": "English",
+  "arabic": "Arabic",
+  "french": "French",
+  "todaySales": "Today's Sales",
+  "errorLoadingSales": "Error: {error}",
+  "tapForDetails": "Tap for details",
+  "unknownCustomer": "Unknown Customer",
+  "unknownProduct": "Unknown Product",
+  "moreItems": " {count} more",
+  "noItems": "No items",
+  "totalAmountDzd": "Total: {amount} DZD",
+  "deliveryLabel": "Delivery: {date}",
+  "orderAcceptedMsg": "Order accepted! Delivery: {date}",
+  "acceptanceFailed": "Acceptance failed: {error}",
+  "deliveryConfirmedMsg": "✓ Delivery confirmed! Generating receipt...",
+  "deliveryFailed": "Delivery failed: {error}",
+  "noAuditLog": "No audit log found for this order yet.",
+  "noOrdersMsg": "No orders yet — you'll see new orders here instantly when customers place them",
+  "todaySalesTitle": "Today's Sales",
+  "refresh": "Refresh",
+  "noSalesToday": "No sales today",
+  "totalRevenue": "Total Revenue",
+  "vente": "sale",
+  "ventes": "sales",
+  "directSale": "Direct Sale",
+  "customerInconnu": "Unknown Client",
+  "paye": "Paid: {amount}",
+  "reste": "Remaining",
+  "whatsappError": "Could not open WhatsApp: {error}",
+  "productAlreadyInList": "Product already in list",
+  "selectSupplierAndItems": "Please select a supplier and add items.",
+  "purchaseCompleted": "Purchase Completed",
+  "purchaseIdLabel": "Purchase ID: {id}",
+  "supplierLabel": "Supplier: {name}",
+  "totalPurchaseLabel": "Total: {amount}",
+  "costTrackingEnabled": "✅ Cost tracking enabled",
+  "inventoryUpdated": "✅ Inventory updated",
+  "purchaseReceiptTitle": "Purchase Receipt: {name}",
+  "qty": "Qty",
+  "priceDa": "Price (DA)",
+  "discPercent": "Disc %",
+  "expectedBalance": "Expected Balance",
+
+  "appliedDiscount": "Applied Discount",
+  "totalBalance": "Total Balance",
+  "paymentMade": "Payment Made",
+  "newBalance": "New Balance",
+  "footerText": "Connect Store - Commercial Management Software",
+  "thankYou": "Thank you for your trust!",
+  "orderDetails": "Order Details",
+  "unitPrice": "Unit Price",
+  "archiveReceipt": "RECEIPT ARCHIVE",
+  "syncStatus": "Sync Status",
+  "startingSync": "Starting Sync...",
+  "syncCycleComplete": "Sync Cycle Complete",
+  "syncResetRetry": "Sync state reset. Try syncing again.",
+  "syncQueueEmpty": "Sync queue is empty",
+  "enterNewPassword": "Please enter a new password",
+  "passwordsDoNotMatch": "Passwords do not match",
+  "passwordUpdated": "Password updated successfully!",
+  "resetPassword": "Reset Password",
+  "otpSent": "OTP sent successfully",
+  "invalidAmount": "Invalid Amount",
+  "insufficientFunds": "Insufficient Funds",
+  "paymentRecordedSharing": "Payment recorded. Sharing...",
+  "changeLanguage": "Change Language",
+  "close": "Close",
+  "confirmPassword": "Confirm Password",
+  "home": "Home",
+  "errorLoadingHistory": "Error loading history: {error}",
+  "@errorLoadingHistory": {
+    "placeholders": {
+      "error": {
+        "type": "Object",
+        "example": "Network error"
+      }
+    }
+  },
+  "productAlreadyInList": "Product already in list",
+  "selectSupplierAndItems": "Please select a supplier and add items",
+  "purchaseCompleted": "Purchase Completed",
+  "costTrackingEnabled": "Cost tracking enabled",
+  "inventoryUpdated": "Inventory updated",
+  "purchaseReceipt": "Purchase Receipt: {name}",
+  "@purchaseReceipt": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Supplier Name"
+      }
+    }
+  },
+  "dbErrorCostTracking": "DB Error: Cost tracking missing. Run SQL setup.",
+  "qty": "Qty",
+  "discountPercentShort": "Disc %",
+  "newPurchase": "New Purchase",
+  "searchSupplier": "Search Supplier",
+  "createSupplier": "Create '{name}'",
+  "@createSupplier": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Supplier Name"
+      }
+    }
+  },
+  "addNewProduct": "Add New Product",
+  "selectSupplier": "Select Supplier",
+  "itemsCount": "{count, plural, =0{No items} =1{1 Item} other{{count} Items}}",
+  "@itemsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "confirmPurchase": "Confirm Purchase",
+  "lastPrice": "Last: {price}",
+  "@lastPrice": {
+    "placeholders": {
+      "price": {
+        "type": "String",
+        "example": "100.00"
+      }
+    }
+  },
+  "priceChangedWarning": "Price changed! ({old} -> {newPrice})",
+  "@priceChangedWarning": {
+    "placeholders": {
+      "old": {
+        "type": "String",
+        "example": "100"
+      },
+      "newPrice": {
+        "type": "String",
+        "example": "120"
+      }
+    }
+  },
+  "refreshData": "Refresh data",
+  "pendingOrdersMessage": "You have {count, plural, =0{no pending orders} =1{1 pending order} other{{count} pending orders}}",
+  "deleteArchive": "Delete Archive",
+  "deleteScopePrompt": "Delete one order or all orders?",
+  "singleOrder": "Single Order",
+  "selectOrderToDelete": "Select Order to Delete",
+  "chooseAction": "Choose Action",
+  "downloadThenDelete": "Download then Delete",
+  "deleteOnly": "Delete Only",
+  "orderDeletedSuccess": "Order permanently removed from local storage",
+  "deleteOrdersCount": "Delete {count} orders",
+  "batchDeletePrompt": "Do you want to download receipts before deleting these orders from local archive?",
+  "localArchiveCleared": "Local archive permanently cleared",
+  "selectAll": "Select All",
+  "deleteSelected": "Delete Selected",
+  "enterSelectionMode": "Enter Selection Mode",
+  "expectedOn": "Expected on",
+  "products": "Products",
+  "viewReceiptPdf": "View Receipt (PDF)",
+  "customer": "Customer",
+  "acceptedExpected": "Accepted - Expected: {date}",
+  "supplier": "Supplier",
+  "client": "Client",
+  "supplierLabel": "Supplier:",
+  "clientLabel": "Client:",
+  "telLabel": "Tel:",
+  "addressLabel": "Address:",
+  "items": "Items",
+  "qty": "Qty",
+  "unitPrice": "Unit Price",
+  "totalPurchase": "Total Purchase",
+  "archiveReceipt": "Receipt Archive",
+  "paymentReceipt": "Payment Receipt",
+  "purchaseInvoice": "Purchase Invoice",
+  "salesInvoice": "Sales Invoice",
+  "orderDetails": "Order Details",
+  "appliedDiscount": "Applied Discount",
+  "totalBalance": "Total Balance",
+  "paymentMade": "Payment Made",
+  "newBalance": "New Balance",
+  "footerText": "Thank you for your business!",
+  "thankYou": "Thank You",
+  "previousDebt": "Previous Debt",
+  "paymentMethod": "Payment Method",
+  "cash": "Cash",
+  "bankTransfer": "Bank Transfer",
+  "check": "Check",
+  "other": "Other",
+  "addMoney": "Add Money",
+  "entryReason": "Entry Reason (e.g., Found Money)",
+  "transferBtn": "Transfer",
+  "transferMoney": "Transfer Money",
+  "transferBetweenRegisters": "Transfer Between Registers",
+  "currentRegister": "Current Register",
+  "selectTargetRegister": "Select Target Register",
+  "amountToTransfer": "Amount to Transfer",
+  "confirmTransfer": "Confirm Transfer",
+  "transferCompleted": "Transfer completed successfully!",
+  "insufficientBalance": "Insufficient balance",
+  "selectRegisterFirst": "Select target register first",
+  "transferOut": "Transfer Out",
+  "transferIn": "Transfer In",
+  "transferTo": "Transfer to {name}",
+  "@transferTo": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "John"
+      }
+    }
+  },
+  "transferFrom": "Transfer from {name}",
+  "@transferFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String",
+        "example": "Jane"
+      }
+    }
+  },
+  "totalExpenses": "Total Expenses",
+  "expenseDetails": "Expense Details",
+  "thisWeek": "This Week",
+  "thisMonth": "This Month",
+  "allPeriods": "All",
+  "today": "Today",
+  "noExpensesRecorded": "No expenses recorded in this period",
+  "salesVolume": "Sales Volume",
+  "totalPurchases": "Total Purchases",
+  "fifoProfit": "Profit (FIFO)",
+  "salesDetails": "Sales Details",
+  "purchaseDetails": "Purchase Details",
+  "noSalesRecorded": "No sales recorded for this period",
+  "noPurchasesRecorded": "No purchases recorded for this period",
+  "liquidity": "Total Liquidity",
+  "myRegister": "My Register",
+  "scanQrCode": "Scan QR Code",
+  "noProductFoundForCode": "No product found for this code",
+  "addToCart": "Add to Cart",
+  "scanAnother": "Scan Another",
+  "flashlight": "Flashlight",
+  "editProduct": "Edit Product",
+  "productNameLabel": "Product Name *",
+  "retailSellingPriceLabel": "Retail Selling Price (Per Unit) *",
+  "wholesaleSellingPriceLabel": "Wholesale Selling Price (Per Carton) *",
+  "piecesPerCartonLabel": "Pieces Per Carton *",
+  "categoryOptional": "Category (Optional)",
+  "referenceOptional": "Reference (Optional)",
+  "buyingPriceOptional": "Buying Price (Optional)",
+  "initialStockOptional": "Initial Stock Quantity (Optional)",
+  "barcodeOptional": "Barcode / SKU (Optional)",
+  "brandOptional": "Brand (Optional)",
+  "updateProduct": "Update Product",
+  "saveProduct": "Save Product",
+  "supplierDebts": "Supplier Debts",
+  "customerDebts": "Customer Debts",
+  "highestDebt": "Highest Debt",
+  "lowestDebt": "Lowest Debt",
+  "nameAZ": "Name (A-Z)",
+  "searchCustomers": "Search customers...",
+  "searchSuppliers": "Search suppliers...",
+  "noCustomersWithDebt": "No customers with outstanding debts",
+  "noSuppliersWithDebt": "No suppliers with outstanding debts",
+  "myTargets": "My Targets",
+  "targetsAndProgress": "Targets & Progress",
+  "monthlyRevenueTarget": "Monthly Revenue Goal",
+  "monthlyCollectionsTarget": "Monthly Collections Goal",
+  "dailyPaceTarget": "Recommended Daily Pace",
+  "todayProgress": "Today",
+  "pendingSyncLabel": "Pending sync",
+  "offlineCachedLabel": "Offline (cached data)",
+  "activeChallenge": "Active Challenge",
+  "aheadOfPace": "On track",
+  "behindPace": "Behind pace",
+  "remainingToGoal": "Remaining to goal",
+  "daysRemainingCount": "{count, plural, =1{1 day left} other{{count} days left}}",
+  "@daysRemainingCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "noTargetsAssignedYet": "No active targets have been assigned yet by management.",
+  "annualBreakdown": "Annual Breakdown",
+  "todaysCollections": "Today's Collections",
+  "stockAndInventory": "Stock & Inventory",
+  "registerOpenLabel": "Open",
+  "registerClosedLabel": "Closed today",
+  "goalAchievedLabel": "Goal Achieved",
+  "surplusLabel": "Surplus",
+  "collectionRemindersToday": "Today's Collection Reminders",
+  "unassignedLabel": "Unassigned",
+  "mineOrdersFilter": "Mine",
+  "allOrdersFilter": "All",
+  "tapToViewOrders": "Tap to view orders",
+  "activeShiftLabel": "Shift Active",
+  "closedShiftLabel": "Shift Closed",
+  "stockAvailableCount": "Stock: {count}",
+  "@stockAvailableCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "stockOutOfStock": "Out of Stock",
+  "stockLowLabel": "Low Stock",
+  "stockInStockLabel": "In Stock",
+  "stockExceedsWarning": "Exceeds stock ({count} short)",
+  "@stockExceedsWarning": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  }
 }

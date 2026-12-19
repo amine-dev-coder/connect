@@ -1,29 +1,33 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:share_plus/share_plus.dart';
-import '../l10n/app_localizations.dart';
-import '../widgets/branded_app_bar.dart';
-import '../widgets/app_drawer.dart';
 import 'package:provider/provider.dart';
-import '../providers/theme_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../l10n/app_localizations.dart';
+import '../models/profile.dart';
 import '../providers/locale_provider.dart';
-import '../models/profile.dart';
+import '../services/cash_register_service.dart';
+import '../services/kpi_target_service.dart';
+import '../services/order_service.dart';
 import '../services/profile_service.dart' as profile_service_full;
-import '../utils/formatters.dart';
-import 'driver_archive_screen.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../services/receipt_service.dart';
-import '../services/order_service.dart' as import_order_service;
-import '../services/profile_service.dart' as import_profile_service;
-import '../models/profile.dart';
-import 'category_screen.dart';
-import 'debtors_list_screen.dart';
-import '../services/persistent_cache_service.dart';
+import '../services/sync_service.dart';
+import '../services/transaction_service.dart';
+import '../utils/formatters.dart';
+import '../utils/ui_helper.dart';
+import '../widgets/app_drawer.dart';
+import '../widgets/branded_app_bar.dart';
+import '../widgets/offline_banner.dart';
 import '../widgets/payment_confirmation_dialog.dart';
 import 'cash_register_screen.dart';
-import '../services/cash_register_service.dart';
+import 'customer_debts/customer_debt_detail_screen.dart';
+import 'driver_archive_screen.dart';
+import 'driver_targets_screen.dart';
 import 'order_modification_screen.dart';
+import 'stock_screen.dart';
+import 'today_sales_screen.dart';
+
+enum _OrderFilterMode { all, unassigned, mine }
 
 class DriverDashboardScreen extends StatefulWidget {
   const DriverDashboardScreen({super.key});
@@ -32,149 +36,2119 @@ class DriverDashboardScreen extends StatefulWidget {
   State<DriverDashboardScreen> createState() => _DriverDashboardScreenState();
 }
 
-class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
-  List<Map<String, dynamic>> _assignedOrders = [];
-  bool _isLoading = true;
-  double _totalToCollect = 0;
-  int _pendingCount = 0;
-  double _todayCollection = 0;
-  String? _currentUserEmail;
-  String? _currentUserRole;
-  Profile? _profile;
-  final _profileServiceInstance = profile_service_full.ProfileService();
-  final _cacheService = PersistentCacheService();
+class _DriverDashboardScreenState extends State<DriverDashboardScreen>
+    with SingleTickerProviderStateMixin {
+  static const _slateBg = Color(0xFFF1F5F9);
+  static const _slateBorder = Color(0xFFE2E8F0);
+  static const _slate900 = Color(0xFF0F172A);
+  static const _slate800 = Color(0xFF1E293B);
+  static const _slate600 = Color(0xFF475569);
+  static const _slate500 = Color(0xFF64748B);
+  static const _indigo600 = Color(0xFF4F46E5);
+  static const _blue600 = Color(0xFF2563EB);
+  static const _emerald600 = Color(0xFF059669);
+  static const _amber600 = Color(0xFFD97706);
+
+  final _profileService = profile_service_full.ProfileService();
   final _cashRegisterService = CashRegisterService();
-  final String _cacheKey = 'driver_dashboard_data';
-  double _currentCashBalance = 0;
+  final _kpiTargetService = KpiTargetService();
+  final _orderService = OrderService();
+  final _transactionService = TransactionService();
+
+  final ScrollController _scrollController = ScrollController();
+  final GlobalKey _ordersSectionKey = GlobalKey();
+  late final AnimationController _pulseController;
+
+  bool _isLoading = true;
+  bool _isFirstLoad = true;
+  int _retryCount = 0;
+
+  Profile? _profile;
+  double _todayNetRevenue = 0.0;
+  double _todayCollections = 0.0;
+  int _todaySalesCount = 0;
+
+  double _currentCashBalance = 0.0;
+  bool _isRegisterClosed = false;
+  bool _registerExists = true;
+
+  DriverKpiProgress? _kpiProgress;
+  List<Map<String, dynamic>> _inProgressOrders = [];
+  List<Map<String, dynamic>> _todayReminders = [];
+  final Map<String, Map<String, dynamic>> _customerCache = {};
+
+  _OrderFilterMode _orderFilter = _OrderFilterMode.all;
+  final Set<String> _knownOrderIds = {};
+  bool _initialOrdersTracked = false;
+  bool _hasNewOrderAlert = false;
+
+  StreamSubscription? _orderSubscription;
+  RealtimeChannel? _kpiRealtimeChannel;
+  StreamSubscription? _kpiSyncSub;
+  Timer? _debounceTimer;
 
   @override
   void initState() {
     super.initState();
-    _loadCacheThenFetch();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+    _loadWorkspace();
+    _fetchProfile();
+    _setupRealtimeListener();
+    _setupKpiListeners();
   }
 
-  Future<void> _loadCacheThenFetch() async {
-    try {
-      final cachedData = await _cacheService.getCache(_cacheKey);
-      if (cachedData != null) {
-        setState(() {
-          _assignedOrders =
-              List<Map<String, dynamic>>.from(cachedData['assigned_orders']);
-          _totalToCollect = (cachedData['total_to_collect'] as num).toDouble();
-          _pendingCount = cachedData['pending_count'] as int;
-          _todayCollection = (cachedData['today_collection'] as num).toDouble();
-          _currentUserEmail = cachedData['email'];
-          _currentUserRole = cachedData['role'];
-          _isLoading = false;
-        });
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    _scrollController.dispose();
+    _orderSubscription?.cancel();
+    _kpiRealtimeChannel?.unsubscribe();
+    _kpiSyncSub?.cancel();
+    _debounceTimer?.cancel();
+    super.dispose();
+  }
+
+  void _syncPulseAnimation(int pendingCount) {
+    if (pendingCount > 0) {
+      if (!_pulseController.isAnimating) {
+        _pulseController.repeat(reverse: true);
       }
-    } catch (e) {
-      debugPrint('Error loading driver cache: $e');
-    }
-    _fetchAssignedOrders();
-    _fetchCashRegister();
-  }
-
-  Future<void> _fetchCashRegister() async {
-    final register =
-        await _cashRegisterService.getRegisterForDate(DateTime.now());
-    if (mounted) {
-      setState(() {
-        _currentCashBalance = register?.expectedBalance ?? 0.0;
-      });
+    } else {
+      if (_pulseController.isAnimating) {
+        _pulseController.stop();
+        _pulseController.value = 0.0;
+      }
     }
   }
 
-  Future<void> _fetchAssignedOrders() async {
+  void _scrollToOrders() {
+    if (_hasNewOrderAlert) {
+      setState(() => _hasNewOrderAlert = false);
+    }
+    final targetCtx = _ordersSectionKey.currentContext;
+    if (targetCtx != null) {
+      Scrollable.ensureVisible(
+        targetCtx,
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _setupKpiListeners() {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user != null) {
+      _kpiRealtimeChannel = _kpiTargetService.subscribeToDriverTargets(
+        user.id,
+        () => _debouncedWorkspaceReload(),
+      );
+    }
+    _kpiSyncSub = SyncService().syncStream.listen((_) {
+      _debouncedWorkspaceReload();
+    });
+  }
+
+  void _setupRealtimeListener() {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
 
-    if (_assignedOrders.isEmpty) {
-      setState(() => _isLoading = true);
-    }
+    _orderSubscription?.cancel();
+    _orderSubscription = Supabase.instance.client
+        .from('orders')
+        .stream(primaryKey: ['id'])
+        .listen(
+          (data) {
+            final relevantPendingIds = <String>{};
+            bool anyRelevant = false;
+            for (final row in data) {
+              final drv = row['driver_id']?.toString();
+              if (drv == null || drv == user.id) {
+                anyRelevant = true;
+                if (row['status']?.toString() == 'pending') {
+                  final id = row['id']?.toString();
+                  if (id != null && id.isNotEmpty) {
+                    relevantPendingIds.add(id);
+                  }
+                }
+              }
+            }
 
-    try {
-      final dynamic ordersResponse = await Supabase.instance.client
-          .from('orders')
-          .select(
-              '*, customer:profiles!orders_customer_id_fkey(name, phone, address)')
-          .or('driver_id.eq.${user.id},driver_id.is.null')
-          .order('created_at', ascending: false);
+            if (_initialOrdersTracked &&
+                relevantPendingIds.difference(_knownOrderIds).isNotEmpty &&
+                mounted) {
+              setState(() => _hasNewOrderAlert = true);
+            }
 
-      final List ordersList = ordersResponse as List;
-      double toCollect = 0;
-      int pending = 0;
-      double todayCash = 0;
-      final now = DateTime.now();
+            if (anyRelevant) {
+              _debouncedWorkspaceReload();
+            }
+          },
+          onError: (error) {
+            debugPrint('Orders realtime warning: $error');
+          },
+        );
+  }
 
-      for (var order in ordersList) {
-        if (order['status'] != 'delivered') {
-          pending++;
-          toCollect += (order['total_amount'] as num).toDouble() -
-              (order['paid_amount'] as num).toDouble();
-        } else if (order['delivered_at'] != null) {
-          final deliveredAt = DateTime.parse(order['delivered_at']);
-          if (deliveredAt.year == now.year &&
-              deliveredAt.month == now.month &&
-              deliveredAt.day == now.day) {
-            todayCash += (order['total_amount'] as num).toDouble();
-          }
-        }
-      }
-
-      final dynamic profileResponse = await Supabase.instance.client
-          .from('profiles')
-          .select('email, role')
-          .eq('id', user.id)
-          .single();
-
-      final filteredOrders = List<Map<String, dynamic>>.from(
-          ordersList.where((o) => o['status'] != 'delivered'));
-
-      // Save to cache
-      await _cacheService.setCache(_cacheKey, {
-        'assigned_orders': filteredOrders,
-        'total_to_collect': toCollect,
-        'pending_count': pending,
-        'today_collection': todayCash,
-        'email': profileResponse['email'],
-        'role': profileResponse['role'],
-      });
-
-      if (mounted) {
-        setState(() {
-          _assignedOrders = filteredOrders;
-          _totalToCollect = toCollect;
-          _pendingCount = pending;
-          _todayCollection = todayCash;
-          _currentUserEmail = profileResponse['email'];
-          _currentUserRole = profileResponse['role'];
-          _isLoading = false;
-        });
-      }
-    } catch (e) {
-      debugPrint('Error fetching assigned orders: $e');
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-    _fetchProfile();
+  void _debouncedWorkspaceReload() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) _loadWorkspace();
+    });
   }
 
   Future<void> _fetchProfile() async {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
     try {
-      final profile = await _profileServiceInstance.getProfile(user.id);
+      final profile = await _profileService.getProfile(user.id);
       if (mounted) setState(() => _profile = profile);
     } catch (e) {
-      debugPrint('Error fetching profile: $e');
+      debugPrint('Error fetching driver profile: $e');
     }
+  }
+
+  Future<void> _loadWorkspace({bool userTriggered = false}) async {
+    if (userTriggered) {
+      _retryCount = 0;
+    }
+
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isFirstLoad = false;
+        });
+      }
+      return;
+    }
+
+    try {
+      final workspace = await _kpiTargetService.getDashboardWorkspace();
+      if (workspace != null) {
+        await _applyWorkspace(workspace, user.id);
+        _retryCount = 0;
+        return;
+      }
+
+      await _loadFallbackData(user.id);
+      _retryCount = 0;
+    } catch (e) {
+      debugPrint('Error loading Seller Dashboard workspace: $e');
+      if (_retryCount < 1) {
+        _retryCount++;
+        await Future.delayed(const Duration(seconds: 2));
+        if (mounted) await _loadWorkspace();
+      } else {
+        await _loadFallbackData(user.id);
+      }
+    }
+  }
+
+  Future<void> _applyWorkspace(
+    Map<String, dynamic> ws,
+    String userId,
+  ) async {
+    final stats = ws['stats'] is Map
+        ? Map<String, dynamic>.from(ws['stats'] as Map)
+        : const <String, dynamic>{};
+
+    final rawKpi = ws['kpi_progress'] is Map
+        ? Map<String, dynamic>.from(ws['kpi_progress'] as Map)
+        : null;
+    final kpi = rawKpi != null
+        ? await _kpiTargetService.parseProgressWithPending(
+            rawKpi,
+            driverId: userId,
+          )
+        : null;
+
+    final rawReg = ws['cash_register'] is Map
+        ? Map<String, dynamic>.from(ws['cash_register'] as Map)
+        : null;
+
+    double cashBal = 0.0;
+    bool regClosed = false;
+    bool regExists = true;
+    if (rawReg != null) {
+      regClosed = rawReg['is_closed'] == true;
+      cashBal = regClosed
+          ? 0.0
+          : ((rawReg['current_balance'] as num?)?.toDouble() ?? 0.0);
+    } else {
+      final summary = await _cashRegisterService.getCurrentCashSummary();
+      cashBal = summary.balance;
+      regClosed = summary.isClosed;
+      regExists = summary.exists;
+    }
+
+    final rawOrders = (ws['assigned_orders'] as List?) ?? const [];
+    final orders = <Map<String, dynamic>>[];
+    final incomingPendingIds = <String>{};
+    for (final o in rawOrders) {
+      if (o is! Map) continue;
+      final map = Map<String, dynamic>.from(o);
+      final cid = map['customer_id']?.toString();
+      if (cid != null) {
+        _customerCache[cid] = {
+          'name': map['customer_name'] ?? map['customer']?['name'] ?? 'Client',
+          'phone': map['customer_phone'] ?? map['customer']?['phone'] ?? '',
+          'address':
+              map['customer_address'] ?? map['customer']?['address'] ?? '',
+          'total_debt':
+              (map['customer_debt'] as num?)?.toDouble() ??
+              (map['customer']?['total_debt'] as num?)?.toDouble() ??
+              0.0,
+        };
+      }
+      if (map['status']?.toString() == 'pending') {
+        final oid = map['id']?.toString();
+        if (oid != null && oid.isNotEmpty) incomingPendingIds.add(oid);
+      }
+      orders.add(map);
+    }
+
+    final bool arrivedNew = _initialOrdersTracked &&
+        incomingPendingIds.difference(_knownOrderIds).isNotEmpty;
+    _knownOrderIds
+      ..clear()
+      ..addAll(incomingPendingIds);
+    _initialOrdersTracked = true;
+
+    final rawReminders = (ws['today_reminders'] as List?) ?? const [];
+    final reminders = rawReminders
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    for (final r in reminders) {
+      final cid = r['customer_id']?.toString();
+      if (cid != null && !_customerCache.containsKey(cid)) {
+        _customerCache[cid] = {
+          'name': r['customer_name'] ?? 'Client',
+          'phone': r['customer_phone'] ?? '',
+          'address': '',
+          'total_debt': (r['customer_debt'] as num?)?.toDouble() ?? 0.0,
+        };
+      }
+    }
+
+    final revFromRpc = (stats['today_net_revenue'] as num?)?.toDouble() ??
+        ((stats['today_sales_amount'] as num?)?.toDouble() ?? 0.0) -
+            ((stats['today_returns_amount'] as num?)?.toDouble() ?? 0.0);
+    final colFromRpc = (stats['today_collected'] as num?)?.toDouble() ?? 0.0;
+    final salesCount = (stats['today_sales_count'] as num?)?.toInt() ?? 0;
+
+    final pendingRev = kpi?.revenue.todayActual;
+    final pendingCol = kpi?.collections.todayActual;
+
+    if (!mounted) return;
+    _syncPulseAnimation(orders.length);
+    setState(() {
+      _todayNetRevenue = pendingRev ?? revFromRpc;
+      _todayCollections = pendingCol ?? colFromRpc;
+      _todaySalesCount = salesCount;
+      _currentCashBalance = cashBal;
+      _isRegisterClosed = regClosed;
+      _registerExists = regExists;
+      _kpiProgress = kpi;
+      _inProgressOrders = orders;
+      _todayReminders = reminders;
+      if (arrivedNew) _hasNewOrderAlert = true;
+      _isLoading = false;
+      _isFirstLoad = false;
+    });
+  }
+
+  Future<void> _loadFallbackData(String userId) async {
+    try {
+      final rev = await _transactionService.getTodayTotalRevenue(userId);
+      final cashSummary = await _cashRegisterService.getCurrentCashSummary();
+      final kpi = await _kpiTargetService.getDriverProgress(driverId: userId);
+      final orders = await _orderService.getInProgressOrdersOffline(userId);
+
+      for (final order in orders) {
+        final cid = order['customer_id']?.toString();
+        if (cid != null && !_customerCache.containsKey(cid)) {
+          final p = await _profileService.getProfileOffline(cid);
+          if (p != null) {
+            _customerCache[cid] = {
+              'name': p.name,
+              'phone': p.phone ?? '',
+              'address': p.address ?? '',
+              'total_debt': p.totalDebt,
+            };
+          }
+        }
+      }
+
+      if (!mounted) return;
+      _syncPulseAnimation(orders.length);
+      setState(() {
+        _todayNetRevenue = rev;
+        _todayCollections = kpi?.collections.todayActual ?? 0.0;
+        _currentCashBalance = cashSummary.balance;
+        _isRegisterClosed = cashSummary.isClosed;
+        _registerExists = cashSummary.exists;
+        _kpiProgress = kpi;
+        _inProgressOrders = orders;
+        _isLoading = false;
+        _isFirstLoad = false;
+      });
+    } catch (e) {
+      debugPrint('Fallback dashboard load warning: $e');
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _isFirstLoad = false;
+        });
+      }
+    }
+  }
+
+  List<Map<String, dynamic>> get _filteredOrders {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    switch (_orderFilter) {
+      case _OrderFilterMode.unassigned:
+        return _inProgressOrders.where((o) => o['driver_id'] == null).toList();
+      case _OrderFilterMode.mine:
+        return _inProgressOrders
+            .where((o) => userId != null && o['driver_id']?.toString() == userId)
+            .toList();
+      case _OrderFilterMode.all:
+        return _inProgressOrders;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
+    if (_isLoading && _isFirstLoad) {
+      return const Scaffold(
+        backgroundColor: _slateBg,
+        body: Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: _slateBg,
+      appBar: BrandedAppBar(
+        showDrawer: true,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => _loadWorkspace(userTriggered: true),
+            tooltip: l10n.refreshData,
+          ),
+        ],
+      ),
+      drawer: AppDrawer(
+        role: 'driver',
+        onPersonalInfoTap: () => _showProfileBottomSheet(l10n),
+        onLanguageTap: _showLanguageDialog,
+      ),
+      body: RefreshIndicator(
+        onRefresh: () => _loadWorkspace(userTriggered: true),
+        child: ListView(
+          controller: _scrollController,
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
+          children: [
+            OfflineBanner(
+              isAdmin: false,
+              onReconnect: () {
+                _fetchProfile();
+                _loadWorkspace();
+              },
+            ),
+            const SizedBox(height: 8),
+            _buildIdentityBanner(l10n),
+            if (_hasNewOrderAlert) ...[
+              const SizedBox(height: 10),
+              _buildNewOrderAlertBanner(l10n),
+            ],
+            const SizedBox(height: 14),
+            _buildKpiMatrix(l10n),
+            if (_kpiProgress != null &&
+                (_kpiProgress!.hasActiveMonthTarget ||
+                    _kpiProgress!.revenue.monthActual > 0)) ...[
+              const SizedBox(height: 14),
+              _buildTargetsProgressCard(l10n, _kpiProgress!),
+            ],
+            const SizedBox(height: 12),
+            _buildQuickActionsRow(l10n),
+            if (_todayReminders.isNotEmpty) ...[
+              const SizedBox(height: 18),
+              _buildRemindersSection(l10n),
+            ],
+            const SizedBox(height: 20),
+            _buildAssignedOrdersHeader(l10n),
+            const SizedBox(height: 10),
+            _buildOrderFilterChips(l10n),
+            const SizedBox(height: 12),
+            _buildOrdersList(l10n),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIdentityBanner(AppLocalizations l10n) {
+    final now = DateTime.now();
+    final dateLabel =
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+    final displayName = _profile?.name.isNotEmpty == true ? _profile!.name : 'Vendeur';
+    final initials = displayName.trim().isNotEmpty
+        ? displayName.trim().substring(0, 1).toUpperCase()
+        : 'V';
+    final bool isClosed = _isRegisterClosed || !_registerExists;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [_slate900, _slate800],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: _slate900.withValues(alpha: 0.16),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [_indigo600, _blue600],
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              initials,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.driverDashboard,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Colors.white,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$displayName • $dateLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF94A3B8),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: isClosed
+                  ? const Color(0xFFEF4444).withValues(alpha: 0.18)
+                  : const Color(0xFF10B981).withValues(alpha: 0.2),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isClosed
+                    ? const Color(0xFFF87171).withValues(alpha: 0.45)
+                    : const Color(0xFF34D399).withValues(alpha: 0.45),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: isClosed
+                        ? const Color(0xFFF87171)
+                        : const Color(0xFF34D399),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  isClosed ? l10n.closedShiftLabel : l10n.activeShiftLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: isClosed
+                        ? const Color(0xFFFCA5A5)
+                        : const Color(0xFF6EE7B7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNewOrderAlertBanner(AppLocalizations l10n) {
+    return Material(
+      color: const Color(0xFFFFFBEB),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: _scrollToOrders,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFF59E0B)),
+          ),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.notifications_active_rounded,
+                color: _amber600,
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  l10n.pendingOrdersMessage(_inProgressOrders.length),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF92400E),
+                  ),
+                ),
+              ),
+              const Icon(
+                Icons.arrow_downward_rounded,
+                size: 16,
+                color: _amber600,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKpiMatrix(AppLocalizations l10n) {
+    final bool isClosed = _isRegisterClosed || !_registerExists;
+    final int pendingTotal = _inProgressOrders.length;
+
+    return Column(
+      children: [
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _buildAccentKpiCard(
+                  icon: Icons.trending_up_rounded,
+                  label: l10n.todaysCash,
+                  value: formatCurrency(_todayNetRevenue),
+                  subtitle:
+                      '$_todaySalesCount ${_todaySalesCount == 1 ? 'vente' : 'ventes'}',
+                  accentColor: _indigo600,
+                  softTint: const Color(0xFFEEF2FF),
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const TodaySalesScreen(),
+                      ),
+                    );
+                    _loadWorkspace();
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _buildAccentKpiCard(
+                  icon: Icons.payments_outlined,
+                  label: l10n.todaysCollections,
+                  value: formatCurrency(_todayCollections),
+                  subtitle: l10n.todayProgress,
+                  accentColor: _emerald600,
+                  softTint: const Color(0xFFECFDF5),
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const CashRegisterScreen(),
+                      ),
+                    );
+                    _loadWorkspace();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _buildAccentKpiCard(
+                  icon: Icons.account_balance_wallet_outlined,
+                  label: l10n.cashRegister,
+                  value: formatCurrency(_currentCashBalance),
+                  accentColor: _blue600,
+                  softTint: const Color(0xFFEFF6FF),
+                  badgeText: isClosed
+                      ? l10n.registerClosedLabel
+                      : l10n.registerOpenLabel,
+                  badgeBg: isClosed
+                      ? const Color(0xFFFEF2F2)
+                      : const Color(0xFFDCFCE7),
+                  badgeFg: isClosed
+                      ? const Color(0xFFDC2626)
+                      : const Color(0xFF15803D),
+                  onTap: () async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const CashRegisterScreen(),
+                      ),
+                    );
+                    _loadWorkspace();
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: AnimatedBuilder(
+                  animation: _pulseController,
+                  builder: (context, child) {
+                    final pulseAlpha = pendingTotal > 0
+                        ? (0.06 + (_pulseController.value * 0.14))
+                        : 0.0;
+                    return Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        boxShadow: pendingTotal > 0
+                            ? [
+                                BoxShadow(
+                                  color: _amber600.withValues(alpha: pulseAlpha),
+                                  blurRadius: 12,
+                                  spreadRadius: 1,
+                                ),
+                              ]
+                            : null,
+                      ),
+                      child: child,
+                    );
+                  },
+                  child: _buildAccentKpiCard(
+                    icon: Icons.local_shipping_outlined,
+                    label: l10n.toDeliver,
+                    value: '$pendingTotal',
+                    subtitle: l10n.tapToViewOrders,
+                    accentColor: _amber600,
+                    softTint: const Color(0xFFFFFBEB),
+                    badgeText: pendingTotal > 0 ? 'LIVE' : null,
+                    badgeBg: const Color(0xFFFEF3C7),
+                    badgeFg: const Color(0xFFB45309),
+                    onTap: _scrollToOrders,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAccentKpiCard({
+    required IconData icon,
+    required String label,
+    required String value,
+    String? subtitle,
+    required Color accentColor,
+    required Color softTint,
+    String? badgeText,
+    Color? badgeBg,
+    Color? badgeFg,
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _slateBorder),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(width: 4.5, color: accentColor),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: softTint,
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                            child: Icon(icon, color: accentColor, size: 17),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: _slate600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
+                            color: accentColor == _blue600
+                                ? _slate900
+                                : accentColor,
+                            letterSpacing: -0.3,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (badgeText != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeBg ?? softTint,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            badgeText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: badgeFg ?? accentColor,
+                            ),
+                          ),
+                        )
+                      else
+                        Text(
+                          subtitle ?? '',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: _slate500,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTargetsProgressCard(
+    AppLocalizations l10n,
+    DriverKpiProgress prog,
+  ) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const DriverTargetsScreen()),
+          );
+          _loadWorkspace();
+        },
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: _slateBorder),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: const Icon(
+                      Icons.track_changes,
+                      color: _indigo600,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.targetsAndProgress,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: _slate900,
+                          ),
+                        ),
+                        Text(
+                          l10n.daysRemainingCount(prog.daysRemaining),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: _slate500,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (prog.hasPendingSync)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF3C7),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        l10n.pendingSyncLabel,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  const Icon(Icons.chevron_right_rounded, color: _slate500),
+                ],
+              ),
+              if (prog.activeException != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF5F3FF),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFDDD6FE)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.bolt,
+                        size: 16,
+                        color: Color(0xFF6D28D9),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${l10n.activeChallenge}: ${formatCurrency(prog.activeException!.actualValue)} / ${formatCurrency(prog.activeException!.targetValue)}',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF5B21B6),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        prog.activeException!.actualValue >=
+                                prog.activeException!.targetValue
+                            ? l10n.goalAchievedLabel
+                            : '${prog.activeException!.percent.toStringAsFixed(1)}%',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF6D28D9),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (prog.revenue.hasMonthTarget || prog.revenue.monthActual > 0) ...[
+                const SizedBox(height: 14),
+                _buildTargetMetricMiniRow(
+                  label: l10n.monthlyRevenueTarget,
+                  metric: prog.revenue,
+                  daysRemaining: prog.daysRemaining,
+                  color: _indigo600,
+                  l10n: l10n,
+                ),
+              ],
+              if (prog.collections.hasMonthTarget) ...[
+                const SizedBox(height: 12),
+                _buildTargetMetricMiniRow(
+                  label: l10n.monthlyCollectionsTarget,
+                  metric: prog.collections,
+                  daysRemaining: prog.daysRemaining,
+                  color: _emerald600,
+                  l10n: l10n,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTargetMetricMiniRow({
+    required String label,
+    required DriverMetricProgress metric,
+    required int daysRemaining,
+    required Color color,
+    required AppLocalizations l10n,
+  }) {
+    final bool hasTarget = metric.hasMonthTarget;
+    final bool isAchieved = hasTarget && metric.monthActual >= metric.monthTarget;
+    final double surplus = isAchieved ? (metric.monthActual - metric.monthTarget) : 0.0;
+    final double pace = metric.requiredDailyPace(daysRemaining);
+
+    final String rightBadgeText;
+    if (!hasTarget) {
+      rightBadgeText = formatCurrency(metric.monthActual);
+    } else if (isAchieved) {
+      final pctLabel = metric.monthPercent >= 200
+          ? '100%+'
+          : '${metric.monthPercent.toStringAsFixed(1)}%';
+      rightBadgeText = '${l10n.goalAchievedLabel} ($pctLabel)';
+    } else {
+      rightBadgeText = '${metric.monthPercent.toStringAsFixed(1)}%';
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: _slate900,
+                ),
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: isAchieved
+                    ? const Color(0xFFDCFCE7)
+                    : color.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                rightBadgeText,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: isAchieved ? const Color(0xFF15803D) : color,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (hasTarget) ...[
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: metric.monthProgressClamped,
+              minHeight: 7,
+              backgroundColor: _slateBorder,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                isAchieved ? _emerald600 : color,
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Flexible(
+              child: Text(
+                hasTarget
+                    ? '${formatCurrency(metric.monthActual)} / ${formatCurrency(metric.monthTarget)}'
+                    : '${l10n.todayProgress}: ${formatCurrency(metric.todayActual)}',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5, color: _slate600),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              isAchieved
+                  ? '${l10n.surplusLabel}: +${formatCurrency(surplus)}'
+                  : hasTarget
+                      ? '${l10n.dailyPaceTarget}: ${formatCurrency(pace)}'
+                      : '',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: isAchieved ? const Color(0xFF15803D) : color,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQuickActionsRow(AppLocalizations l10n) {
+    return Row(
+      children: [
+        Expanded(
+          child: _buildActionChipButton(
+            icon: Icons.history_rounded,
+            label: l10n.viewDeliveryArchive,
+            color: _indigo600,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const DriverArchiveScreen()),
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: _buildActionChipButton(
+            icon: Icons.inventory_2_outlined,
+            label: l10n.stockAndInventory,
+            color: const Color(0xFF0F766E),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const StockScreen(isAdmin: false),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildActionChipButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: _slateBorder),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 18, color: color),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildRemindersSection(AppLocalizations l10n) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          l10n.collectionRemindersToday,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: _slate900,
+          ),
+        ),
+        const SizedBox(height: 10),
+        ListView.separated(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _todayReminders.length,
+          separatorBuilder: (_, __) => const SizedBox(height: 10),
+          itemBuilder: (itemCtx, index) {
+            final reminder = _todayReminders[index];
+            final customerId = reminder['customer_id']?.toString();
+            final cached = customerId != null ? _customerCache[customerId] : null;
+            final customerName =
+                reminder['customer_name']?.toString() ??
+                cached?['name']?.toString() ??
+                'Client';
+            final amount = (reminder['amount'] as num?)?.toDouble() ?? 0.0;
+            final dueDate = reminder['due_date'] != null
+                ? DateTime.tryParse(reminder['due_date'].toString())
+                : null;
+
+            return Material(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () async {
+                  if (customerId == null) return;
+                  final profile = await _profileService.getProfileOffline(
+                    customerId,
+                  );
+                  if (profile != null && itemCtx.mounted) {
+                    await Navigator.push(
+                      itemCtx,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            CustomerDebtDetailScreen(customer: profile),
+                      ),
+                    );
+                    _loadWorkspace();
+                  }
+                },
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: const Color(0xFFFECACA)),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFEF2F2),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.notifications_active_outlined,
+                          color: Color(0xFFDC2626),
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              customerName,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: _slate900,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              dueDate != null
+                                  ? '${dueDate.day.toString().padLeft(2, '0')}/${dueDate.month.toString().padLeft(2, '0')}/${dueDate.year}'
+                                  : '--',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: _slate500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        formatCurrency(amount),
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFFB91C1C),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAssignedOrdersHeader(AppLocalizations l10n) {
+    return Container(
+      key: _ordersSectionKey,
+      child: Row(
+        children: [
+          Text(
+            l10n.assignedOrders,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: _slate900,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+            decoration: BoxDecoration(
+              color: _inProgressOrders.isEmpty
+                  ? const Color(0xFFE2E8F0)
+                  : const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              _inProgressOrders.length.toString(),
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: _inProgressOrders.isEmpty
+                    ? _slate600
+                    : const Color(0xFFB45309),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrderFilterChips(AppLocalizations l10n) {
+    final userId = Supabase.instance.client.auth.currentUser?.id;
+    final unassignedCount =
+        _inProgressOrders.where((o) => o['driver_id'] == null).length;
+    final mineCount = _inProgressOrders
+        .where((o) => userId != null && o['driver_id']?.toString() == userId)
+        .length;
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          _buildFilterChip(
+            label: '${l10n.allOrdersFilter} (${_inProgressOrders.length})',
+            selected: _orderFilter == _OrderFilterMode.all,
+            onSelected: () => setState(() => _orderFilter = _OrderFilterMode.all),
+          ),
+          const SizedBox(width: 8),
+          _buildFilterChip(
+            label: '${l10n.unassignedLabel} ($unassignedCount)',
+            selected: _orderFilter == _OrderFilterMode.unassigned,
+            accent: _amber600,
+            onSelected: () =>
+                setState(() => _orderFilter = _OrderFilterMode.unassigned),
+          ),
+          const SizedBox(width: 8),
+          _buildFilterChip(
+            label: '${l10n.mineOrdersFilter} ($mineCount)',
+            selected: _orderFilter == _OrderFilterMode.mine,
+            accent: _indigo600,
+            onSelected: () =>
+                setState(() => _orderFilter = _OrderFilterMode.mine),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterChip({
+    required String label,
+    required bool selected,
+    Color accent = _slate900,
+    required VoidCallback onSelected,
+  }) {
+    return ChoiceChip(
+      label: Text(label),
+      selected: selected,
+      onSelected: (_) => onSelected(),
+      showCheckmark: false,
+      labelStyle: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: selected ? Colors.white : _slate600,
+      ),
+      selectedColor: accent,
+      backgroundColor: Colors.white,
+      side: BorderSide(color: selected ? accent : _slateBorder),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+    );
+  }
+
+  Widget _buildOrdersList(AppLocalizations l10n) {
+    final orders = _filteredOrders;
+    if (orders.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: _slateBorder),
+        ),
+        child: Column(
+          children: [
+            Icon(
+              Icons.inventory_outlined,
+              size: 40,
+              color: Colors.grey.shade400,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              l10n.noOrdersMsg,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: _slate500,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ListView.separated(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: orders.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      itemBuilder: (context, index) => _buildOrderCard(orders[index], l10n),
+    );
+  }
+
+  Widget _buildOrderCard(Map<String, dynamic> order, AppLocalizations l10n) {
+    final status = order['status']?.toString() ?? 'pending';
+    final cid = order['customer_id']?.toString();
+    final cached = cid != null ? _customerCache[cid] : null;
+    final customerName =
+        order['customer_name']?.toString() ??
+        cached?['name']?.toString() ??
+        'Client';
+    final customerPhone =
+        order['customer_phone']?.toString() ??
+        cached?['phone']?.toString() ??
+        '';
+    final customerAddress =
+        order['customer_address']?.toString() ??
+        cached?['address']?.toString() ??
+        '---';
+    final customerDebt =
+        (order['customer_debt'] as num?)?.toDouble() ??
+        (cached?['total_debt'] as num?)?.toDouble() ??
+        0.0;
+    final totalAmount = (order['total_amount'] as num?)?.toDouble() ?? 0.0;
+    final createdAt = order['created_at']?.toString();
+    final bool isUnassigned = order['driver_id'] == null;
+    final docRef =
+        order['doc_ref']?.toString() ??
+        '#${order['id'].toString().substring(0, 5).toUpperCase()}';
+
+    final Color badgeBg;
+    final Color badgeFg;
+    switch (status) {
+      case 'confirmed':
+        badgeBg = const Color(0xFFEEF2FF);
+        badgeFg = _indigo600;
+        break;
+      case 'delivering':
+        badgeBg = const Color(0xFFECFDF5);
+        badgeFg = _emerald600;
+        break;
+      default:
+        badgeBg = const Color(0xFFFFF7ED);
+        badgeFg = _amber600;
+    }
+
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => OrderModificationScreen(order: order),
+            ),
+          );
+          _loadWorkspace();
+        },
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isUnassigned ? const Color(0xFFFCD34D) : _slateBorder,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              docRef,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: _slate900,
+                              ),
+                            ),
+                            if (isUnassigned) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  l10n.unassignedLabel,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF92400E),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        if (createdAt != null)
+                          Text(
+                            DateTime.tryParse(createdAt)
+                                    ?.toLocal()
+                                    .toString()
+                                    .substring(0, 16) ??
+                                createdAt,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: _slate500,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      status.toUpperCase(),
+                      style: TextStyle(
+                        color: badgeFg,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 20, color: Color(0xFFF1F5F9)),
+              UIHelper.buildInfoRow(
+                Icons.person_outline,
+                l10n.fullName,
+                customerName,
+              ),
+              if (customerPhone.isNotEmpty)
+                UIHelper.buildInfoRow(
+                  Icons.phone_outlined,
+                  l10n.phone,
+                  customerPhone,
+                ),
+              UIHelper.buildInfoRow(
+                Icons.location_on_outlined,
+                l10n.address,
+                customerAddress.isNotEmpty ? customerAddress : '---',
+              ),
+              if (customerDebt > 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 16,
+                        color: _amber600,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          l10n.currentDebt(formatCurrency(customerDebt)),
+                          style: const TextStyle(
+                            color: Color(0xFF92400E),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              UIHelper.buildPriceRow(
+                'TOTAL:',
+                formatCurrency(totalAmount),
+                isBold: true,
+                color: _indigo600,
+                fontSize: 17,
+              ),
+              if (status == 'pending') ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => _showAcceptOrderDialog(order),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _amber600,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      elevation: 0,
+                    ),
+                    child: Text(
+                      l10n.viewAndAccept,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                ),
+              ] else if (status == 'confirmed' || status == 'delivering') ...[
+                const SizedBox(height: 12),
+                if (status == 'confirmed') ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: () => _startOrderDelivery(order),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                      label: const Text(
+                        'Démarrer livraison',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _indigo600,
+                        backgroundColor: const Color(0xFFEEF2FF),
+                        side: BorderSide(
+                          color: _indigo600.withValues(alpha: 0.45),
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          await Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  OrderModificationScreen(order: order),
+                            ),
+                          );
+                          _loadWorkspace();
+                        },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _indigo600,
+                          side: const BorderSide(color: _indigo600),
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(
+                          l10n.modifyOrder,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: () => _showDeliveryDialog(order),
+                        icon: const Icon(Icons.local_shipping, size: 18),
+                        label: Text(
+                          l10n.confirmDelivery,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _emerald600,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          elevation: 0,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAcceptOrderDialog(Map<String, dynamic> order) async {
+    final l10n = AppLocalizations.of(context)!;
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime.now(),
+      firstDate: DateTime.now(),
+      lastDate: DateTime.now().add(const Duration(days: 365)),
+      helpText: l10n.deliveryDate,
+    );
+
+    if (picked == null || !mounted) return;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: Text(l10n.acceptOrderTitle),
+        content: Text(
+          '${l10n.confirmAcceptance} - ${picked.day}/${picked.month}/${picked.year}?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: Text(l10n.no),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: Text(l10n.yes),
+          ),
+        ],
+      ),
+    );
+
+    if (confirm != true || !mounted) return;
+
+    setState(() => _isLoading = true);
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user == null) throw Exception('User not authenticated');
+
+      await _orderService.acceptOrder(
+        orderId: order['id'].toString(),
+        driverId: user.id,
+        deliveryDate: picked,
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Order accepted! Delivery: ${picked.day}/${picked.month}/${picked.year}',
+            ),
+            backgroundColor: _emerald600,
+          ),
+        );
+        await _loadWorkspace(userTriggered: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Acceptance failed: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _startOrderDelivery(Map<String, dynamic> order) async {
+    setState(() => _isLoading = true);
+    try {
+      await _orderService.startDelivery(orderId: order['id'].toString());
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Commande passée en cours de livraison.'),
+            backgroundColor: _indigo600,
+          ),
+        );
+        await _loadWorkspace(userTriggered: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Erreur : ${e.toString().replaceFirst('Exception: ', '')}',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _showDeliveryDialog(Map<String, dynamic> order) async {
+    final cid = order['customer_id']?.toString();
+    final cached = cid != null ? _customerCache[cid] : null;
+    final customerName =
+        order['customer_name']?.toString() ??
+        cached?['name']?.toString() ??
+        'Client';
+    final customerPhone =
+        order['customer_phone']?.toString() ??
+        cached?['phone']?.toString() ??
+        '';
+    final customerAddress =
+        order['customer_address']?.toString() ??
+        cached?['address']?.toString() ??
+        '';
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => PaymentConfirmationDialog(
+        totalAmount: (order['total_amount'] as num).toDouble(),
+        isDirectSale: false,
+        initialCustomerId: cid,
+        initialName: customerName,
+      ),
+    );
+
+    if (result == null || !mounted) return;
+
+    setState(() => _isLoading = true);
+    try {
+      final paidAmount = (result['paid'] as num?)?.toDouble() ?? 0.0;
+      final discountAmount = (result['discount'] as num?)?.toDouble() ?? 0.0;
+      final totalAmount = (order['total_amount'] as num).toDouble();
+
+      double debtBeforeDelivery = 0;
+      if (cid != null) {
+        try {
+          debtBeforeDelivery = await _orderService.getDebt(cid);
+        } catch (_) {}
+      }
+
+      final success = await _orderService.confirmDelivery(
+        orderId: order['id'].toString(),
+        paidAmount: paidAmount,
+        totalAmount: totalAmount,
+        discount: discountAmount,
+        customerId: cid,
+      );
+
+      if (success && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Delivery confirmed! Generating receipt...'),
+            backgroundColor: _emerald600,
+          ),
+        );
+
+        try {
+          final items = await _orderService.getOrderItems(
+            order['id'].toString(),
+          );
+          final receiptFile = await ReceiptService.generateReceipt(
+            orderId: order['id'].toString(),
+            profile: {
+              'name': customerName,
+              'phone': customerPhone,
+              'address': customerAddress,
+            },
+            items: items,
+            totalAmount: totalAmount,
+            paidAmount: paidAmount,
+            discount: discountAmount,
+            previousDebt: debtBeforeDelivery,
+          );
+          await Share.shareXFiles([
+            XFile(receiptFile.path),
+          ], text: 'Order #${order['id'].toString().substring(0, 8)} Delivered');
+        } catch (e) {
+          debugPrint('Receipt generation failed: $e');
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('Receipt failed: $e')));
+          }
+        }
+
+        await _loadWorkspace(userTriggered: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Delivery failed: ${e.toString().split(':').last}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _showProfileBottomSheet(AppLocalizations l10n) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
+      ),
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        initialChildSize: 0.55,
+        maxChildSize: 0.85,
+        minChildSize: 0.4,
+        expand: false,
+        builder: (_, scrollController) => SingleChildScrollView(
+          controller: scrollController,
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      l10n.personalInformation,
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(sheetCtx),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _buildLargeInfoRow(
+                Icons.person,
+                l10n.fullName,
+                _profile?.name ?? '',
+              ),
+              _buildLargeInfoRow(
+                Icons.email,
+                l10n.email,
+                _profile?.email ?? '',
+              ),
+              _buildLargeInfoRow(
+                Icons.phone,
+                l10n.phone,
+                _profile?.phone ?? '',
+              ),
+              _buildLargeInfoRow(
+                Icons.location_on,
+                l10n.address,
+                _profile?.address ?? '',
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(sheetCtx);
+                    _editProfile();
+                  },
+                  icon: const Icon(Icons.edit_outlined),
+                  label: Text(l10n.editData),
+                  style: ElevatedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLargeInfoRow(IconData icon, String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEEF2FF),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, color: _indigo600),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: const TextStyle(fontSize: 12, color: _slate500),
+                ),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w600,
+                    color: _slate900,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _editProfile() async {
     if (_profile == null) return;
-
     final l10n = AppLocalizations.of(context)!;
     final nameController = TextEditingController(text: _profile!.name);
     final phoneController = TextEditingController(text: _profile!.phone);
@@ -182,7 +2156,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
 
     final result = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogCtx) => AlertDialog(
         title: Text(l10n.editData),
         content: SingleChildScrollView(
           child: Column(
@@ -206,152 +2180,52 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            onPressed: () => Navigator.pop(dialogCtx, false),
             child: Text(l10n.no),
           ),
           ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
+            onPressed: () => Navigator.pop(dialogCtx, true),
             child: Text(l10n.save),
           ),
         ],
       ),
     );
 
-    if (result == true) {
+    if (result == true && mounted) {
       setState(() => _isLoading = true);
       try {
         final updatedProfile = Profile(
-            id: _profile!.id,
-            name: nameController.text.trim(),
-            email: _profile!.email,
-            phone: phoneController.text.trim(),
-            address: addressController.text.trim(),
-            role: _profile!.role,
-            createdAt: _profile!.createdAt);
-
-        await _profileServiceInstance.updateProfile(updatedProfile);
+          id: _profile!.id,
+          name: nameController.text.trim(),
+          email: _profile!.email,
+          phone: phoneController.text.trim(),
+          address: addressController.text.trim(),
+          role: _profile!.role,
+          createdAt: _profile!.createdAt,
+        );
+        await _profileService.updateProfile(updatedProfile);
         await _fetchProfile();
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('${l10n.error}: $e')));
         }
       } finally {
         if (mounted) setState(() => _isLoading = false);
       }
     }
-  }
 
-  void _showProfileBottomSheet(AppLocalizations l10n) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(25)),
-      ),
-      builder: (context) => DraggableScrollableSheet(
-        initialChildSize: 0.6,
-        maxChildSize: 0.9,
-        minChildSize: 0.4,
-        expand: false,
-        builder: (context, scrollController) => SingleChildScrollView(
-          controller: scrollController,
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Text(
-                      l10n.personalInformation,
-                      style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 24),
-              _buildLargeInfoRow(
-                  Icons.person, l10n.fullName, _profile?.name ?? ''),
-              _buildLargeInfoRow(
-                  Icons.email, l10n.email, _profile?.email ?? ''),
-              _buildLargeInfoRow(
-                  Icons.phone, l10n.phone, _profile?.phone ?? ''),
-              _buildLargeInfoRow(Icons.location_on, l10n.address,
-                  _profile?.address ?? l10n.address),
-              const SizedBox(height: 32),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _editProfile();
-                  },
-                  icon: const Icon(Icons.edit_outlined),
-                  label: Text(l10n.editData),
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLargeInfoRow(IconData icon, String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12.0),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.blue.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: Colors.blue),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                ),
-                Text(
-                  value,
-                  style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w500),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
+    nameController.dispose();
+    phoneController.dispose();
+    addressController.dispose();
   }
 
   void _showLanguageDialog() {
     final localeProvider = Provider.of<LocaleProvider>(context, listen: false);
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogCtx) => AlertDialog(
         title: const Text('Language / Langue / لغة'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -360,1067 +2234,26 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen> {
               title: const Text('English'),
               onTap: () {
                 localeProvider.setLocale(const Locale('en'));
-                Navigator.pop(context);
+                Navigator.pop(dialogCtx);
               },
             ),
             ListTile(
               title: const Text('العربية'),
               onTap: () {
                 localeProvider.setLocale(const Locale('ar'));
-                Navigator.pop(context);
+                Navigator.pop(dialogCtx);
               },
             ),
             ListTile(
               title: const Text('Français'),
               onTap: () {
                 localeProvider.setLocale(const Locale('fr'));
-                Navigator.pop(context);
+                Navigator.pop(dialogCtx);
               },
             ),
           ],
         ),
       ),
-    );
-  }
-
-  Future<void> _confirmDelivery(Map<String, dynamic> order) async {
-    final l10n = AppLocalizations.of(context)!;
-    final totalOrderAmount = (order['total_amount'] as num).toDouble();
-
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (context) => PaymentConfirmationDialog(
-        totalAmount: totalOrderAmount,
-      ),
-    );
-
-    if (result != null) {
-      final paidAmount = result['paid']!;
-      final discount = result['discount'] ?? 0.0;
-      final finalOrderTotal = totalOrderAmount - discount; // Effective total
-
-      setState(() => _isLoading = true);
-      try {
-        double previousDebt = 0;
-        try {
-          previousDebt = await import_order_service.OrderService()
-              .getDebt(order['customer_id']);
-        } catch (e) {
-          debugPrint('Error fetching debt for receipt: $e');
-        }
-
-        await Supabase.instance.client.from('orders').update({
-          'status': 'delivered',
-          'paid_amount': paidAmount,
-          'total_amount': finalOrderTotal, // Update total with discount applied
-          'delivered_at': DateTime.now().toIso8601String(),
-          'delivered_by': Supabase.instance.client.auth.currentUser!.id,
-        }).eq('id', order['id']);
-
-        // Generate and Share Receipt
-        final customer = order['customer'] as Map<String, dynamic>;
-
-        // Fetch strict items again or reuse if in order object
-        final itemsRaw = order['items'] as List<dynamic>? ?? [];
-        final items = List<Map<String, dynamic>>.from(itemsRaw);
-
-        final pdfFile = await ReceiptService.generateReceipt(
-          orderId: order['id'].toString().split('-')[0].toUpperCase(),
-          profile: customer,
-          items: items,
-          totalAmount: totalOrderAmount, // Pass ORIGINAL total
-          paidAmount: paidAmount,
-          previousDebt: previousDebt,
-          discount: discount,
-        );
-
-        await Share.shareXFiles(
-          [XFile(pdfFile.path)],
-          text: 'Receipt for Order #${order['id'].toString().substring(0, 5)}',
-        );
-
-        if (paidAmount > 0) {
-          await _cashRegisterService.addTransactionByDate(
-            DateTime.now(),
-            'Delivery #${order['id'].toString().substring(0, 5)}',
-            paidAmount,
-            true,
-            'delivery',
-          );
-          _fetchCashRegister(); // Update UI
-        }
-
-        await _fetchAssignedOrders();
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(e.toString())));
-        }
-      } finally {
-        if (mounted) setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  Future<void> _showAcceptOrderDialog(String orderId, String customerId,
-      double orderTotal, Map<String, dynamic> customer) async {
-    setState(() => _isLoading = true);
-    double previousDebt = 0;
-    try {
-      previousDebt =
-          await import_order_service.OrderService().getDebt(customerId);
-    } catch (e) {
-      debugPrint('Error fetching debt: $e');
-    } finally {
-      setState(() => _isLoading = false);
-    }
-
-    if (!mounted) return;
-
-    final totalDue = previousDebt + orderTotal;
-    final l10n = AppLocalizations.of(context)!;
-    DateTime? selectedDate;
-
-    showDialog(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: Text(l10n.acceptOrderTitle),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildDialogRow(l10n.newOrderAmount, formatCurrency(orderTotal)),
-              _buildDialogRow(l10n.previousDebt, formatCurrency(previousDebt),
-                  color: Colors.red),
-              const Divider(),
-              _buildDialogRow(l10n.totalDue, formatCurrency(totalDue),
-                  isBold: true, fontSize: 18),
-              const SizedBox(height: 16),
-              const Text(
-                'Select expected delivery date:',
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 8),
-              InkWell(
-                onTap: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: DateTime.now().add(const Duration(days: 1)),
-                    firstDate: DateTime.now(),
-                    lastDate: DateTime.now().add(const Duration(days: 30)),
-                  );
-                  if (picked != null) {
-                    setDialogState(() => selectedDate = picked);
-                  }
-                },
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: Colors.grey),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.calendar_today, size: 20),
-                      const SizedBox(width: 8),
-                      Text(
-                        selectedDate != null
-                            ? selectedDate.toString().split(' ')[0]
-                            : 'Pick a date',
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(l10n.no),
-            ),
-            ElevatedButton(
-              onPressed: selectedDate == null
-                  ? null
-                  : () {
-                      Navigator.pop(context);
-                      _acceptOrder(orderId, selectedDate!, customer);
-                    },
-              child: Text(l10n.confirmAcceptance),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDialogRow(String label, String value,
-      {Color? color, bool isBold = false, double fontSize = 14}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(fontSize: 14),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: fontSize,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _acceptOrder(String orderId, DateTime deliveryDate,
-      Map<String, dynamic> customer) async {
-    final user = Supabase.instance.client.auth.currentUser;
-    if (user == null) return;
-
-    setState(() => _isLoading = true);
-    try {
-      await Supabase.instance.client.from('orders').update({
-        'driver_id': user.id,
-        'status': 'shipped',
-        'delivery_date': deliveryDate.toIso8601String(),
-      }).eq('id', orderId);
-
-      // Trigger Push Notification to Customer
-      // In a production app, this would be handled by a Supabase Edge Function
-      // listening to database changes. For this demo, we can call a service
-      // that sends the notification using the customer's FCM token.
-      final fcmToken = customer['fcm_token'];
-      if (fcmToken != null) {
-        final formattedDate = deliveryDate.toString().split(' ')[0];
-        try {
-          // We would call an actual FCM sending service here.
-          // Since we don't have the server key here, we'll mark it as a placeholder.
-          debugPrint(
-              'Sending FCM Notification to $fcmToken: Order accepted, delivery on $formattedDate');
-        } catch (e) {
-          debugPrint('Error sending notification: $e');
-        }
-      }
-
-      await _fetchAssignedOrders();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error accepting order: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-
-    if (_isLoading) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: const BrandedAppBar(
-        showDrawer: true,
-      ),
-      drawer: AppDrawer(
-        role: 'driver',
-        onPersonalInfoTap: () => _showProfileBottomSheet(l10n),
-        onLanguageTap: _showLanguageDialog,
-      ),
-      body: RefreshIndicator(
-        onRefresh: _fetchAssignedOrders,
-        child: CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      l10n.driverDashboard,
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildSummaryCard(
-                            l10n.todaysCash,
-                            '${_todayCollection.toStringAsFixed(0)} ${l10n.currency}',
-                            const Color(0xFFE8F5E9),
-                            const Color(0xFF2E7D32),
-                            Icons.savings_outlined,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _buildSummaryCard(
-                            l10n.toDeliver,
-                            '$_pendingCount',
-                            const Color(0xFFFFF3E0),
-                            const Color(0xFFEF6C00),
-                            Icons.local_shipping_outlined,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    // CASH REGISTER CARD
-                    InkWell(
-                      onTap: () async {
-                        await Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const CashRegisterScreen()),
-                        );
-                        _fetchCashRegister(); // Refresh on return
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE3F2FD),
-                          borderRadius: BorderRadius.circular(16),
-                          border:
-                              Border.all(color: Colors.blue.withOpacity(0.3)),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: const Icon(Icons.account_balance_wallet,
-                                  color: Colors.blue),
-                            ),
-                            const SizedBox(width: 16),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Cash Register',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.blueGrey,
-                                  ),
-                                ),
-                                Text(
-                                  formatCurrency(_currentCashBalance),
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w900,
-                                    color: Colors.blue,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Spacer(),
-                            const Icon(Icons.arrow_forward_ios,
-                                size: 14, color: Colors.blueGrey),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    if (_currentUserRole != null &&
-                        _currentUserRole != 'driver')
-                      Container(
-                        margin: const EdgeInsets.symmetric(vertical: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.red.shade100,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.red),
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(Icons.warning, color: Colors.red),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                l10n.warningRole(_currentUserRole!),
-                                style: const TextStyle(
-                                    color: Colors.red,
-                                    fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                    const SizedBox(height: 16),
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                              builder: (_) => const DriverArchiveScreen()),
-                        );
-                      },
-                      icon: const Icon(Icons.archive_outlined),
-                      label: Text(l10n.viewDeliveryArchive),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 20, vertical: 12),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12)),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      l10n.assignedOrders,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_assignedOrders.isEmpty)
-              SliverFillRemaining(
-                child: Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.assignment_turned_in_outlined,
-                          size: 64, color: Colors.grey.shade400),
-                      const SizedBox(height: 16),
-                      Text(
-                        l10n.noAssignedOrders,
-                        style: TextStyle(
-                            color: Colors.grey.shade600, fontSize: 16),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                sliver: SliverList(
-                  delegate: SliverChildBuilderDelegate(
-                    (context, index) {
-                      final order = _assignedOrders[index];
-                      final customer =
-                          order['customer'] as Map<String, dynamic>?;
-                      final isDelivered = order['status'] == 'delivered';
-
-                      return InkWell(
-                        onTap: () => _showAcceptOrderDialog(
-                          order['id'],
-                          order['customer_id'],
-                          (order['total_amount'] as num).toDouble(),
-                          customer ?? {},
-                        ),
-                        child:
-                            _buildOrderCard(order, customer, isDelivered, l10n),
-                      );
-                    },
-                    childCount: _assignedOrders.length,
-                  ),
-                ),
-              ),
-            const SliverToBoxAdapter(child: SizedBox(height: 32)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showPayDebtDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => const PayDebtDialog(),
-    );
-  }
-
-  Widget _buildSummaryCard(String title, String value, Color bgColor,
-      Color textColor, IconData icon) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: textColor, size: 24),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: textColor.withOpacity(0.8),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
-              color: textColor,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOrderCard(Map<String, dynamic> order,
-      Map<String, dynamic>? customer, bool isDelivered, AppLocalizations l10n) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '#${order['id'].toString().substring(0, 5)}',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
-                    Text(
-                      order['created_at'] != null
-                          ? '${order['created_at'].toString().split('T')[0]} ${order['created_at'].toString().split('T')[1].substring(0, 5)}'
-                          : '',
-                      style: const TextStyle(fontSize: 10, color: Colors.grey),
-                    ),
-                  ],
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: isDelivered
-                        ? Colors.green.withOpacity(0.1)
-                        : Colors.orange.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    isDelivered
-                        ? l10n.delivered
-                        : order['status'].toUpperCase(),
-                    style: TextStyle(
-                      color: isDelivered ? Colors.green : Colors.orange,
-                      fontSize: 12,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12.0),
-              child: Divider(height: 1),
-            ),
-            _buildInfoRow(
-                Icons.person_outline, customer?['name'] ?? 'Unknown Customer'),
-            _buildPhoneRow(customer?['phone'] ?? 'No Phone'),
-            _buildInfoRow(Icons.location_on_outlined,
-                customer?['address'] ?? 'No Address'),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '${l10n.total}:',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  '${formatCurrency((order['total_amount'] as num).toDouble())}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 16,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ],
-            ),
-            if (isDelivered) ...[
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('${l10n.paidAmount}:',
-                      style: const TextStyle(
-                          color: Colors.green, fontWeight: FontWeight.bold)),
-                  Text(
-                    '${formatCurrency((order['paid_amount'] as num).toDouble())}',
-                    style: const TextStyle(
-                        color: Colors.green, fontWeight: FontWeight.bold),
-                  ),
-                ],
-              ),
-            ],
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12.0),
-              child: Divider(height: 1),
-            ),
-            Theme(
-              data:
-                  Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                iconColor: Theme.of(context).colorScheme.primary,
-                title: Text(
-                  'View Items (${(order['items'] as List?)?.length ?? 0})',
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 14),
-                ),
-                children: [
-                  ...(order['items'] as List? ?? []).map((item) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 4.0),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${item['product_name']} x${item['quantity']}',
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                          Text(
-                            formatCurrency(
-                                (item['total_price'] as num).toDouble()),
-                            style: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.bold),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                  const SizedBox(height: 8),
-                ],
-              ),
-            ),
-            if (!isDelivered) ...[
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: order['driver_id'] == null
-                    ? ElevatedButton.icon(
-                        onPressed: () {
-                          if (order['customer_id'] == null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: Text('No customer linked')));
-                            return;
-                          }
-                          _showAcceptOrderDialog(
-                            order['id'],
-                            order['customer_id'],
-                            (order['total_amount'] as num).toDouble(),
-                            customer ?? {},
-                          );
-                        },
-                        icon: const Icon(Icons.add_shopping_cart),
-                        label: Text(l10n.viewAndAccept),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blue,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                      )
-                    : ElevatedButton.icon(
-                        onPressed: () => _confirmDelivery(order),
-                        icon: const Icon(Icons.check_circle_outline),
-                        label: Text(l10n.confirmDelivery),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              Theme.of(context).colorScheme.primary,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
-                        ),
-                      ),
-              ),
-              if (order['driver_id'] != null) ...[
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  height: 45,
-                  child: OutlinedButton.icon(
-                    onPressed: () async {
-                      final result = await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) =>
-                              OrderModificationScreen(order: order),
-                        ),
-                      );
-                      if (result == true) {
-                        _fetchAssignedOrders();
-                      }
-                    },
-                    icon: const Icon(Icons.edit_outlined),
-                    label: Text(l10n.editOrder),
-                    style: OutlinedButton.styleFrom(
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(IconData icon, String text) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: Colors.grey),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: const TextStyle(fontSize: 14),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildPhoneRow(String phone) {
-    return InkWell(
-      onTap: () {
-        if (phone == 'No Phone') return;
-        showModalBottomSheet(
-          context: context,
-          builder: (context) => Container(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.phone, color: Colors.green),
-                  title: const Text('Call'),
-                  onTap: () {
-                    Navigator.pop(context);
-                    launchUrl(Uri.parse('tel:$phone'));
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.message, color: Colors.blue),
-                  title: const Text('SMS'),
-                  onTap: () {
-                    Navigator.pop(context);
-                    launchUrl(Uri.parse('sms:$phone'));
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.chat_bubble_outline,
-                      color: Colors.green),
-                  title: const Text('WhatsApp'),
-                  onTap: () async {
-                    Navigator.pop(context);
-                    final String url = formatWhatsAppUrl(phone);
-                    final Uri whatsappUri = Uri.parse(url);
-                    if (await canLaunchUrl(whatsappUri)) {
-                      await launchUrl(whatsappUri,
-                          mode: LaunchMode.externalApplication);
-                    }
-                  },
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4.0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.phone_outlined, size: 18, color: Colors.blue),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                phone,
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: Colors.blue,
-                  decoration: TextDecoration.underline,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class PayDebtDialog extends StatefulWidget {
-  const PayDebtDialog({super.key});
-
-  @override
-  State<PayDebtDialog> createState() => _PayDebtDialogState();
-}
-
-class _PayDebtDialogState extends State<PayDebtDialog> {
-  Profile? _selectedCustomer;
-  double _currentDebt = 0;
-  bool _isLoadingDebt = false;
-  final TextEditingController _amountController = TextEditingController();
-  final TextEditingController _nameController =
-      TextEditingController(); // For autocomplete
-  bool _isProcessing = false;
-
-  Future<void> _fetchDebt(String customerId) async {
-    setState(() => _isLoadingDebt = true);
-    try {
-      final debt =
-          await import_order_service.OrderService().getDebt(customerId);
-      setState(() {
-        _currentDebt = debt;
-        _isLoadingDebt = false;
-        // Pre-fill full amount, but user can edit
-        // _amountController.text = debt.toString();
-      });
-    } catch (e) {
-      debugPrint('Error fetching debt: $e');
-      setState(() => _isLoadingDebt = false);
-    }
-  }
-
-  // Need to import OrderService and ProfileService properly.
-  // But wait, OrderService is not imported in this file yet (it was used via Supabase directly or not at all).
-  // I should check imports. The file has `import '../services/receipt_service.dart';`.
-  // I will assume I need to fix imports if `import_order_service` is not valid.
-  // I used `import_order_service` as a placeholder because I can't easily see imports at the top without scrolling.
-  // I'll fix imports in a separate Edit if needed, or I can rely on existing if available.
-  // Actually, I'll add the imports at the top in this same edit if I can, OR just use `OrderService` and hope it's imported or I'll fix it.
-  // Wait, I am replacing the bottom part of the file. I CANNOT easily add imports to the top.
-  // I will implement the class here and then add imports in a separate call if they are missing.
-
-  Future<void> _processPayment() async {
-    if (_selectedCustomer == null || _amountController.text.isEmpty) return;
-
-    final amount = double.tryParse(_amountController.text);
-    if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.invalidAmount)),
-      );
-      return;
-    }
-
-    setState(() => _isProcessing = true);
-
-    try {
-      final user = Supabase.instance.client.auth.currentUser;
-
-      // Create Zero-Total Order
-      final val = {
-        'customer_id': _selectedCustomer!.id,
-        'total_amount': 0, // Zero total for debt payment
-        'status': 'delivered',
-        'items': [],
-        'paid_amount': amount,
-        'driver_id': user?.id,
-        'delivered_by': user?.id,
-        'delivered_at': DateTime.now().toIso8601String(),
-      };
-
-      final insertedOrder = (await Supabase.instance.client
-          .from('orders')
-          .insert(val)
-          .select('id')
-          .single()) as Map<String, dynamic>;
-
-      final orderIdRaw = insertedOrder['id']?.toString() ?? 'UNKNOWN';
-      final orderId = orderIdRaw.length >= 8
-          ? orderIdRaw.substring(0, 8).toUpperCase()
-          : orderIdRaw.toUpperCase();
-
-      // Generate Receipt
-      final pdfFile = await ReceiptService.generateReceipt(
-        orderId: orderId,
-        profile: _selectedCustomer!
-            .toJson(), // Assuming toJson matches structure needed or map
-        items: [],
-        totalAmount: 0,
-        paidAmount: amount,
-        previousDebt: _currentDebt,
-        isDebtPaymentOnly: true,
-      );
-
-      await Share.shareXFiles(
-        [XFile(pdfFile.path)],
-        text: 'Receipt for Debt Payment #$orderId',
-      );
-
-      if (mounted) Navigator.pop(context);
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isProcessing = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return AlertDialog(
-      title: Text(l10n.payDebtOnly),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_selectedCustomer == null) Text(l10n.searchCustomerDebt),
-
-            // Autocomplete for Customer
-            LayoutBuilder(
-              builder: (context, constraints) {
-                return Autocomplete<Profile>(
-                  optionsBuilder: (TextEditingValue textEditingValue) {
-                    if (textEditingValue.text == '') {
-                      return const Iterable<Profile>.empty();
-                    }
-                    // We need ProfileService.
-                    // I will assume ProfileService is available or I need to import it.
-                    // For now, I'll instantiate it directly if possible or use a static method if I change it.
-                    // Ideally, use: import '../services/profile_service.dart';
-                    return import_profile_service.ProfileService()
-                        .searchProfiles(textEditingValue.text);
-                  },
-                  displayStringForOption: (Profile option) => option.name,
-                  onSelected: (Profile selection) {
-                    setState(() {
-                      _selectedCustomer = selection;
-                      _currentDebt = 0; // Reset
-                    });
-                    _fetchDebt(selection.id);
-                  },
-                  optionsViewBuilder: (context, onSelected, options) {
-                    return Align(
-                      alignment: Alignment.topLeft,
-                      child: Material(
-                        elevation: 4,
-                        child: Container(
-                          width: constraints.maxWidth,
-                          constraints: const BoxConstraints(maxHeight: 200),
-                          child: ListView.builder(
-                            padding: EdgeInsets.zero,
-                            shrinkWrap: true,
-                            itemCount: options.length,
-                            itemBuilder: (BuildContext context, int index) {
-                              final Profile option = options.elementAt(index);
-                              return ListTile(
-                                title: Text(option.name),
-                                subtitle: Text(option.phone ?? ''),
-                                onTap: () => onSelected(option),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                );
-              },
-            ),
-
-            if (_selectedCustomer != null) ...[
-              const SizedBox(height: 20),
-              Text(l10n.customerName(_selectedCustomer!.name),
-                  style: const TextStyle(fontWeight: FontWeight.bold)),
-              if (_isLoadingDebt)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8.0),
-                  child: LinearProgressIndicator(),
-                )
-              else ...[
-                const SizedBox(height: 10),
-                Text(l10n.currentDebt(formatCurrency(_currentDebt)),
-                    style: const TextStyle(
-                        fontSize: 16,
-                        color: Colors.red,
-                        fontWeight: FontWeight.bold)),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _amountController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    labelText: l10n.amountReceived(l10n.currency),
-                    border: const OutlineInputBorder(),
-                  ),
-                  onChanged: (value) =>
-                      setState(() {}), // Trigger rebuild to enable button
-                ),
-              ],
-            ],
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(l10n.no),
-        ),
-        ElevatedButton(
-          onPressed: (_selectedCustomer != null &&
-                  !_isProcessing &&
-                  _amountController.text.isNotEmpty)
-              ? _processPayment
-              : null,
-          child: _isProcessing
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white))
-              : Text(l10n.confirmAndPrint),
-        ),
-      ],
     );
   }
 }

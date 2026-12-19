@@ -4,6 +4,7 @@ class Order {
   final String id;
   final String customerId;
   final String? driverId;
+  final String? sellerId;
   final double totalAmount;
   final double paidAmount;
   final OrderStatus status;
@@ -16,6 +17,7 @@ class Order {
     required this.id,
     required this.customerId,
     this.driverId,
+    this.sellerId,
     required this.totalAmount,
     required this.paidAmount,
     required this.status,
@@ -30,6 +32,7 @@ class Order {
       id: json['id'],
       customerId: json['customer_id'],
       driverId: json['driver_id'],
+      sellerId: json['seller_id'],
       totalAmount: (json['total_amount'] as num).toDouble(),
       paidAmount: (json['paid_amount'] as num).toDouble(),
       status: OrderStatusExtension.fromMap(json['status']),
@@ -49,11 +52,12 @@ class Order {
       'id': id,
       'customer_id': customerId,
       'driver_id': driverId,
+      'seller_id': sellerId,
       'total_amount': totalAmount,
       'paid_amount': paidAmount,
       'status': status.toMap,
-      'created_at': createdAt.toIso8601String(),
-      'delivered_at': deliveredAt?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'delivered_at': deliveredAt?.toUtc().toIso8601String(),
       'delivered_by': deliveredBy,
       'delivery_date': deliveryDate?.toIso8601String(),
     };

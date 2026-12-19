@@ -1,3 +1,4 @@
+using System;
 using System.Windows.Controls;
 
 namespace StoreFlow.Desktop.Views
@@ -7,6 +8,11 @@ namespace StoreFlow.Desktop.Views
         public BonsDeCommandeView()
         {
             InitializeComponent();
+            Unloaded += (_, _) =>
+            {
+                if (DataContext is IDisposable disposable)
+                    disposable.Dispose();
+            };
         }
     }
 }

@@ -17,10 +17,10 @@ namespace StoreFlow.Desktop.Models
         [JsonProperty("reference")]
         public string Reference { get; set; }
 
-        [JsonProperty("quantity")]
+        [JsonProperty("total_quantity")]
         public decimal Quantity { get; set; }
 
-        [JsonProperty("average_cost")]
+        [JsonProperty("average_unit_cost")]
         public decimal AverageCost { get; set; }
 
         [JsonProperty("total_value")]

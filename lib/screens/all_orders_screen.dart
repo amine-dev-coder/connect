@@ -7,9 +7,15 @@ import '../services/local_storage_service.dart';
 import '../utils/formatters.dart';
 import '../services/receipt_service.dart';
 import 'package:printing/printing.dart';
+import '../services/profile_service.dart';
+import '../services/database_service.dart';
+import '../services/persistent_cache_service.dart';
 
 class AllOrdersScreen extends StatefulWidget {
-  const AllOrdersScreen({super.key});
+  final String? customerId;
+  final String? customerName;
+
+  const AllOrdersScreen({super.key, this.customerId, this.customerName});
 
   @override
   State<AllOrdersScreen> createState() => _AllOrdersScreenState();
@@ -21,25 +27,76 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
   bool _isSelectionMode = false;
   bool _isLoading = true;
   final _localStorage = LocalStorageService();
+  final _profileService = ProfileService();
+  final _dbService = DatabaseService();
+  final _cacheService = PersistentCacheService();
+  String? _resolvedTargetId;
+
+  final ScrollController _scrollController = ScrollController();
+  int _offset = 0;
+  final int _limit = 20;
+  bool _hasMore = true;
+  bool _isFetchingMore = false;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _loadLocalThenFetch();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200) {
+      if (!_isLoading && !_isFetchingMore && _hasMore) {
+        _fetchMoreOrders();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadLocalThenFetch() async {
     final user = Supabase.instance.client.auth.currentUser;
     if (user != null) {
-      final localOrders = await _localStorage.getLocalArchive(user.id);
+      String targetId = widget.customerId ?? user.id;
+
+      // If it's a customer (no customerId passed), resolve profile.id
+      if (widget.customerId == null) {
+        final profile = await _profileService.getProfile(user.id);
+        if (profile != null) {
+          targetId = profile.id;
+        }
+      }
+
+      setState(() {
+        _resolvedTargetId = targetId;
+      });
+
+      debugPrint(
+        'SCREEN LOAD: Loading archive for customer $_resolvedTargetId',
+      );
+
+      final localOrders = await _localStorage.getLocalArchive(targetId);
       if (localOrders.isNotEmpty) {
         setState(() {
           _orders = localOrders;
           // Sort local orders immediately
-          _orders.sort((a, b) =>
-              b['created_at'].toString().compareTo(a['created_at'].toString()));
+          _orders.sort(
+            (a, b) => b['created_at'].toString().compareTo(
+              a['created_at'].toString(),
+            ),
+          );
           _isLoading = false;
         });
+        debugPrint(
+          'SCREEN LOAD: Local storage contains ${_orders.length} orders',
+        );
+      } else {
+        debugPrint('SCREEN LOAD: Local storage is empty');
       }
     }
     _fetchOrders();
@@ -49,6 +106,21 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
 
+    String targetId = _resolvedTargetId ?? widget.customerId ?? user.id;
+
+    // If it's a customer (no customerId passed), resolve profile.id if not already resolved
+    if (_resolvedTargetId == null && widget.customerId == null) {
+      final profile = await _profileService.getProfile(user.id);
+      if (profile != null) {
+        targetId = profile.id;
+        setState(() => _resolvedTargetId = targetId);
+      } else {
+        // If profile fetch fails, we can't query orders correctly
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+    }
+
     if (_orders.isEmpty) {
       setState(() => _isLoading = true);
     }
@@ -57,34 +129,76 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
       final response = await Supabase.instance.client
           .from('orders')
           .select()
-          .eq('customer_id', user.id)
-          .order('created_at', ascending: false);
+          .eq('customer_id', targetId)
+          .order('created_at', ascending: false)
+          .range(_offset, _offset + _limit - 1)
+          .limit(_limit);
 
       final List<Map<String, dynamic>> remoteOrders =
           List<Map<String, dynamic>>.from(response as List);
 
+      _hasMore = remoteOrders.length == _limit;
+
       // Save to local archive
       for (var order in remoteOrders) {
-        await _localStorage.saveOrderToLocalArchive(order, user.id);
+        await _localStorage.saveOrderToLocalArchive(order, targetId);
       }
 
-      final localOrders = await _localStorage.getLocalArchive(user.id);
+      final localOrders = await _localStorage.getLocalArchive(targetId);
 
       final Map<String, Map<String, dynamic>> mergedMap = {};
 
-      // 1. Add all local
+      // 1. Add all local (includes offline placeholders)
       for (var order in localOrders) {
         mergedMap[order['id'].toString()] = order;
       }
 
-      // 2. Add/Overwrite with remote
-      for (var order in remoteOrders) {
-        mergedMap[order['id'].toString()] = order;
+      // 2. Add/Overwrite with remote AND deduplicate offline twins
+      for (var remote in remoteOrders) {
+        // Safety: Find if an "offline twin" exists in local cache
+        String? offlineTwinId;
+        for (var existingId in mergedMap.keys) {
+          if (existingId.startsWith('offline_')) {
+            final local = mergedMap[existingId]!;
+
+            // Criteria: Same amount + Same day = likely same order
+            final localAmount = (local['total_amount'] as num).toDouble();
+            final remoteAmount = (remote['total_amount'] as num).toDouble();
+
+            if ((localAmount - remoteAmount).abs() < 0.01) {
+              final localDate = DateTime.parse(local['created_at'].toString()).toLocal();
+              final remoteDate = DateTime.parse(
+                remote['created_at'].toString(),
+              );
+              final diffMinutes = remoteDate
+                  .difference(localDate)
+                  .inMinutes
+                  .abs();
+
+              if (diffMinutes < 1440) {
+                // 24-hour window
+                offlineTwinId = existingId;
+                break;
+              }
+            }
+          }
+        }
+
+        if (offlineTwinId != null) {
+          debugPrint(
+            'DEDUPE: Removing offline twin $offlineTwinId in favor of remote ${remote['id']}',
+          );
+          mergedMap.remove(offlineTwinId);
+        }
+
+        mergedMap[remote['id'].toString()] = remote;
       }
 
       final List<Map<String, dynamic>> mergedList = mergedMap.values.toList();
-      mergedList.sort((a, b) =>
-          b['created_at'].toString().compareTo(a['created_at'].toString()));
+      mergedList.sort(
+        (a, b) =>
+            b['created_at'].toString().compareTo(a['created_at'].toString()),
+      );
 
       if (mounted) {
         setState(() {
@@ -100,9 +214,58 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     }
   }
 
+  Future<void> _fetchMoreOrders() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null || _resolvedTargetId == null) return;
+    
+    if (!mounted) return;
+    setState(() => _isFetchingMore = true);
+    
+    _offset += _limit;
+
+    try {
+      final response = await Supabase.instance.client
+          .from('orders')
+          .select()
+          .eq('customer_id', _resolvedTargetId!)
+          .order('created_at', ascending: false)
+          .range(_offset, _offset + _limit - 1)
+          .limit(_limit);
+
+      final List<Map<String, dynamic>> remoteOrders =
+          List<Map<String, dynamic>>.from(response as List);
+
+      _hasMore = remoteOrders.length == _limit;
+
+      final Map<String, Map<String, dynamic>> mergedMap = {};
+      for (var order in _orders) {
+        mergedMap[order['id'].toString()] = order;
+      }
+      for (var remote in remoteOrders) {
+        mergedMap[remote['id'].toString()] = remote;
+      }
+      final finalOrders = mergedMap.values.toList();
+      finalOrders.sort((a, b) => b['created_at'].toString().compareTo(a['created_at'].toString()));
+
+      if (mounted) {
+        setState(() {
+          _orders = finalOrders;
+          _isFetchingMore = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isFetchingMore = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final title = widget.customerName != null
+        ? '${l10n.allOrders}: ${widget.customerName}'
+        : l10n.allOrders;
 
     return PopScope(
       canPop: !_isSelectionMode,
@@ -117,9 +280,11 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
       },
       child: Scaffold(
         appBar: BrandedAppBar(
-          title: Text(_isSelectionMode
-              ? '${_selectedOrderIds.length} sélectionnés'
-              : l10n.deliveryArchive),
+          title: Text(
+            _isSelectionMode
+                ? '${_selectedOrderIds.length} sélectionnés'
+                : title,
+          ),
           showToggles: false,
           leading: _isSelectionMode
               ? IconButton(
@@ -138,7 +303,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                 IconButton(
                   icon: const Icon(Icons.delete, color: Colors.red),
                   onPressed: _handleBatchDeletion,
-                  tooltip: 'Delete Selected',
+                  tooltip: l10n.deleteSelected,
                 ),
             ] else
               IconButton(
@@ -146,7 +311,7 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                 onPressed: () {
                   setState(() => _isSelectionMode = true);
                 },
-                tooltip: 'Enter Selection Mode',
+                tooltip: l10n.enterSelectionMode,
               ),
           ],
         ),
@@ -154,26 +319,32 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           children: [
             if (_isSelectionMode && _orders.isNotEmpty)
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 8,
+                ),
                 child: Row(
                   children: [
                     Checkbox(
-                      value: _selectedOrderIds.length == _orders.length &&
+                      value:
+                          _selectedOrderIds.length == _orders.length &&
                           _orders.isNotEmpty,
                       onChanged: (val) {
                         setState(() {
                           if (val == true) {
-                            _selectedOrderIds =
-                                _orders.map((o) => o['id'].toString()).toSet();
+                            _selectedOrderIds = _orders
+                                .map((o) => o['id'].toString())
+                                .toSet();
                           } else {
                             _selectedOrderIds.clear();
                           }
                         });
                       },
                     ),
-                    const Text('Tout sélectionner',
-                        style: TextStyle(fontWeight: FontWeight.bold)),
+                    Text(
+                      l10n.selectAll,
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
                   ],
                 ),
               ),
@@ -183,55 +354,65 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                 child: _isLoading && _orders.isEmpty
                     ? const Center(child: CircularProgressIndicator())
                     : _orders.isEmpty
-                        ? Center(child: Text(l10n.noProducts))
-                        : ListView.builder(
-                            padding: const EdgeInsets.all(16),
-                            itemCount: _orders.length,
-                            itemBuilder: (context, index) {
-                              final order = _orders[index];
-                              final orderId = order['id'].toString();
-                              final isSelected =
-                                  _selectedOrderIds.contains(orderId);
+                    ? Center(child: Text(l10n.noProducts))
+                    : ListView.builder(
+                        controller: _scrollController,
+                        padding: const EdgeInsets.all(16),
+                        itemCount: _orders.length + (_isFetchingMore ? 1 : 0),
+                        itemBuilder: (context, index) {
+                          if (index == _orders.length) {
+                            return const Padding(
+                              padding: EdgeInsets.all(16.0),
+                              child: Center(child: CircularProgressIndicator()),
+                            );
+                          }
+                          final order = _orders[index];
+                          final orderId = order['id'].toString();
+                          final isSelected = _selectedOrderIds.contains(
+                            orderId,
+                          );
 
-                              if (_isSelectionMode) {
-                                return Card(
-                                  margin: const EdgeInsets.only(bottom: 12),
-                                  child: CheckboxListTile(
-                                    value: isSelected,
-                                    onChanged: (val) {
-                                      setState(() {
-                                        if (val == true) {
-                                          _selectedOrderIds.add(orderId);
-                                        } else {
-                                          _selectedOrderIds.remove(orderId);
-                                        }
-                                      });
-                                    },
-                                    title: Text(
-                                        '${l10n.orderId}: #${orderId.substring(0, 5)}'),
-                                    subtitle: Text(
-                                      '${order['created_at'].toString().split('T')[0]} ${order['created_at'].toString().split('T')[1].split('.')[0].substring(0, 5)} • ${_getStatusLabel(order, l10n)}',
-                                    ),
-                                    controlAffinity:
-                                        ListTileControlAffinity.leading,
-                                  ),
-                                );
-                              }
-
-                              return Card(
-                                margin: const EdgeInsets.only(bottom: 12),
-                                child: ListTile(
-                                  onTap: () => _showOrderDetails(order, l10n),
-                                  title: Text(
-                                      '${l10n.orderId}: #${orderId.substring(0, 5)}'),
-                                  subtitle: Text(
-                                    '${order['created_at'].toString().split('T')[0]} ${order['created_at'].toString().split('T')[1].split('.')[0].substring(0, 5)} • ${_getStatusLabel(order, l10n)}',
-                                  ),
-                                  trailing: const Icon(Icons.chevron_right),
+                          if (_isSelectionMode) {
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: CheckboxListTile(
+                                value: isSelected,
+                                onChanged: (val) {
+                                  setState(() {
+                                    if (val == true) {
+                                      _selectedOrderIds.add(orderId);
+                                    } else {
+                                      _selectedOrderIds.remove(orderId);
+                                    }
+                                  });
+                                },
+                                title: Text(
+                                  '${l10n.orderId}: #${orderId.substring(0, 5)}',
                                 ),
-                              );
-                            },
-                          ),
+                                subtitle: Text(
+                                  '${DateTime.parse(order['created_at'].toString()).toLocal().toString().substring(0, 16)} • ${_getStatusLabel(order, l10n)}',
+                                ),
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                              ),
+                            );
+                          }
+
+                          return Card(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            child: ListTile(
+                              onTap: () => _showOrderDetails(order, l10n),
+                              title: Text(
+                                '${l10n.orderId}: #${orderId.substring(0, 5)}',
+                              ),
+                              subtitle: Text(
+                                '${DateTime.parse(order['created_at'].toString()).toLocal().toString().substring(0, 16)} • ${_getStatusLabel(order, l10n)}',
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                            ),
+                          );
+                        },
+                      ),
               ),
             ),
           ],
@@ -240,120 +421,24 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     );
   }
 
-  Future<void> _showDeletionFlow() async {
-    final l10n = AppLocalizations.of(context)!;
-
-    // Step 1: Choose Deletion Scope
-    final scope = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Archive'),
-        content: const Text('Delete one order or all orders?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'single'),
-            child: const Text('Single Order'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'all'),
-            child: const Text('All Orders'),
-          ),
-        ],
-      ),
-    );
-
-    if (scope == null) return;
-
-    if (scope == 'single') {
-      await _handleSingleDeletionFlow(l10n);
-    } else {
-      await _handleAllDeletionFlow(l10n);
-    }
-  }
-
-  Future<void> _handleSingleDeletionFlow(AppLocalizations l10n) async {
-    // Let user select one specific order
-    final selectedOrder = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Select Order to Delete'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: _orders.length,
-            itemBuilder: (context, index) {
-              final order = _orders[index];
-              return ListTile(
-                title: Text('#${order['id'].toString().substring(0, 8)}'),
-                subtitle: Text(order['created_at'].toString().split('T')[0]),
-                onTap: () => Navigator.pop(context, order),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-
-    if (selectedOrder == null) return;
-
-    // Step 2: Choose Action
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Choose Action'),
-        content:
-            Text('Order #${selectedOrder['id'].toString().substring(0, 8)}'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'download'),
-            child: const Text('Download then Delete'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'delete'),
-            child: const Text('Delete Only'),
-          ),
-        ],
-      ),
-    );
-
-    if (action == null) return;
-
-    if (action == 'download') {
-      await _viewReceipt(selectedOrder);
-    }
-
-    final user = Supabase.instance.client.auth.currentUser;
-    if (user != null) {
-      await _localStorage.deleteOrderFromLocalArchive(
-          selectedOrder['id'].toString(), user.id);
-      await _fetchOrders(); // Refresh list
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Order removed from local storage')),
-        );
-      }
-    }
-  }
-
   Future<void> _handleBatchDeletion() async {
     if (_selectedOrderIds.isEmpty) return;
+    final l10n = AppLocalizations.of(context)!;
 
     final action = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Supprimer ${_selectedOrderIds.length} commandes'),
-        content: const Text(
-            'Voulez-vous télécharger les reçus avant de supprimer ces commandes de l\'archive locale ?'),
+        title: Text(l10n.deleteOrdersCount(_selectedOrderIds.length)),
+        content: Text(l10n.batchDeletePrompt),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, 'download'),
-            child: const Text('Télécharger puis Supprimer'),
+            child: Text(l10n.downloadThenDelete),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, 'delete'),
-            child: const Text('Supprimer Uniquement'),
             style: TextButton.styleFrom(foregroundColor: Colors.red),
+            child: Text(l10n.deleteOnly),
           ),
         ],
       ),
@@ -362,14 +447,15 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     if (action == null) return;
 
     if (action == 'download') {
-      try {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) =>
-              const Center(child: CircularProgressIndicator()),
-        );
+      if (!mounted) return;
+      bool dialogOpen = true;
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => const Center(child: CircularProgressIndicator()),
+      ).then((_) => dialogOpen = false);
 
+      try {
         final selectedOrdersList = _orders
             .where((o) => _selectedOrderIds.contains(o['id'].toString()))
             .toList();
@@ -380,25 +466,61 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
           profile: profile,
         );
 
-        if (mounted) {
+        if (dialogOpen && mounted) {
           Navigator.pop(context); // hide loading
+        }
+        if (mounted) {
           await Printing.layoutPdf(onLayout: (_) => pdfFile.readAsBytes());
         }
       } catch (e) {
-        if (mounted) {
+        if (dialogOpen && mounted) {
           Navigator.pop(context); // hide loading
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Error: $e')));
+        }
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('Error: $e')));
         }
         return;
       }
     }
 
-    final user = Supabase.instance.client.auth.currentUser;
-    if (user != null) {
+    if (_resolvedTargetId != null) {
+      debugPrint(
+        'DELETION START: Batch deleting ${_selectedOrderIds.length} orders for customer $_resolvedTargetId',
+      );
+
       for (var id in _selectedOrderIds) {
-        await _localStorage.deleteOrderFromLocalArchive(id, user.id);
+        // 1. Prefs
+        await _localStorage.deleteOrderFromLocalArchive(id, _resolvedTargetId!);
+        // 2. sqflite
+        await _dbService.delete('orders', id);
+        // 3. SyncQueue
+        await _dbService.removeFromSyncQueue('orders', id);
       }
+
+      // 4. Dashboard Stats Cache
+      await _cacheService.clearCache('dashboard_stats_$_resolvedTargetId');
+
+      // 5. Remote Supabase Deletion [NEW]
+      try {
+        final List<String> idsToDelete = _selectedOrderIds.toList();
+        await Supabase.instance.client
+            .from('orders')
+            .delete()
+            .inFilter('id', idsToDelete);
+        debugPrint(
+          'REMOTE PURGE: Successfully deleted ${idsToDelete.length} orders from Supabase',
+        );
+      } catch (e) {
+        debugPrint('REMOTE PURGE ERROR: Failed batch deletion: $e');
+      }
+
+      debugPrint(
+        'LOCAL PURGE: Batch cleanup completed for ${_selectedOrderIds.length} orders',
+      );
+      debugPrint('SyncQueue now contains 0 pending actions for deleted orders');
+
       setState(() {
         _selectedOrderIds.clear();
         _isSelectionMode = false;
@@ -407,81 +529,19 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-              content: Text('Commandes supprimées de l\'archive locale')),
-        );
-      }
-    }
-  }
-
-  Future<void> _handleAllDeletionFlow(AppLocalizations l10n) async {
-    final action = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete All Orders'),
-        content: const Text(
-            'Are you sure you want to delete all archived orders from local storage?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'download'),
-            child: const Text('Download All then Delete'),
+            content: Text(
+              'Commandes supprimées définitivement de l\'archive locale',
+            ),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, 'delete'),
-            child: const Text('Delete All'),
-          ),
-        ],
-      ),
-    );
-
-    if (action == null) return;
-
-    if (action == 'download') {
-      try {
-        showDialog(
-          context: context,
-          barrierDismissible: false,
-          builder: (context) =>
-              const Center(child: CircularProgressIndicator()),
-        );
-
-        final profile = {
-          'name': 'Customer Archive',
-          'phone': '',
-        };
-
-        final pdfFile = await ReceiptService.generateBatchReceipt(
-          orders: _orders,
-          profile: profile,
-        );
-
-        if (mounted) {
-          Navigator.pop(context); // hide loading
-          await Printing.layoutPdf(onLayout: (_) => pdfFile.readAsBytes());
-        }
-      } catch (e) {
-        if (mounted) {
-          Navigator.pop(context); // hide loading
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('Error: $e')));
-        }
-        return; // Don't delete if download failed
-      }
-    }
-
-    final user = Supabase.instance.client.auth.currentUser;
-    if (user != null) {
-      await _localStorage.clearLocalArchive(user.id);
-      await _fetchOrders();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Local archive cleared')),
         );
       }
     }
   }
 
   Future<void> _showOrderDetails(
-      Map<String, dynamic> order, AppLocalizations l10n) async {
+    Map<String, dynamic> order,
+    AppLocalizations l10n,
+  ) async {
     final items = (order['items'] as List?) ?? [];
 
     showModalBottomSheet(
@@ -506,7 +566,9 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                   Text(
                     '#${order['id'].toString().substring(0, 8).toUpperCase()}',
                     style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.bold),
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
@@ -522,38 +584,78 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                     _buildDetailRow(l10n.status, _getStatusLabel(order, l10n)),
                     if (order['status'] == 'shipped' &&
                         order['delivery_date'] != null)
-                      _buildDetailRow('Prévue le',
-                          order['delivery_date'].toString().split('T')[0]),
-                    _buildDetailRow(l10n.deliveryDate,
-                        order['created_at'].toString().split('T')[0]),
+                      _buildDetailRow(
+                        l10n.expectedOn,
+                        order['delivery_date'].toString().split('T')[0],
+                      ),
+                    _buildDetailRow(
+                      l10n.deliveryDate,
+                      DateTime.parse(order['created_at'].toString()).toLocal().toString().split(' ')[0],
+                    ),
                     const SizedBox(height: 16),
-                    const Text('Produits',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 16)),
+                    Text(
+                      l10n.products,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
                     const SizedBox(height: 8),
-                    ...items.map((item) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                  '${item['product_name']} x${item['quantity']}'),
-                              Text(formatCurrency(
-                                  (item['total_price'] as num).toDouble())),
-                            ],
-                          ),
-                        )),
+                    ...items.map(
+                      (item) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${item['product_name']} x${item['quantity']}',
+                                ),
+                                if (item['reference'] != null &&
+                                    item['reference'].toString().isNotEmpty)
+                                  Text(
+                                    item['reference'].toString(),
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
+                                if (item['brand'] != null &&
+                                    item['brand'].toString().isNotEmpty)
+                                  Text(
+                                    item['brand'].toString(),
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      fontStyle: FontStyle.italic,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            Text(
+                              formatCurrency(
+                                (item['total_price'] as num).toDouble(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                     const Divider(height: 32),
                     _buildDetailRow(
-                        l10n.total,
-                        formatCurrency(
-                            (order['total_amount'] as num).toDouble()),
-                        isBold: true),
+                      l10n.total,
+                      formatCurrency((order['total_amount'] as num).toDouble()),
+                      isBold: true,
+                    ),
                     if (order['paid_amount'] != null)
                       _buildDetailRow(
-                          l10n.paidAmount,
-                          formatCurrency(
-                              (order['paid_amount'] as num).toDouble())),
+                        l10n.paidAmount,
+                        formatCurrency(
+                          (order['paid_amount'] as num).toDouble(),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -563,11 +665,12 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
                 child: ElevatedButton.icon(
                   onPressed: () => _viewReceipt(order),
                   icon: const Icon(Icons.receipt_long),
-                  label: const Text('Voir le Reçu (PDF)'),
+                  label: Text(l10n.viewReceiptPdf),
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
@@ -585,9 +688,12 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(label, style: const TextStyle(color: Colors.grey)),
-          Text(value,
-              style: TextStyle(
-                  fontWeight: isBold ? FontWeight.bold : FontWeight.normal)),
+          Text(
+            value,
+            style: TextStyle(
+              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
         ],
       ),
     );
@@ -598,18 +704,17 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
 
     // We need profile info for receipt, let's try to get it from current user or order metadata if available
     // For now, minimal profile info
-    final profile = {
-      'name': 'Customer',
-      'phone': '',
-    };
+    final profile = {'name': l10n.customer, 'phone': ''};
+
+    if (!mounted) return;
+    bool dialogOpen = true;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    ).then((_) => dialogOpen = false);
 
     try {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => const Center(child: CircularProgressIndicator()),
-      );
-
       final pdfFile = await ReceiptService.generateReceipt(
         orderId: order['id'].toString().substring(0, 8).toUpperCase(),
         profile: profile,
@@ -620,15 +725,20 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
             : null,
       );
 
-      if (mounted) {
+      if (dialogOpen && mounted) {
         Navigator.pop(context); // hide loading
+      }
+      if (mounted) {
         await Printing.layoutPdf(onLayout: (_) => pdfFile.readAsBytes());
       }
     } catch (e) {
-      if (mounted) {
+      if (dialogOpen && mounted) {
         Navigator.pop(context); // hide loading
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
@@ -640,7 +750,9 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
         return l10n.delivered;
       case 'shipped':
         if (order['delivery_date'] != null) {
-          return 'Acceptée - Prévue: ${order['delivery_date'].toString().split('T')[0]}';
+          return l10n.acceptedExpected(
+            order['delivery_date'].toString().split('T')[0],
+          );
         }
         return l10n.shipped;
       case 'pending':

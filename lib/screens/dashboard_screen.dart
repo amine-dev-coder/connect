@@ -1,10 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 import '../l10n/app_localizations.dart';
-import '../providers/theme_provider.dart';
 import '../providers/locale_provider.dart';
 import 'category_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -36,6 +34,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   List<Order> _recentOrders = [];
   bool _isLoading = true;
   StreamSubscription? _orderSubscription;
+  StreamSubscription? _profileSubscription;
 
   final _profileService = ProfileService();
   final _orderService = OrderService();
@@ -46,10 +45,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
-    _loadFromCacheAndFetch();
+    _loadCache();
   }
 
-  Future<void> _loadFromCacheAndFetch() async {
+  @override
+  void dispose() {
+    _orderSubscription?.cancel();
+    _profileSubscription?.cancel();
+    super.dispose();
+  }
+
+  void _initRealtimeSubscription() {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user == null) return;
+
+    _orderSubscription?.cancel();
+    // Resolve profile first to get profile.id
+    _profileService.getProfile(user.id).then((profile) {
+      if (profile != null && mounted) {
+        // FIX: Real-time listener for customer's own orders using CORRECT profile.id
+        _orderSubscription = _orderService.getOrderStream(profile.id).listen((
+          _,
+        ) {
+          if (mounted) {
+            _fetchDashboardData();
+          }
+        });
+      }
+    });
+  }
+
+  Future<void> _loadCache() async {
     final cachedData = await _cacheService.getCache(_cacheKey);
     if (cachedData != null && mounted) {
       setState(() {
@@ -61,22 +87,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _isLoading = false;
       });
     }
+    // Fetch fresh data
     _fetchDashboardData();
-    _initOrderSubscription();
+    // Start listeners
+    _initRealtimeSubscription();
+    _initProfileSubscription();
   }
 
-  @override
-  void dispose() {
-    _orderSubscription?.cancel();
-    super.dispose();
-  }
-
-  void _initOrderSubscription() {
+  void _initProfileSubscription() {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
 
-    _orderSubscription = _orderService.getOrderStream(user.id).listen((_) {
-      _fetchDashboardData();
+    _profileSubscription = _profileService.getProfileStream(user.id).listen((
+      data,
+    ) {
+      if (mounted && data != null) {
+        setState(() {
+          _profile = Profile.fromJson(data);
+          _debt = (_profile?.totalDebt ?? 0).toDouble();
+        });
+      }
     });
   }
 
@@ -86,14 +116,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     try {
       final profile = await _profileService.getProfile(user.id);
-      final recentOrders = await _orderService.getRecentOrders(user.id);
-      final stats = await _orderService.getOrderStats(user.id);
+      if (profile == null) {
+        if (mounted) setState(() => _isLoading = false);
+        return;
+      }
+
+      // FETCH ORDERS (Constrained Limit: 50) - Reuse profile.totalDebt and allOrders to avoid double fetch
+      final allOrders = await _orderService.getAllOrders(profile.id, limit: 50);
+      final stats = await _orderService.getOrderStats(
+        profile.id,
+        prefetchedDebt: profile.totalDebt,
+        prefetchedOrders: allOrders,
+        prefetchedLimit: 50,
+      );
 
       setState(() {
         _profile = profile;
         _totalSpent = stats['totalSpent'] ?? 0;
         _debt = stats['debt'] ?? 0;
-        _recentOrders = recentOrders;
+        _recentOrders = allOrders;
         _isLoading = false;
       });
 
@@ -104,10 +145,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         'recentOrders': _recentOrders.map((o) => o.toJson()).toList(),
       });
 
-      // Save to local archive "immediately upon delivery or first view"
-      if (recentOrders.isNotEmpty) {
+      // Save to local archive
+      if (_recentOrders.isNotEmpty) {
         await _localStorage.saveOrdersToLocalArchive(
-            recentOrders.map((o) => o.toJson()).toList(), user.id);
+          _recentOrders.map((o) => o.toJson()).toList(),
+          profile.id,
+        );
       }
     } catch (e) {
       debugPrint('Error fetching dashboard data: $e');
@@ -164,21 +207,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() => _isLoading = true);
       try {
         final updatedProfile = Profile(
-            id: _profile!.id,
-            name: nameController.text.trim(),
-            email: _profile!.email,
-            phone: phoneController.text.trim(),
-            address: addressController.text.trim(),
-            role: _profile!.role,
-            createdAt: _profile!.createdAt);
+          id: _profile!.id,
+          name: nameController.text.trim(),
+          email: _profile!.email,
+          phone: phoneController.text.trim(),
+          address: addressController.text.trim(),
+          role: _profile!.role,
+          createdAt: _profile!.createdAt,
+        );
 
         await _profileService.updateProfile(updatedProfile);
         await _fetchDashboardData();
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('Error: $e')));
         }
       } finally {
         if (mounted) setState(() => _isLoading = false);
@@ -199,9 +243,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         phoneNumber = settingsResponse['value'].toString();
       }
 
-      final String formattedNumber =
-          phoneNumber.replaceAll(RegExp(r'[^\d]'), '');
+      final String formattedNumber = phoneNumber.replaceAll(
+        RegExp(r'[^\d]'),
+        '',
+      );
 
+      if (!mounted) return;
       final l10n = AppLocalizations.of(context)!;
 
       // Brand Colors
@@ -209,11 +256,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       const viberColor = Color(0xFF7360F2);
       const phoneColor = Color(0xFF2196F3);
 
-      if (!mounted) return;
-
       showModalBottomSheet(
         context: context,
-        backgroundColor: Colors.white,
+        backgroundColor: Theme.of(context).colorScheme.surface,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
         ),
@@ -226,7 +271,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.grey[300],
+                  color: Theme.of(context).colorScheme.outlineVariant,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -254,17 +299,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       color: whatsappColor,
                       onTap: () async {
                         Navigator.pop(context);
-                        final Uri url =
-                            Uri.parse('whatsapp://send?phone=$formattedNumber');
+                        final Uri url = Uri.parse(
+                          'whatsapp://send?phone=$formattedNumber',
+                        );
                         if (await canLaunchUrl(url)) {
-                          await launchUrl(url,
-                              mode: LaunchMode.externalApplication);
+                          await launchUrl(
+                            url,
+                            mode: LaunchMode.externalApplication,
+                          );
                         } else {
-                          final Uri webUrl =
-                              Uri.parse('https://wa.me/$formattedNumber');
+                          final Uri webUrl = Uri.parse(
+                            'https://wa.me/$formattedNumber',
+                          );
                           if (await canLaunchUrl(webUrl)) {
-                            await launchUrl(webUrl,
-                                mode: LaunchMode.externalNonBrowserApplication);
+                            await launchUrl(
+                              webUrl,
+                              mode: LaunchMode.externalNonBrowserApplication,
+                            );
                           }
                         }
                       },
@@ -274,18 +325,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       label: 'Viber',
                       color: viberColor,
                       onTap: () async {
+                        final messenger = ScaffoldMessenger.of(context);
                         Navigator.pop(context);
-                        final Uri url =
-                            Uri.parse('viber://chat?number=$formattedNumber');
+                        final Uri url = Uri.parse(
+                          'viber://chat?number=$formattedNumber',
+                        );
                         if (await canLaunchUrl(url)) {
                           await launchUrl(url);
                         } else {
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: Text('Viber not installed')),
-                            );
-                          }
+                          messenger.showSnackBar(
+                            const SnackBar(
+                              content: Text('Viber not installed'),
+                            ),
+                          );
                         }
                       },
                     ),
@@ -299,9 +351,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
@@ -324,9 +376,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } catch (e) {
       if (mounted) {
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error details: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error details: $e')));
       }
       return;
     }
@@ -355,7 +407,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Text(
                     '#${order.id.substring(0, 8).toUpperCase()}',
                     style: const TextStyle(
-                        fontSize: 20, fontWeight: FontWeight.bold),
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(context),
@@ -369,36 +423,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   controller: scrollController,
                   children: [
                     _buildDetailRow(
-                        l10n.status, _getStatusLabel(order.status, l10n)),
-                    if (order.status == OrderStatus.shipped &&
+                      l10n.status,
+                      _getStatusLabel(order.status, l10n),
+                    ),
+                    if ((order.status == OrderStatus.confirmed ||
+                            order.status == OrderStatus.delivering) &&
                         order.deliveryDate != null)
-                      _buildDetailRow('${l10n.shipped} - ${l10n.deliveryDate}',
-                          order.deliveryDate.toString().split(' ')[0]),
-                    _buildDetailRow(l10n.orderDate,
-                        order.createdAt.toString().split(' ')[0]),
+                      _buildDetailRow(
+                        '${l10n.shipped} - ${l10n.deliveryDate}',
+                        order.deliveryDate.toString().split(' ')[0],
+                      ),
+                    _buildDetailRow(
+                      l10n.orderDate,
+                      order.createdAt.toString().split(' ')[0],
+                    ),
                     const SizedBox(height: 16),
-                    Text(l10n.goToProducts,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 16)),
+                    Text(
+                      l10n.goToProducts,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16,
+                      ),
+                    ),
                     const SizedBox(height: 8),
-                    ...items.map((item) => Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                  '${item['product_name']} x${item['quantity']}'),
-                              Text(formatCurrency(
-                                  (item['total_price'] as num).toDouble())),
-                            ],
-                          ),
-                        )),
+                    ...items.map(
+                      (item) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${item['product_name']} x${item['quantity']}',
+                            ),
+                            Text(
+                              formatCurrency(
+                                (item['total_price'] as num).toDouble(),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                     const Divider(height: 32),
                     _buildDetailRow(
-                        l10n.total, formatCurrency(order.totalAmount),
-                        isBold: true),
+                      l10n.total,
+                      formatCurrency(order.totalAmount),
+                      isBold: true,
+                    ),
                     _buildDetailRow(
-                        l10n.paidAmount, formatCurrency(order.paidAmount)),
+                      l10n.paidAmount,
+                      formatCurrency(order.paidAmount),
+                    ),
                   ],
                 ),
               ),
@@ -416,7 +491,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12)),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
                         ),
                       ),
                     ),
@@ -431,11 +507,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           icon: const Icon(Icons.cancel_outlined),
                           label: Text(l10n.cancelOrder),
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.red.shade50,
-                            foregroundColor: Colors.red,
+                            backgroundColor: Theme.of(context).colorScheme.errorContainer,
+                            foregroundColor: Theme.of(context).colorScheme.onErrorContainer,
                             padding: const EdgeInsets.symmetric(vertical: 16),
                             shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12)),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                         ),
                       ),
@@ -462,7 +539,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               value,
               textAlign: TextAlign.end,
               style: TextStyle(
-                  fontWeight: isBold ? FontWeight.bold : FontWeight.normal),
+                fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+              ),
             ),
           ),
         ],
@@ -471,14 +549,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _viewReceipt(
-      Order order, List<Map<String, dynamic>> items) async {
-    try {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => const Center(child: CircularProgressIndicator()),
-      );
+    Order order,
+    List<Map<String, dynamic>> items,
+  ) async {
+    if (!mounted) return;
+    bool dialogOpen = true;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    ).then((_) => dialogOpen = false);
 
+    try {
       // Simple profile fallback if not loaded
       final profileData = {
         'name': _profile?.name ?? 'Customer',
@@ -494,15 +576,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         paidAmount: order.paidAmount,
       );
 
-      if (mounted) {
+      if (dialogOpen && mounted) {
         Navigator.pop(context); // hide loading
+      }
+      if (mounted) {
         await Printing.layoutPdf(onLayout: (_) => pdfFile.readAsBytes());
       }
     } catch (e) {
-      if (mounted) {
+      if (dialogOpen && mounted) {
         Navigator.pop(context); // hide loading
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Error: $e')));
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     }
   }
@@ -537,20 +624,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
       try {
         await Supabase.instance.client
             .from('orders')
-            .update({'status': OrderStatus.cancelled.toMap}).eq('id', order.id);
+            .update({'status': OrderStatus.cancelled.toMap})
+            .eq('id', order.id);
 
         await _fetchDashboardData();
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${l10n.cancelOrder} - OK')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('${l10n.cancelOrder} - OK')));
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e')),
-          );
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('Error: $e')));
         }
       } finally {
         if (mounted) setState(() => _isLoading = false);
@@ -604,9 +692,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      appBar: const BrandedAppBar(
-        showDrawer: true,
-      ),
+      appBar: const BrandedAppBar(showDrawer: true),
       drawer: AppDrawer(
         onPersonalInfoTap: () => _showProfileBottomSheet(l10n),
         onLanguageTap: _showLanguageDialog,
@@ -627,8 +713,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           child: _buildStatCard(
                             l10n.totalSpent,
                             '${_totalSpent.toStringAsFixed(0)} ${l10n.currency}',
-                            const Color(0xFFE3F2FD),
-                            const Color(0xFF1976D2),
+                            Theme.of(context).colorScheme.primaryContainer,
+                            Theme.of(context).colorScheme.onPrimaryContainer,
                             l10n.lastOrder,
                           ),
                         ),
@@ -637,8 +723,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           child: _buildStatCard(
                             l10n.debt,
                             '${_debt.toStringAsFixed(0)} ${l10n.currency}',
-                            const Color(0xFFFFEBEE),
-                            const Color(0xFFD32F2F),
+                            Theme.of(context).colorScheme.errorContainer,
+                            Theme.of(context).colorScheme.onErrorContainer,
                             l10n.bestPriceAlert(0).split(':')[0],
                           ),
                         ),
@@ -654,12 +740,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     _buildActionButton(
                       l10n.deliveryArchive,
                       Icons.history,
-                      const [Color(0xFF9E9E9E), Color(0xFF616161)],
+                      [Theme.of(context).colorScheme.secondary, Theme.of(context).colorScheme.secondary.withValues(alpha: 0.7)],
                       () async {
                         await Navigator.push(
                           context,
                           MaterialPageRoute(
-                              builder: (_) => const AllOrdersScreen()),
+                            builder: (_) => const AllOrdersScreen(),
+                          ),
                         );
                         _fetchDashboardData();
                       },
@@ -677,12 +764,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _buildActionButton(
                     l10n.goToProducts,
                     Icons.shopping_bag_outlined,
-                    const [Color(0xFF64B5F6), Color(0xFF1976D2)],
+                    [Theme.of(context).colorScheme.primary, Theme.of(context).colorScheme.primary.withValues(alpha: 0.7)],
                     () async {
                       await Navigator.push(
                         context,
                         MaterialPageRoute(
-                            builder: (_) => const CategoryScreen()),
+                          builder: (_) => const CategoryScreen(),
+                        ),
                       );
                       _fetchDashboardData();
                     },
@@ -691,7 +779,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _buildActionButton(
                     l10n.contactUs,
                     Icons.phone_outlined,
-                    const [Color(0xFF81C784), Color(0xFF388E3C)],
+                    [Theme.of(context).colorScheme.tertiary, Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.7)],
                     _contactUs,
                   ),
                 ],
@@ -703,8 +791,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildStatCard(String title, String value, Color bgColor,
-      Color textColor, String subText) {
+  Widget _buildStatCard(
+    String title,
+    String value,
+    Color bgColor,
+    Color textColor,
+    String subText,
+  ) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -721,7 +814,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.bold,
-              color: textColor.withOpacity(0.8),
+              color: textColor.withValues(alpha: 0.8),
             ),
           ),
           const SizedBox(height: 8),
@@ -741,10 +834,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             subText,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 10,
-              color: textColor.withOpacity(0.6),
-            ),
+            style: TextStyle(fontSize: 10, color: textColor.withValues(alpha: 0.6)),
           ),
         ],
       ),
@@ -776,7 +866,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Text(
                       l10n.personalInformation,
                       style: const TextStyle(
-                          fontSize: 22, fontWeight: FontWeight.bold),
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -788,13 +880,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
               const SizedBox(height: 24),
               _buildLargeInfoRow(
-                  Icons.person, l10n.fullName, _profile?.name ?? ''),
+                Icons.person,
+                l10n.fullName,
+                _profile?.name ?? '',
+              ),
               _buildLargeInfoRow(
-                  Icons.email, l10n.email, _profile?.email ?? ''),
+                Icons.email,
+                l10n.email,
+                _profile?.email ?? '',
+              ),
               _buildLargeInfoRow(
-                  Icons.phone, l10n.phone, _profile?.phone ?? ''),
-              _buildLargeInfoRow(Icons.location_on, l10n.address,
-                  _profile?.address ?? l10n.address),
+                Icons.phone,
+                l10n.phone,
+                _profile?.phone ?? '',
+              ),
+              _buildLargeInfoRow(
+                Icons.location_on,
+                l10n.address,
+                _profile?.address ?? l10n.address,
+              ),
               const SizedBox(height: 32),
               SizedBox(
                 width: double.infinity,
@@ -808,7 +912,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
@@ -828,10 +933,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Container(
             padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: Colors.blue.withOpacity(0.1),
+              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Icon(icon, color: Colors.blue),
+            child: Icon(icon, color: Theme.of(context).colorScheme.primary),
           ),
           const SizedBox(width: 16),
           Expanded(
@@ -845,7 +950,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 Text(
                   value,
                   style: const TextStyle(
-                      fontSize: 16, fontWeight: FontWeight.w500),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w500,
+                  ),
                 ),
               ],
             ),
@@ -855,17 +962,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildSectionCard(
-      {required String title,
-      required IconData icon,
-      required Widget content}) {
+  Widget _buildSectionCard({
+    required String title,
+    required IconData icon,
+    required Widget content,
+  }) {
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardTheme.color,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -891,28 +999,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
           ),
           const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: content,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoRow(IconData icon, String text) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4.0),
-      child: Row(
-        children: [
-          Icon(icon, size: 16, color: Colors.grey),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: const TextStyle(fontSize: 14),
-            ),
-          ),
+          Padding(padding: const EdgeInsets.all(16.0), child: content),
         ],
       ),
     );
@@ -922,9 +1009,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4.0),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.grey.withOpacity(0.1)),
+        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5)),
       ),
       child: InkWell(
         onTap: () => _showOrderDetails(order),
@@ -941,15 +1028,39 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('#${order.id.substring(0, 5)}',
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
+                        Text(
+                          '#${order.id.substring(0, 5)}',
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
                         Text(
                           // Using orderDate label for creation date
                           '${l10n.orderDate}: ${order.createdAt.toString().split(' ')[0]}',
-                          style:
-                              const TextStyle(fontSize: 10, color: Colors.grey),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: Colors.grey,
+                          ),
                         ),
+                        if ((order.status == OrderStatus.confirmed ||
+                                order.status == OrderStatus.delivering) &&
+                            order.deliveryDate != null)
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.event_available,
+                                size: 10,
+                                color: Colors.blue,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${l10n.deliveryDate}: ${order.deliveryDate.toString().split(' ')[0]}',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  color: Colors.blue,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
                       ],
                     ),
                   ),
@@ -961,14 +1072,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       Text(
                         '${order.totalAmount} ${l10n.currency}',
                         style: const TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 13),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
-                          color: _getStatusColor(order.status).withOpacity(0.1),
+                          color: _getStatusColor(order.status).withValues(alpha: 0.1),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
@@ -997,10 +1112,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     switch (status) {
       case OrderStatus.delivered:
         return Colors.green;
-      case OrderStatus.shipped:
-        return Colors.orange;
-      case OrderStatus.pending:
+      case OrderStatus.confirmed:
         return Colors.blue;
+      case OrderStatus.delivering:
+        return Colors.green;
+      case OrderStatus.pending:
+        return Colors.orange;
       default:
         return Colors.grey;
     }
@@ -1010,8 +1127,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     switch (status) {
       case OrderStatus.delivered:
         return l10n.delivered;
-      case OrderStatus.shipped:
-        return l10n.shipped;
+      case OrderStatus.confirmed:
+        return l10n.shipped; // "Shipped" / "Confirmed"
+      case OrderStatus.delivering:
+        return 'Delivering 🚚';
       case OrderStatus.pending:
         return l10n.pending;
       default:
@@ -1020,7 +1139,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildActionButton(
-      String title, IconData icon, List<Color> colors, VoidCallback onTap) {
+    String title,
+    IconData icon,
+    List<Color> colors,
+    VoidCallback onTap,
+  ) {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
@@ -1042,18 +1165,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
           backgroundColor: Colors.transparent,
           shadowColor: Colors.transparent,
           padding: const EdgeInsets.symmetric(vertical: 16),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
         ),
       ),
     );
   }
 
   Widget _buildActiveOrdersSection(AppLocalizations l10n) {
-    // Find active orders (Pending, Shipped)
+    // UI-LEVEL FILTER: Show ONLY active orders (Pending, Shipped/Confirmed, Delivering)
     final activeOrders = _recentOrders
-        .where((o) =>
-            o.status == OrderStatus.pending || o.status == OrderStatus.shipped)
+        .where(
+          (o) =>
+              o.status != OrderStatus.delivered &&
+              o.status != OrderStatus.cancelled,
+        )
         .toList();
 
     if (activeOrders.isEmpty) {
@@ -1065,8 +1192,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             padding: const EdgeInsets.all(16.0),
             child: Column(
               children: [
-                Icon(Icons.check_circle_outline,
-                    size: 48, color: Colors.green.shade200),
+                Icon(
+                  Icons.check_circle_outline,
+                  size: 48,
+                  color: Colors.green.shade200,
+                ),
                 const SizedBox(height: 8),
                 Text(
                   l10n.noActiveOrders,
@@ -1084,8 +1214,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       icon: Icons.local_shipping_outlined,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children:
-            activeOrders.map((order) => _buildOrderRow(order, l10n)).toList(),
+        children: activeOrders
+            .map((order) => _buildOrderRow(order, l10n))
+            .toList(),
       ),
     );
   }
@@ -1111,7 +1242,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 shape: BoxShape.circle,
                 boxShadow: [
                   BoxShadow(
-                    color: color.withOpacity(0.3),
+                    color: color.withValues(alpha: 0.3),
                     blurRadius: 8,
                     offset: const Offset(0, 4),
                   ),
@@ -1122,10 +1253,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             const SizedBox(height: 12),
             Text(
               label,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
           ],
         ),

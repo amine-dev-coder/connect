@@ -1,16 +1,79 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 import '../models/order.dart';
 import '../models/enums.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
+import 'notification_service.dart';
+import 'sync_service.dart';
+import 'local_storage_service.dart';
+import 'cash_register_service.dart';
+import '../utils/constants.dart';
+
+List<Order> _parseOrders(List<dynamic> list) {
+  return list.map((json) => Order.fromJson(json)).toList();
+}
 
 class OrderService {
+  static final OrderService _instance = OrderService._internal();
+  factory OrderService() => _instance;
+  OrderService._internal();
+
   final SupabaseClient _client = Supabase.instance.client;
   final ConnectivityService _connectivity = ConnectivityService();
   final DatabaseService _db = DatabaseService();
+  final SyncService _sync = SyncService();
+  final LocalStorageService _localStorage = LocalStorageService();
+
+  // ... (existing methods)
+
+  Future<String> waitForSync(String localId, {int timeoutSeconds = 30}) async {
+    if (!localId.startsWith('offline_') && !localId.startsWith('temp_')) {
+      return localId;
+    }
+
+    final completer = Completer<String>();
+    StreamSubscription? subscription;
+
+    subscription = _sync.syncStream.listen((mapping) {
+      if (mapping.oldId == localId) {
+        completer.complete(mapping.newId);
+        subscription?.cancel();
+      }
+    });
+
+    // Also check if it's already synced but we missed the event
+    final queueItem = await _db.query(
+      'sync_queue',
+      where: 'record_id = ? AND status = ?',
+      whereArgs: [localId, 'SYNCED'],
+    );
+    if (queueItem.isNotEmpty) {
+      // It's already synced, find the new ID in the actual table
+      await _db.query('orders', where: 'id = ?', whereArgs: [localId]);
+      // If it's still localId in the table, it means it's synced but ID didn't change (unlikely for offline_)
+      // or the update failed.
+      // But we can check if a new record appeared via reconciliation or if we can find it.
+      // For now, let's trust the mapping logic in SyncService.
+      // If it's already marked SYNCED in the queue, we can't easily get the newId without the event.
+      // But we can try to find a match in the table that IS synced.
+    }
+
+    // Force a sync run
+    _sync.processSyncQueue();
+
+    return completer.future.timeout(
+      Duration(seconds: timeoutSeconds),
+      onTimeout: () {
+        subscription?.cancel();
+        return localId; // Fallback to localId if timeout
+      },
+    );
+  }
 
   Future<List<Order>> getRecentOrders(String userId, {int limit = 5}) async {
     final connected = await _connectivity.isConnected();
@@ -23,94 +86,221 @@ class OrderService {
             .order('created_at', ascending: false)
             .limit(limit);
 
-        final orders =
-            (response as List).map((json) => Order.fromJson(json)).toList();
-        // Cache locally
-        for (var order in orders) {
-          await _db.insert('orders', {
-            'id': order.id,
-            'customer_id': order.customerId,
-            'driver_id': order.driverId,
-            'total_amount': order.totalAmount,
-            'paid_amount': order.paidAmount,
-            'status': order.status.toMap,
-            'created_at': order.createdAt?.toIso8601String(),
-            'delivered_at': order.deliveredAt?.toIso8601String(),
-            'delivered_by': order.deliveredBy,
-            'delivery_date': order.deliveryDate,
-            'is_synced': 1
-          });
+        final orders = (response as List)
+            .map((json) => Order.fromJson(json))
+            .toList();
+        // Cache locally using SQLite batch
+        if (orders.isNotEmpty) {
+          final db = await _db.database;
+          final batch = db.batch();
+          for (final order in orders) {
+            batch.insert(
+              'orders',
+              {
+                'id': order.id,
+                'customer_id': order.customerId,
+                'driver_id': order.driverId,
+                'total_amount': order.totalAmount,
+                'paid_amount': order.paidAmount,
+                'status': order.status.toMap,
+                'created_at': order.createdAt.toIso8601String(),
+                'delivered_at': order.deliveredAt?.toIso8601String(),
+                'delivered_by': order.deliveredBy,
+                'delivery_date': order.deliveryDate,
+                'is_synced': 1,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          await batch.commit(noResult: true);
         }
+
+        // RECONCILE DUPLICATES
+        await _reconcileLocalDuplicates(orders);
+
         return orders;
       } catch (e) {
         debugPrint('Remote fetch failed, falling back to local: $e');
       }
     }
 
-    final localData = await _db
-        .query('orders', where: 'customer_id = ?', whereArgs: [userId]);
+    final localData = await _db.query(
+      'orders',
+      where: 'customer_id = ?',
+      whereArgs: [userId],
+    );
     return localData.map((json) => Order.fromJson(json)).toList();
   }
 
-  Future<List<Order>> getAllOrders(String userId) async {
+  Future<List<Order>> getAllOrders(
+    String userId, {
+    int? limit,
+    int? offset,
+  }) async {
     final connected = await _connectivity.isConnected();
     if (connected) {
       try {
-        final dynamic response = await _client
+        var query = _client
             .from('orders')
             .select()
             .eq('customer_id', userId)
             .order('created_at', ascending: false);
 
-        final orders =
-            (response as List).map((json) => Order.fromJson(json)).toList();
-        for (var order in orders) {
-          await _db.insert('orders', {
-            'id': order.id,
-            'customer_id': order.customerId,
-            'driver_id': order.driverId,
-            'total_amount': order.totalAmount,
-            'paid_amount': order.paidAmount,
-            'status': order.status.toMap,
-            'created_at': order.createdAt?.toIso8601String(),
-            'delivered_at': order.deliveredAt?.toIso8601String(),
-            'delivered_by': order.deliveredBy,
-            'delivery_date': order.deliveryDate,
-            'is_synced': 1
-          });
+        if (limit != null) {
+          query = query.limit(limit);
         }
+        if (offset != null && limit != null) {
+          query = query.range(offset, offset + limit - 1);
+        }
+
+        final dynamic response = await query;
+
+        final rawOrders = await compute(_parseOrders, response as List);
+
+        // Deduplicate strictly by primary UUID (preserving distinct same-day orders with identical totals)
+        final List<Order> orders = [];
+        final Set<String> seenIds = {};
+        for (final remote in rawOrders) {
+          if (seenIds.add(remote.id)) {
+            orders.add(remote);
+          }
+        }
+
+        if (orders.isNotEmpty) {
+          final db = await _db.database;
+          final batch = db.batch();
+          for (final order in orders) {
+            batch.insert(
+              'orders',
+              {
+                'id': order.id,
+                'customer_id': order.customerId,
+                'driver_id': order.driverId,
+                'total_amount': order.totalAmount,
+                'paid_amount': order.paidAmount,
+                'status': order.status.toMap,
+                'created_at': order.createdAt.toIso8601String(),
+                'delivered_at': order.deliveredAt?.toIso8601String(),
+                'delivered_by': order.deliveredBy,
+                'delivery_date': order.deliveryDate,
+                'is_synced': 1,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+          }
+          await batch.commit(noResult: true);
+        }
+
+        // RECONCILE DUPLICATES (Clean offline_ placeholders)
+        await _reconcileLocalDuplicates(orders);
+
         return orders;
       } catch (e) {
         debugPrint('Remote fetch failed, falling back to local: $e');
       }
     }
 
-    final localData = await _db
-        .query('orders', where: 'customer_id = ?', whereArgs: [userId]);
-    return localData.map((json) => Order.fromJson(json)).toList();
+    String orderBy = 'created_at DESC';
+    final localData = await _db.query(
+      'orders',
+      where: 'customer_id = ?',
+      whereArgs: [userId],
+      orderBy: orderBy,
+      limit: limit,
+      offset: offset,
+    );
+    return await compute(_parseOrders, localData);
   }
 
-  Future<Map<String, double>> getOrderStats(String userId) async {
-    final orders = await getAllOrders(userId);
+  Future<Map<String, double>> getOrderStats(
+    String userId, {
+    double? prefetchedDebt,
+    List<Order>? prefetchedOrders,
+    int prefetchedLimit = 50,
+  }) async {
+    final debt = prefetchedDebt ?? await getDebt(userId);
     double totalSpent = 0;
-    double debt = 0;
 
-    for (var order in orders) {
-      if (order.status == OrderStatus.delivered) {
-        totalSpent += order.totalAmount;
-        debt += (order.totalAmount - order.paidAmount);
+    if (prefetchedOrders != null && prefetchedOrders.length < prefetchedLimit) {
+      for (final order in prefetchedOrders) {
+        if (order.status == OrderStatus.delivered) {
+          totalSpent += order.totalAmount;
+        }
+      }
+      return {'totalSpent': totalSpent, 'debt': debt};
+    }
+
+    final connected = await _connectivity.isConnected();
+    if (connected) {
+      try {
+        final dynamic response = await _client
+            .from('orders')
+            .select('total_amount')
+            .eq('customer_id', userId)
+            .eq('status', 'delivered');
+        for (final row in (response as List<dynamic>)) {
+          totalSpent +=
+              ((row as Map<String, dynamic>)['total_amount'] as num?)
+                  ?.toDouble() ??
+              0.0;
+        }
+        return {'totalSpent': totalSpent, 'debt': debt};
+      } catch (e) {
+        debugPrint('Lightweight getOrderStats remote query failed: $e');
       }
     }
 
-    return {
-      'totalSpent': totalSpent,
-      'debt': debt,
-    };
+    final orders = prefetchedOrders ?? await getAllOrders(userId);
+    for (final order in orders) {
+      if (order.status == OrderStatus.delivered) {
+        totalSpent += order.totalAmount;
+      }
+    }
+
+    return {'totalSpent': totalSpent, 'debt': debt};
   }
 
   Future<double> getDebt(String userId) async {
-    final stats = await getOrderStats(userId);
-    return stats['debt'] ?? 0.0;
+    debugPrint('OrderService.getDebt for $userId (DB-FIRST)');
+
+    // 1. Try Remote First (Profiles table is the ONLY source of truth)
+    final connected = await _connectivity.isConnected();
+    if (connected) {
+      try {
+        final dynamic response = await _client
+            .from('profiles')
+            .select('total_debt')
+            .eq('id', userId)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 10));
+
+        if (response != null) {
+          final debt = (response['total_debt'] as num?)?.toDouble() ?? 0.0;
+
+          // Cache locally to ensure offline consistency
+          await _db.update('profiles', {'total_debt': debt}, userId);
+          return debt;
+        }
+      } catch (e) {
+        debugPrint('Error fetching debt remotely: $e');
+      }
+    }
+
+    // 2. Fallback to Local Profiles (Cache)
+    try {
+      final localProfile = await _db.query(
+        'profiles',
+        where: 'id = ? OR temp_id = ?',
+        whereArgs: [userId, userId],
+      );
+      if (localProfile.isNotEmpty) {
+        return (localProfile.first['total_debt'] as num?)?.toDouble() ?? 0.0;
+      }
+    } catch (e) {
+      debugPrint('Error fetching debt locally: $e');
+    }
+
+    return 0.0; // Return 0 if not found, NO local calculation allowed
   }
 
   Future<int> getPendingOrdersCountForDriver(String driverId) async {
@@ -121,7 +311,7 @@ class OrderService {
             .from('orders')
             .select('id')
             .or('driver_id.eq.$driverId,driver_id.is.null')
-            .neq('status', OrderStatus.delivered.toMap);
+            .inFilter('status', ['pending', 'confirmed', 'delivering']);
 
         return (response as List).length;
       } catch (e) {
@@ -129,9 +319,12 @@ class OrderService {
       }
     }
 
-    final localData = await _db.query('orders',
-        where: "(driver_id = ? OR driver_id IS NULL) AND status != ?",
-        whereArgs: [driverId, OrderStatus.delivered.toMap]);
+    final localData = await _db.query(
+      'orders',
+      where:
+          "(driver_id = ? OR driver_id IS NULL) AND status IN ('pending', 'confirmed', 'delivering')",
+      whereArgs: [driverId],
+    );
     return localData.length;
   }
 
@@ -143,52 +336,149 @@ class OrderService {
         .order('created_at', ascending: false);
   }
 
+  Stream<List<Map<String, dynamic>>> getSellerOrdersStream(String sellerId) {
+    // Broaden stream to all non-delivered orders to ensure visibility of new customer orders
+    return _client
+        .from('orders')
+        .stream(primaryKey: ['id'])
+        .neq('status', OrderStatus.delivered.toMap)
+        .order('created_at', ascending: false);
+  }
+
+  // ✅✅✅ FIXED METHOD - Correctly handles JSONB 'items' column in orders table ✅✅✅
   Future<List<Map<String, dynamic>>> getOrderItems(String orderId) async {
     final connected = await _connectivity.isConnected();
     if (connected) {
       try {
+        // ✅ CORRECT QUERY: Fetch 'items' JSONB column from orders table
         final dynamic response = await _client
             .from('orders')
             .select('items')
             .eq('id', orderId)
             .single();
 
-        return List<Map<String, dynamic>>.from(
-            response['items'] as List? ?? []);
+        // ✅ Safely extract and parse items (handles both List and String types)
+        dynamic itemsRaw = response['items'];
+
+        // If itemsRaw is a String (JSON-encoded), decode it
+        if (itemsRaw is String) {
+          try {
+            itemsRaw = json.decode(itemsRaw);
+          } catch (e) {
+            debugPrint('Error decoding items JSON string: $e');
+            itemsRaw = [];
+          }
+        }
+
+        // Ensure we have a List
+        if (itemsRaw is! List) {
+          debugPrint('Unexpected items type: ${itemsRaw.runtimeType}');
+          return [];
+        }
+
+        // ✅ Transform items to consistent format expected by UI
+        return (itemsRaw).map((item) {
+          final Map<String, dynamic> itemMap = item is Map
+              ? Map<String, dynamic>.from(item)
+              : {};
+
+          // Handle different possible item structures (flexible parsing)
+          final String productName =
+              itemMap['product_name']?.toString() ??
+              itemMap['name']?.toString() ??
+              'Unknown Product';
+
+          final int quantity =
+              (itemMap['quantity'] as num?)?.toInt() ??
+              (itemMap['qty'] as num?)?.toInt() ??
+              1;
+
+          final double price =
+              (itemMap['price'] as num?)?.toDouble() ??
+              (itemMap['unit_price'] as num?)?.toDouble() ??
+              0.0;
+
+          final double totalPrice =
+              (itemMap['total_price'] as num?)?.toDouble() ??
+              (price * quantity);
+
+          return {
+            'product_name': productName,
+            'quantity': quantity,
+            'price': price,
+            'total_price': totalPrice,
+          };
+        }).toList();
       } catch (e) {
         debugPrint('Remote fetch items failed: $e');
       }
     }
 
-    final localData =
-        await _db.query('orders', where: 'id = ?', whereArgs: [orderId]);
-    if (localData.isNotEmpty && localData.first['items_json'] != null) {
-      return List<Map<String, dynamic>>.from(
-          json.decode(localData.first['items_json']));
+    // ✅ Local fallback (for offline mode)
+    final localData = await _db.query(
+      'orders',
+      where: 'id = ?',
+      whereArgs: [orderId],
+    );
+    if (localData.isNotEmpty) {
+      dynamic itemsJson =
+          localData.first['items_json'] ?? localData.first['items'];
+      if (itemsJson != null) {
+        try {
+          if (itemsJson is String) {
+            itemsJson = json.decode(itemsJson);
+          }
+          if (itemsJson is List) {
+            return (itemsJson).map((item) {
+              final Map<String, dynamic> itemMap = item is Map
+                  ? Map<String, dynamic>.from(item)
+                  : {};
+              return {
+                'product_name':
+                    itemMap['product_name']?.toString() ??
+                    itemMap['name']?.toString() ??
+                    'Unknown',
+                'quantity': (itemMap['quantity'] as num?)?.toInt() ?? 1,
+                'price':
+                    (itemMap['price'] as num?)?.toDouble() ??
+                    (itemMap['unit_price'] as num?)?.toDouble() ??
+                    0.0,
+                'total_price':
+                    (itemMap['total_price'] as num?)?.toDouble() ?? 0.0,
+              };
+            }).toList();
+          }
+        } catch (e) {
+          debugPrint('Error parsing local items: $e');
+        }
+      }
     }
     return [];
   }
 
-  Future<void> updateOrderItems(String orderId,
-      List<Map<String, dynamic>> items, double totalAmount) async {
-    final data = {
-      'items': items,
-      'total_amount': totalAmount,
-    };
+  Future<void> updateOrderItems(
+    String orderId,
+    List<Map<String, dynamic>> items,
+    double totalAmount,
+  ) async {
+    final data = {'items': items, 'total_amount': totalAmount};
 
     final connected = await _connectivity.isConnected();
     if (connected) {
       try {
         await _client.from('orders').update(data).eq('id', orderId);
-        await _db.database.then((db) => db.update(
+        await _db.database.then(
+          (db) => db.update(
             'orders',
             {
               'total_amount': totalAmount,
               'items_json': json.encode(items),
-              'is_synced': 1
+              'is_synced': 1,
             },
             where: 'id = ?',
-            whereArgs: [orderId]));
+            whereArgs: [orderId],
+          ),
+        );
         return;
       } catch (e) {
         debugPrint('Remote update failed, falling back to offline: $e');
@@ -196,103 +486,459 @@ class OrderService {
     }
 
     // Offline / Failed path
-    await _db.database.then((db) => db.update(
+    await _db.database.then(
+      (db) => db.update(
         'orders',
         {
           'total_amount': totalAmount,
           'items_json': json.encode(items),
-          'is_synced': 0
+          'is_synced': 0,
         },
         where: 'id = ?',
-        whereArgs: [orderId]));
+        whereArgs: [orderId],
+      ),
+    );
 
     await _db.addToSyncQueue('orders', orderId, 'UPDATE', data);
   }
 
-  Future<void> acceptOrder(
-      String orderId, String driverId, DateTime deliveryDate) async {
+  Future<void> acceptOrder({
+    required String orderId,
+    required String driverId,
+    required DateTime deliveryDate,
+  }) async {
+    debugPrint('🚨 [DIAGNOSTIC] acceptOrder called for ID: $orderId');
+
     final data = {
       'driver_id': driverId,
-      'status': OrderStatus.shipped.toMap,
+      'status': OrderStatus.confirmed.toMap,
       'delivery_date': deliveryDate.toIso8601String(),
     };
 
     final connected = await _connectivity.isConnected();
-    if (connected) {
+    if (!connected) {
+      throw Exception(
+        'Connexion internet requise pour accepter une commande client.',
+      );
+    }
+
+    final rpcRes = await _client.rpc(
+      'accept_order_atomic',
+      params: {
+        'p_order_id': orderId,
+        'p_delivery_date': deliveryDate.toIso8601String(),
+      },
+    );
+
+    final customerId =
+        (rpcRes is Map ? rpcRes['customer_id'] : null) as String?;
+
+    // STEP 2: Notification on Acceptance
+    if (customerId != null && customerId.isNotEmpty) {
+      await NotificationService.sendOrderAcceptedNotification(
+        customerId: customerId,
+        orderId: orderId,
+        deliveryDate: deliveryDate,
+      );
+    }
+
+    await _db.database.then(
+      (db) => db.update(
+        'orders',
+        {...data, 'is_synced': 1},
+        where: 'id = ?',
+        whereArgs: [orderId],
+      ),
+    );
+  }
+
+  Future<void> startDelivery({required String orderId}) async {
+    final connected = await _connectivity.isConnected();
+    if (!connected) {
+      throw Exception('Connexion internet requise pour démarrer la livraison.');
+    }
+
+    final rpcRes = await _client.rpc(
+      'start_order_delivery_atomic',
+      params: {'p_order_id': orderId},
+    );
+
+    final customerId = (rpcRes is Map ? rpcRes['customer_id'] : null)
+        ?.toString();
+
+    if (customerId != null && customerId.isNotEmpty) {
       try {
-        await _client.from('orders').update(data).eq('id', orderId);
-        await _db.database.then((db) => db.update(
-            'orders', {...data, 'is_synced': 1},
-            where: 'id = ?', whereArgs: [orderId]));
-        return;
+        await _client.rpc(
+          'send_notification',
+          params: {
+            'user_id': customerId,
+            'title': 'Livraison en cours 🚚',
+            'body':
+                'Votre commande #${orderId.substring(0, 8)} est en cours de livraison.',
+            'data': {'order_id': orderId, 'type': 'order_delivering'},
+          },
+        );
       } catch (e) {
-        debugPrint('Remote accept failed, falling back to offline: $e');
+        debugPrint('Delivering notification skipped (safe): $e');
       }
     }
 
-    await _db.database.then((db) => db.update(
-        'orders', {...data, 'is_synced': 0},
-        where: 'id = ?', whereArgs: [orderId]));
-    await _db.addToSyncQueue('orders', orderId, 'UPDATE', data);
+    await _db.database.then(
+      (db) => db.update(
+        'orders',
+        {'status': OrderStatus.delivering.toMap, 'is_synced': 1},
+        where: 'id = ?',
+        whereArgs: [orderId],
+      ),
+    );
   }
 
-  Future<void> confirmDelivery(
-      String orderId, double paidAmount, double totalAmount) async {
-    final data = {
-      'status': OrderStatus.delivered.toMap,
-      'paid_amount': paidAmount,
-      'total_amount': totalAmount,
-      'delivered_at': DateTime.now().toIso8601String(),
+  Future<List<Map<String, dynamic>>> getInProgressOrdersOffline(
+    String driverId,
+  ) async {
+    try {
+      final rows = await _db.query(
+        'orders',
+        where:
+            "(driver_id = ? OR driver_id IS NULL) AND status IN ('pending', 'confirmed', 'delivering')",
+        whereArgs: [driverId],
+        orderBy: 'created_at DESC',
+      );
+      return rows.map((row) {
+        final copy = Map<String, dynamic>.from(row);
+        final rawItems = row['items_json'];
+        if (rawItems is String && rawItems.isNotEmpty) {
+          try {
+            copy['items'] = json.decode(rawItems);
+          } catch (_) {
+            copy['items'] = const [];
+          }
+        }
+        return copy;
+      }).toList();
+    } catch (e) {
+      debugPrint('Error fetching offline in-progress orders: $e');
+      return [];
+    }
+  }
+
+  Future<void> updateCustomerDebtOptimistic(
+    String customerId,
+    double delta,
+  ) async {
+    // ONLY update local cache for Optimistic UI feedback.
+    // DO NOT call RPC or add to SyncQueue. The Supabase Database Trigger
+    // will calculate the definitive debt when the transaction is synced.
+    try {
+      final localProfile = await _db.query(
+        DbConstants.profiles,
+        where: 'id = ?',
+        whereArgs: [customerId],
+      );
+
+      if (localProfile.isNotEmpty) {
+        final currentDebt =
+            (localProfile.first['total_debt'] as num?)?.toDouble() ?? 0.0;
+        final newDebt = currentDebt + delta;
+
+        // Update local SQLite cache ONLY. Do not mark as unsynced to avoid
+        // overwriting the server's authoritative trigger calculation.
+        await _db.update(DbConstants.profiles, {
+          'total_debt': newDebt,
+        }, customerId);
+      }
+    } catch (e) {
+      debugPrint('Error updating local debt: $e');
+    }
+  }
+
+  Future<bool> confirmDelivery({
+    required String orderId,
+    required double paidAmount,
+    required double totalAmount,
+    required double discount,
+    String? customerId,
+  }) async {
+    final user = _client.auth.currentUser;
+    if (user == null) throw Exception('User not authenticated');
+
+    // 1. SAFETY CHECK: Prevent double-delivery (Local check)
+    final localOrder = await _db.query(
+      'orders',
+      where: 'id = ?',
+      whereArgs: [orderId],
+    );
+
+    if (localOrder.isNotEmpty &&
+        localOrder.first['status'] == OrderStatus.delivered.toMap) {
+      throw Exception('Order already delivered — debt already calculated');
+    }
+
+    String? targetCustomerId =
+        customerId ??
+        (localOrder.isNotEmpty
+            ? localOrder.first['customer_id'] as String?
+            : null);
+    if (targetCustomerId == null) {
+      throw Exception('Customer ID is required');
+    }
+
+    final double cleanTotal = (totalAmount * 100).roundToDouble() / 100;
+    final double cleanDiscount =
+        ((discount < 0
+                    ? 0.0
+                    : (discount > cleanTotal ? cleanTotal : discount)) *
+                100)
+            .roundToDouble() /
+        100;
+    final double cleanPaid =
+        (paidAmount < 0 ? 0.0 : paidAmount * 100).roundToDouble() / 100;
+
+    final connected = await _connectivity.isConnected();
+
+    if (connected) {
+      try {
+        if (cleanPaid > 0) {
+          await CashRegisterService().ensureOpenRegister();
+        }
+
+        // Atomic Server RPC handles:
+        // 1. Order locking & delivered guard
+        // 2. Transaction header + items insert (triggering FIFO + debt + cashbox)
+        // 3. Updating orders.status = 'delivered'
+        await _client.rpc(
+          'confirm_order_delivery',
+          params: {
+            'p_order_id': orderId,
+            'p_paid_amount': cleanPaid,
+            'p_total_amount': cleanTotal,
+            'p_discount': cleanDiscount,
+            'p_driver_id': user.id,
+            'p_customer_id': targetCustomerId,
+            'p_payment_method': 'cash',
+          },
+        );
+
+        // Update local database on success
+        await _db.update('orders', {
+          'status': OrderStatus.delivered.toMap,
+          'paid_amount': cleanPaid,
+          'total_amount': cleanTotal,
+          'delivered_at': DateTime.now().toUtc().toIso8601String(),
+          'delivered_by': user.id,
+          'is_synced': 1,
+        }, orderId);
+
+        // Send delivery notification (Safe failure)
+        _sendDeliveryNotification(orderId, deliveryDate: DateTime.now());
+
+        return true;
+      } on TimeoutException {
+        // 🛡️ IDEMPOTENT RETRY: Check actual status before failing
+        try {
+          final remoteOrder = await _client
+              .from('orders')
+              .select('status')
+              .eq('id', orderId)
+              .single();
+
+          if (remoteOrder['status'] == OrderStatus.delivered.toMap) {
+            // Success despite timeout
+            await _db.update('orders', {
+              'status': OrderStatus.delivered.toMap,
+              'is_synced': 1,
+            }, orderId);
+            return true;
+          }
+        } catch (e) {
+          debugPrint('Status check after timeout failed: $e');
+        }
+        rethrow;
+      } catch (e) {
+        debugPrint('Error in confirmDelivery: $e');
+        if (e.toString().contains('already delivered')) {
+          // Sync local status if server says it's delivered
+          await _db.update('orders', {
+            'status': OrderStatus.delivered.toMap,
+            'is_synced': 1,
+          }, orderId);
+        }
+        rethrow;
+      }
+    }
+
+    // ⚡ OFFLINE MODE: Queue atomic RPC invocation instead of raw orders update
+    final rpcParams = {
+      'p_order_id': orderId,
+      'p_paid_amount': cleanPaid,
+      'p_total_amount': cleanTotal,
+      'p_discount': cleanDiscount,
+      'p_driver_id': user.id,
+      'p_customer_id': targetCustomerId,
+      'p_payment_method': 'cash',
     };
 
-    final connected = await _connectivity.isConnected();
-    if (connected) {
-      try {
-        await _client.from('orders').update(data).eq('id', orderId);
-        await _db.database.then((db) => db.update(
-            'orders', {...data, 'is_synced': 1},
-            where: 'id = ?', whereArgs: [orderId]));
-        return;
-      } catch (e) {
-        debugPrint('Remote delivery confirmation failed: $e');
-      }
-    }
+    final localOrderUpdate = {
+      'status': OrderStatus.delivered.toMap,
+      'paid_amount': cleanPaid,
+      'total_amount': cleanTotal,
+      'delivered_at': DateTime.now().toUtc().toIso8601String(),
+      'delivered_by': user.id,
+      'is_synced': 0,
+    };
 
-    await _db.database.then((db) => db.update(
-        'orders', {...data, 'is_synced': 0},
-        where: 'id = ?', whereArgs: [orderId]));
-    await _db.addToSyncQueue('orders', orderId, 'UPDATE', data);
+    await _db.update('orders', localOrderUpdate, orderId);
+    await _db.addToSyncQueue(
+      'rpc:confirm_order_delivery',
+      orderId,
+      'RPC',
+      rpcParams,
+    );
+
+    return true;
   }
 
-  Future<void> createOrder(Map<String, dynamic> orderData) async {
+  // Helper method for notification (safe failure)
+  Future<void> _sendDeliveryNotification(
+    String orderId, {
+    required DateTime deliveryDate,
+  }) async {
+    try {
+      final orderData = await _client
+          .from('orders')
+          .select('customer_id')
+          .eq('id', orderId)
+          .single();
+
+      final customerId = orderData['customer_id'];
+      if (customerId == null) return;
+
+      await _client.rpc(
+        'send_notification',
+        params: {
+          'user_id': customerId,
+          'title': 'Order Delivered 🚚',
+          'body': 'Your order has been delivered successfully! Thank you.',
+          'data': {'order_id': orderId, 'type': 'delivery_completed'},
+        },
+      );
+    } catch (e) {
+      debugPrint('Notification failed (safe): $e');
+    }
+  }
+
+  Future<String> createOrder(Map<String, dynamic> orderData) async {
     final connected = await _connectivity.isConnected();
+    final realOrderId = const Uuid().v4();
+
     if (connected) {
       try {
-        final response = await _client
+        // Keep items for remote insert as the 'orders' table has an 'items' JSONB column
+        final remoteData = Map<String, dynamic>.from(orderData);
+        remoteData['id'] = realOrderId; // Use pre-generated stable ID
+
+        final dynamic response = await _client
             .from('orders')
-            .insert(orderData)
+            .insert(remoteData)
             .select('id')
-            .single() as Map<String, dynamic>;
+            .single()
+            .timeout(const Duration(seconds: 15));
+
         final orderId = response['id'] as String;
-        await _db.insert('orders', {
-          ...orderData,
-          'id': orderId,
-          'items_json': json.encode(orderData['items']),
-          'is_synced': 1
-        });
-        return;
+
+        // Save locally for cache/offline consistency
+        final localMap = Map<String, dynamic>.from(remoteData);
+        localMap['id'] = orderId;
+        localMap['items_json'] = json.encode(orderData['items']);
+        localMap['is_synced'] = 1;
+
+        await _db.insert('orders', localMap);
+        return orderId;
       } catch (e) {
-        debugPrint('Remote create failed: $e');
+        debugPrint('Remote create failed, falling back to local: $e');
       }
     }
 
-    final localId = 'offline_${DateTime.now().millisecondsSinceEpoch}';
-    await _db.insert('orders', {
-      ...orderData,
-      'id': localId,
-      'items_json': json.encode(orderData['items']),
-      'is_synced': 0
-    });
-    await _db.addToSyncQueue('orders', localId, 'INSERT', orderData);
+    // Idempotency: Use the same UUID for the offline record and sync queue
+    final localId = 'offline_$realOrderId';
+    final localMap = Map<String, dynamic>.from(orderData);
+    localMap.remove('items');
+    localMap['id'] = localId;
+    localMap['items_json'] = json.encode(orderData['items']);
+    localMap['is_synced'] = 0;
+
+    await _db.insert('orders', localMap);
+
+    // Pass the planned realOrderId in the data so SyncService knows which ID to upsert
+    final syncData = Map<String, dynamic>.from(orderData);
+    syncData['id'] = realOrderId;
+    await _db.addToSyncQueue('orders', localId, 'INSERT', syncData);
+
+    return localId;
+  }
+
+  // 🛠️ SELF-HEALING: Reconcile local 'offline_' orders with fetched remote orders
+  // This fixes the duplication bug where the app shows both pending (offline) and confirmed (synced) orders.
+  Future<void> _reconcileLocalDuplicates(List<Order> remoteOrders) async {
+    try {
+      final localOfflineOrders = await _db.query(
+        'orders',
+        where: "id LIKE 'offline_%'",
+      );
+
+      if (localOfflineOrders.isEmpty) return;
+
+      int reconciledCount = 0;
+
+      for (var local in localOfflineOrders) {
+        final localId = local['id'] as String;
+        final localAmount = (local['total_amount'] as num).toDouble();
+        final localCustomerId = local['customer_id'] as String;
+        final localDateStr = local['created_at'] as String;
+        final localDate = DateTime.parse(localDateStr);
+
+        // Find a matching remote order
+        // Criteria: Same customer, Same amount, Created within 10 minutes of each other
+        final match = remoteOrders.where((remote) {
+          if (remote.customerId != localCustomerId) return false;
+          if ((remote.totalAmount - localAmount).abs() > 0.01) return false;
+
+          final timeDifference = remote.createdAt
+              .difference(localDate)
+              .inMinutes
+              .abs();
+          // Relaxed window to 24 hours to catch "yesterday's" duplicates
+          return timeDifference < 1440;
+        }).firstOrNull;
+
+        if (match != null) {
+          debugPrint(
+            'RECONCILE: Found match for $localId -> ${match.id}. Deleting local duplicate.',
+          );
+
+          // 1. Delete from Orders table
+          await _db.delete('orders', localId);
+
+          // 2. Remove from Sync Queue (prevent re-sync attempts)
+          await _db.removeFromSyncQueue('orders', localId);
+
+          // 3. NEW: Also purge from local archive (SharedPreferences)
+          await _localStorage.deleteOrderFromLocalArchive(
+            localId,
+            localCustomerId,
+          );
+
+          reconciledCount++;
+        }
+      }
+
+      if (reconciledCount > 0) {
+        debugPrint(
+          'RECONCILE: Successfully cleaned up $reconciledCount duplicate orders.',
+        );
+      }
+    } catch (e) {
+      debugPrint('RECONCILE ERROR: $e');
+    }
   }
 }

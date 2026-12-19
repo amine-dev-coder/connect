@@ -1,5 +1,6 @@
 using System;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Supabase;
 using System.Linq;
 using StoreFlow.Desktop.Utils;
@@ -16,7 +17,7 @@ namespace StoreFlow.Desktop.Services
             _logger = logger;
             var options = new SupabaseOptions
             {
-                AutoConnectRealtime = true
+                AutoConnectRealtime = false
             };
 
             _client = new Client(Constants.SupabaseUrl, Constants.SupabaseAnonKey, options);
@@ -24,37 +25,252 @@ namespace StoreFlow.Desktop.Services
 
         public Client Client => _client;
 
+        public Models.Profile? CurrentUserProfile { get; private set; }
+
+        public string CurrentUserRole => CurrentUserProfile?.Role?.Trim().ToLowerInvariant() ?? string.Empty;
+
+        public bool IsAdmin => string.Equals(CurrentUserRole, "admin", StringComparison.OrdinalIgnoreCase);
+
+        public bool IsDriver => string.Equals(CurrentUserRole, "driver", StringComparison.OrdinalIgnoreCase);
+
         public async Task InitializeAsync()
         {
             await _client.InitializeAsync();
         }
 
+        public string? LastLoginError { get; private set; }
+
         public async Task<bool> LoginAsync(string email, string password)
         {
+            var (success, error) = await LoginWithDetailsAsync(email, password);
+            LastLoginError = error;
+            return success;
+        }
+
+        public async Task<(bool Success, string? ErrorMessage)> LoginWithDetailsAsync(string email, string password)
+        {
+            LastLoginError = null;
+            CurrentUserProfile = null;
+            string cleanEmail = email?.Trim() ?? string.Empty;
             try
             {
-                var session = await _client.Auth.SignIn(email, password);
-                return session != null;
+                var session = await _client.Auth.SignIn(cleanEmail, password);
+                if (session == null)
+                {
+                    return (false, "Email ou mot de passe incorrect.");
+                }
+                return (true, null);
             }
-            catch (Exception)
+            catch (Supabase.Gotrue.Exceptions.GotrueException gex)
             {
-                return false;
+                _logger.LogWarning(gex, "Gotrue authentication failure ({Reason})", gex.Reason);
+                string friendly = ExtractGotrueErrorMessage(gex);
+                LastLoginError = friendly;
+                return (false, friendly);
+            }
+            catch (TaskCanceledException ex)
+            {
+                _logger.LogWarning(ex, "Login request timed out");
+                LastLoginError = "Délai d'attente dépassé lors de la connexion au serveur.";
+                return (false, LastLoginError);
+            }
+            catch (System.Net.Http.HttpRequestException ex)
+            {
+                _logger.LogWarning(ex, "Network error during login");
+                LastLoginError = $"Erreur réseau : {ex.Message}";
+                return (false, LastLoginError);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unexpected error during login");
+                LastLoginError = string.IsNullOrWhiteSpace(ex.Message)
+                    ? "Erreur inattendue lors de la connexion."
+                    : ex.Message;
+                return (false, LastLoginError);
+            }
+        }
+
+        private static string ExtractGotrueErrorMessage(Supabase.Gotrue.Exceptions.GotrueException gex)
+        {
+            if (gex.Reason == Supabase.Gotrue.Exceptions.FailureHint.Reason.Offline)
+                return "Impossible de joindre le serveur d'authentification (Hors-ligne/Réseau).";
+
+            string raw = gex.Message ?? string.Empty;
+            string extracted = raw;
+
+            if (!string.IsNullOrWhiteSpace(raw) && raw.TrimStart().StartsWith("{"))
+            {
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(raw);
+                    var root = doc.RootElement;
+                    if (root.TryGetProperty("msg", out var msg) && !string.IsNullOrWhiteSpace(msg.GetString()))
+                        extracted = msg.GetString()!;
+                    else if (root.TryGetProperty("error_description", out var desc) && !string.IsNullOrWhiteSpace(desc.GetString()))
+                        extracted = desc.GetString()!;
+                    else if (root.TryGetProperty("message", out var message) && !string.IsNullOrWhiteSpace(message.GetString()))
+                        extracted = message.GetString()!;
+                }
+                catch { }
+            }
+
+            if (extracted.Contains("Invalid login credentials", StringComparison.OrdinalIgnoreCase) ||
+                gex.Reason == Supabase.Gotrue.Exceptions.FailureHint.Reason.UserBadLogin ||
+                gex.Reason == Supabase.Gotrue.Exceptions.FailureHint.Reason.UserBadEmailAddress ||
+                gex.Reason == Supabase.Gotrue.Exceptions.FailureHint.Reason.UserBadPassword)
+            {
+                return "Email ou mot de passe incorrect.";
+            }
+
+            if (extracted.Contains("Email not confirmed", StringComparison.OrdinalIgnoreCase) ||
+                gex.Reason == Supabase.Gotrue.Exceptions.FailureHint.Reason.UserEmailNotConfirmed)
+            {
+                return "Email non confirmé. Vérifiez votre boîte mail.";
+            }
+
+            if (extracted.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
+                gex.Reason == Supabase.Gotrue.Exceptions.FailureHint.Reason.AdminTokenRequired)
+            {
+                return $"Authentification refusée : {extracted}";
+            }
+
+            return string.IsNullOrWhiteSpace(extracted)
+                ? $"Échec de connexion ({gex.Reason})."
+                : extracted;
+        }
+
+        public async Task LogoutAsync()
+        {
+            CurrentUserProfile = null;
+            LastLoginError = null;
+            try
+            {
+                await _client.Auth.SignOut();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Error while signing out from Supabase Auth.");
             }
         }
 
         public void Logout()
         {
-            _client.Auth.SignOut();
+            _ = LogoutAsync();
+        }
+
+        public async Task<(bool IsAllowed, string? ErrorMessage)> VerifyDesktopAccessAsync()
+        {
+            var userId = _client.Auth.CurrentUser?.Id;
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                await LogoutAsync();
+                return (false, "Impossible de vérifier les permissions de l'utilisateur.");
+            }
+
+            var profile = await GetCurrentUserProfileAsync(forceRefresh: true);
+            if (profile == null)
+            {
+                await LogoutAsync();
+                return (false, "Profil utilisateur introuvable ou inaccessible.");
+            }
+
+            var role = profile.Role?.Trim().ToLowerInvariant();
+            if (role != "admin" && role != "driver")
+            {
+                await LogoutAsync();
+                return (false, "Accès refusé. L'application Desktop est réservée aux administrateurs et vendeurs.");
+            }
+
+            return (true, null);
+        }
+
+        public async Task<(bool IsAllowed, string? ErrorMessage)> VerifyAdminAccessAsync()
+        {
+            var (ok, err) = await VerifyDesktopAccessAsync();
+            if (!ok) return (false, err);
+
+            if (!IsAdmin)
+            {
+                await LogoutAsync();
+                return (false, "Accès refusé. Droits administrateur requis.");
+            }
+
+            return (true, null);
+        }
+
+        public async Task<Models.Profile?> GetCurrentUserProfileAsync(bool forceRefresh = false)
+        {
+            var userId = _client.Auth.CurrentUser?.Id;
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                CurrentUserProfile = null;
+                return null;
+            }
+
+            if (!forceRefresh && CurrentUserProfile != null && CurrentUserProfile.Id == userId)
+            {
+                return CurrentUserProfile;
+            }
+
+            try
+            {
+                var response = await _client.From<Models.Profile>()
+                    .Select("id, name, email, role")
+                    .Where(p => p.Id == userId)
+                    .Single();
+
+                CurrentUserProfile = response;
+                return CurrentUserProfile;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to fetch profile for current user {UserId}", userId);
+                return CurrentUserProfile != null && CurrentUserProfile.Id == userId
+                    ? CurrentUserProfile
+                    : null;
+            }
+        }
+
+        public string GetCurrentUserDisplayName(Models.Profile? profile = null)
+        {
+            var resolvedProfile = profile ?? CurrentUserProfile;
+            if (!string.IsNullOrWhiteSpace(resolvedProfile?.Name))
+            {
+                return resolvedProfile.Name.Trim();
+            }
+
+            var email = !string.IsNullOrWhiteSpace(resolvedProfile?.Email)
+                ? resolvedProfile.Email
+                : _client.Auth.CurrentUser?.Email;
+
+            if (!string.IsNullOrWhiteSpace(email))
+            {
+                var atIndex = email.IndexOf('@');
+                var prefix = atIndex > 0 ? email[..atIndex].Trim() : email.Trim();
+                if (!string.IsNullOrWhiteSpace(prefix))
+                {
+                    return prefix;
+                }
+            }
+
+            return "Administrateur";
         }
 
         public async Task<string?> GetUserRoleAsync(string userId)
         {
             try
             {
+                if (!string.IsNullOrWhiteSpace(userId) && userId == _client.Auth.CurrentUser?.Id)
+                {
+                    var currentProfile = await GetCurrentUserProfileAsync(forceRefresh: true);
+                    return currentProfile?.Role;
+                }
+
                 var response = await _client.From<Models.Profile>()
+                    .Select("id, name, email, role")
                     .Where(p => p.Id == userId)
                     .Single();
-                
+
                 return response?.Role;
             }
             catch (Exception)
@@ -80,8 +296,8 @@ namespace StoreFlow.Desktop.Services
             }
             else
             {
-                queryCount = _client.From<Models.Product>().Where(p => p.IsActive == true);
-                queryData = _client.From<Models.Product>().Where(p => p.IsActive == true);
+                queryCount = _client.From<Models.Product>().Where(p => p.IsActive != false);
+                queryData = _client.From<Models.Product>().Where(p => p.IsActive != false);
             }
 
             if (!string.IsNullOrWhiteSpace(searchQuery))

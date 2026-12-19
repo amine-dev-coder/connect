@@ -7,15 +7,32 @@ import '../services/auth_service.dart';
 class CartItem {
   final Product product;
   final int quantity;
+  final double discountPercent;
+  final double? customUnitPrice;
 
-  CartItem({required this.product, required this.quantity});
+  CartItem({
+    required this.product, 
+    required this.quantity,
+    this.discountPercent = 0.0,
+    this.customUnitPrice,
+  });
+
+  double get effectiveUnitPrice {
+    if (customUnitPrice != null) {
+      return customUnitPrice!;
+    }
+    if (product.piecesPerCarton > 0 && quantity >= product.piecesPerCarton) {
+      return product.pricePerCarton;
+    }
+    return product.pricePerUnit;
+  }
 
   double get totalPrice {
-    // If quantity reaches piecesPerCarton, use wholesale unit price for the ENTIRE quantity
-    if (product.piecesPerCarton > 0 && quantity >= product.piecesPerCarton) {
-      return product.pricePerCarton * quantity;
+    final basePrice = effectiveUnitPrice * quantity;
+    if (discountPercent > 0) {
+      return ((basePrice * (1 - (discountPercent / 100.0))) * 100).roundToDouble() / 100;
     }
-    return product.pricePerUnit * quantity;
+    return (basePrice * 100).roundToDouble() / 100;
   }
 
   // Breakdown for UI display
@@ -48,9 +65,61 @@ class CartProvider with ChangeNotifier {
       return;
     }
 
-    _items[product.id] = CartItem(product: product, quantity: quantity);
+    double currentDiscount = 0.0;
+    double? currentCustomUnitPrice;
+    if (_items.containsKey(product.id)) {
+      currentDiscount = _items[product.id]!.discountPercent;
+      currentCustomUnitPrice = _items[product.id]!.customUnitPrice;
+    }
+
+    _items[product.id] = CartItem(
+      product: product, 
+      quantity: quantity,
+      discountPercent: currentDiscount,
+      customUnitPrice: currentCustomUnitPrice,
+    );
     notifyListeners();
     _saveToStorage();
+  }
+
+  void addPreOrderItem(dynamic preOrderItem, {Product? catalogProduct}) {
+    final String prodId = (preOrderItem.productId ?? '').toString();
+    final double savedUnitPrice = (preOrderItem.unitPrice as num).toDouble();
+    final int qty = (preOrderItem.quantity as num).toInt().clamp(1, 999999);
+
+    final product = catalogProduct ?? Product(
+      id: prodId,
+      name: (preOrderItem.name ?? '').toString(),
+      brand: preOrderItem.productBrand as String?,
+      reference: preOrderItem.productReference as String?,
+      pricePerUnit: savedUnitPrice,
+      pricePerCarton: savedUnitPrice,
+      piecesPerCarton: 0,
+    );
+
+    _items[product.id] = CartItem(
+      product: product,
+      quantity: qty,
+      discountPercent: (preOrderItem.discountPercent as num?)?.toDouble() ?? 0.0,
+      customUnitPrice: savedUnitPrice,
+    );
+    notifyListeners();
+  }
+
+  void updateItemDiscount(String productId, double discountPercent) {
+    if (_items.containsKey(productId)) {
+      final currentItem = _items[productId]!;
+      // Clamp to ensure valid range
+      double validDiscount = discountPercent.clamp(0.0, 100.0);
+      _items[productId] = CartItem(
+        product: currentItem.product,
+        quantity: currentItem.quantity,
+        discountPercent: validDiscount,
+        customUnitPrice: currentItem.customUnitPrice,
+      );
+      notifyListeners();
+      _saveToStorage();
+    }
   }
 
   void removeItem(String productId) {
@@ -79,9 +148,12 @@ class CartProvider with ChangeNotifier {
         'pricePerUnit': item.product.pricePerUnit,
         'pricePerCarton': item.product.pricePerCarton,
         'quantity': item.quantity,
+        'discountPercent': item.discountPercent,
         'category_id': item.product.categoryId,
         // Optional: Add image_url to cache it too
         'image_url': item.product.imageUrl,
+        'reference': item.product.reference,
+        'brand': item.product.brand,
       };
     });
     _storage.saveCart(cartData, user.id);
@@ -108,10 +180,13 @@ class CartProvider with ChangeNotifier {
               (itemData['pricePerCarton'] as num?)?.toDouble() ?? 0.0,
           categoryId: (itemData['category_id'] as num?)?.toInt() ?? 0,
           imageUrl: itemData['image_url'],
+          reference: itemData['reference'],
+          brand: itemData['brand'],
         );
         loadedItems[id] = CartItem(
           product: product,
           quantity: (itemData['quantity'] as num?)?.toInt() ?? 0,
+          discountPercent: (itemData['discountPercent'] as num?)?.toDouble() ?? 0.0,
         );
       });
 

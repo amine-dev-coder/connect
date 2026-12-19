@@ -40,6 +40,9 @@ namespace StoreFlow.Desktop.Models
         [Column("original_transaction_id")]
         public string? OriginalTransactionId { get; set; }
 
+        [Column("original_transaction_item_id")]
+        public string? OriginalTransactionItemId { get; set; }
+
         [Column("original_transaction_number")]
         public string? OriginalTransactionNumber { get; set; }
 

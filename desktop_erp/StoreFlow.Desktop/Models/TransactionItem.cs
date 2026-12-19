@@ -34,6 +34,13 @@ namespace StoreFlow.Desktop.Models
         [Column("total_price")]
         public decimal TotalPrice { get; set; }
 
+        [Column("fifo_actual_cogs")]
+        public decimal FifoActualCogs { get; set; }
+
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public decimal LineMargin => Math.Round(TotalPrice - FifoActualCogs, 2);
+
         [Column("original_transaction_id")]
         public string? OriginalTransactionId { get; set; }
 

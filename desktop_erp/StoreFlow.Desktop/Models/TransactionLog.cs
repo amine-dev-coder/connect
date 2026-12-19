@@ -32,7 +32,7 @@ namespace StoreFlow.Desktop.Models
         public string? Reason { get; set; }
 
         [Column("metadata")]
-        public string? Metadata { get; set; }
+        public System.Collections.Generic.Dictionary<string, object>? Metadata { get; set; }
 
         [Column("created_at")]
         public DateTime CreatedAt { get; set; }

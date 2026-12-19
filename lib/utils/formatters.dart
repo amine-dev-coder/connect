@@ -1,9 +1,13 @@
 import 'package:intl/intl.dart';
 
 String formatCurrency(num amount) {
-  final format =
-      NumberFormat.currency(locale: 'fr_FR', symbol: 'DA', decimalDigits: 2);
-  return format.format(amount);
+  final format = NumberFormat.currency(
+    locale: 'fr_FR',
+    symbol: 'DA',
+    decimalDigits: 2,
+  );
+  // Ensure the decimal separator is a comma and thousands separator is a space
+  return format.format(amount).replaceAll('\u00A0', ' ');
 }
 
 String formatWhatsAppUrl(String phone) {

@@ -68,10 +68,6 @@
                 <Views:BonsDeCommandeDetailView/>
             </DataTemplate>
 
-            <DataTemplate DataType="{x:Type viewModels:JournalPEViewModel}">
-                <Views:JournalPEView/>
-            </DataTemplate>
-
             <DataTemplate DataType="{x:Type viewModels:CreatePreOrderViewModel}">
                 <Views:CreatePreOrderView/>
             </DataTemplate>
@@ -103,12 +99,24 @@
                 <Views:InventoryView/>
             </DataTemplate>
 
-            <DataTemplate DataType="{x:Type viewModels:FinancialReportViewModel}">
-                <Views:FinancialReportView/>
-            </DataTemplate>
-
             <DataTemplate DataType="{x:Type viewModels:AnalyticsViewModel}">
                 <Views:AnalyticsView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:KpiTargetSettingsViewModel}">
+                <Views:KpiTargetSettingsView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:CloudBackupViewModel}">
+                <Views:CloudBackupView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:DriverDashboardViewModel}">
+                <Views:DriverDashboardView/>
+            </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:DriverCashViewModel}">
+                <Views:DriverCashView/>
             </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>

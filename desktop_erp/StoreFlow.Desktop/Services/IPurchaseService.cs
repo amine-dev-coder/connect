@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using StoreFlow.Desktop.Models;
 
@@ -6,6 +8,18 @@ namespace StoreFlow.Desktop.Services
 {
     public interface IPurchaseService
     {
+        Task<PurchaseBootstrapResult> GetPurchaseBootstrapAsync(CancellationToken cancellationToken = default);
+
+        Task<PurchaseTransactionResult> ProcessPurchaseAsync(
+            Guid supplierId,
+            List<PurchaseLineRequest> items,
+            decimal discount,
+            decimal amountPaid,
+            string paymentMethod,
+            string? notes,
+            Guid? registerId,
+            CancellationToken cancellationToken = default);
+
         Task<string> CreatePurchaseAsync(
             Profile supplier,
             decimal totalAmount,
@@ -14,6 +28,6 @@ namespace StoreFlow.Desktop.Services
             List<TransactionItem> items,
             string notes,
             decimal discount,
-            List<ProductPriceUpdate> priceUpdates = null);
+            List<ProductPriceUpdate>? priceUpdates = null);
     }
 }

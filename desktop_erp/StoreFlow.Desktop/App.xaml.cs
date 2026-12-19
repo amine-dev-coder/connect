@@ -21,27 +21,30 @@ namespace StoreFlow.Desktop
 
                     // Register Services
                     services.AddSingleton<SupabaseService>();
+                    services.AddSingleton<ILocationService, LocationService>();
+                    services.AddSingleton<ICatalogLookupCache, CatalogLookupCache>();
                     services.AddTransient<ISupplierService, SupplierService>();
                     services.AddTransient<ICustomerService, CustomerService>();
                     services.AddTransient<IProductService, ProductService>();
                     services.AddTransient<IPurchaseService, PurchaseService>();
-                    services.AddTransient<ITransactionService, TransactionService>();
                     services.AddSingleton<ITransactionService, TransactionService>();
-                    services.AddSingleton<ICashRegisterService, CashRegisterService>();
-                    services.AddSingleton<IDebtService, DebtService>();
                     services.AddSingleton<ICompanySettingsService, CompanySettingsService>();
+                    services.AddTransient<IBackupExportService, BackupExportService>();
+                    services.AddSingleton<IAnalyticsService, AnalyticsService>();
                     services.AddTransient<IPdfGenerationService, PdfGenerationService>();
                     services.AddTransient<IPaymentService, PaymentService>();
                     services.AddTransient<IExpenseService, ExpenseService>();
-                    services.AddTransient<ICashRegisterService, CashRegisterService>();
+                    services.AddSingleton<ICashRegisterService, CashRegisterService>();
+                    services.AddSingleton<IDebtService, DebtService>();
                     services.AddTransient<IInventoryService, InventoryService>();
                     services.AddTransient<IPreOrderService, PreOrderService>();
                     services.AddTransient<ISalesService, SalesService>();
-
+                    services.AddTransient<IKpiTargetService, KpiTargetService>();
+                    services.AddTransient<ICloudBackupService, CloudBackupService>();
                     // Register ViewModels
                     services.AddTransient<MainViewModel>();
-                    services.AddTransient<DashboardViewModel>();
-                    services.AddSingleton<ProductsViewModel>(); // Persists view model state in memory
+                    services.AddSingleton<DashboardViewModel>();
+                    services.AddTransient<ProductsViewModel>(); // Fresh state per navigation / session
                     services.AddTransient<CustomersViewModel>();
                     services.AddTransient<SuppliersViewModel>();
                     services.AddTransient<SalesViewModel>();
@@ -65,26 +68,25 @@ namespace StoreFlow.Desktop
                     services.AddTransient<QuickAddSupplierViewModel>();
                     services.AddTransient<QuickAddProductViewModel>();
 
-                    services.AddTransient<JournalPEViewModel>();
                     services.AddTransient<AvoirsViewModel>();
                     services.AddTransient<DebtsViewModel>();
                     services.AddTransient<ExpensesViewModel>();
                     services.AddTransient<CashRegistersViewModel>();
                     services.AddTransient<InventoryViewModel>();
-                    services.AddTransient<FinancialReportViewModel>();
                     services.AddTransient<AnalyticsViewModel>();
 
-                    services.AddTransient<QuickAddClientViewModel>();
-                    services.AddTransient<QuickAddSupplierViewModel>();
-                    services.AddTransient<QuickAddProductViewModel>();
+                    services.AddTransient<KpiTargetSettingsViewModel>();
+                    services.AddTransient<CloudBackupViewModel>();
+                    services.AddTransient<DriverDashboardViewModel>();
+                    services.AddTransient<DriverCashViewModel>();
 
                     // Register Views
-                    services.AddTransient<MainWindow>();
+                    services.AddTransient<Views.LoginWindow>();
                     services.AddTransient<Views.MainView>();
+                    services.AddTransient<Views.KpiTargetSettingsView>();
                     services.AddTransient<Views.VentesHistoriqueView>();
                     services.AddTransient<Views.AchatsHistoriqueView>();
                     services.AddTransient<Views.PurchasesView>();
-                    services.AddTransient<Views.JournalPEView>();
                     services.AddTransient<Views.AvoirsView>();
                     services.AddTransient<Views.CreateAvoirView>();
                     services.AddTransient<Views.ExpensesView>();
@@ -95,21 +97,54 @@ namespace StoreFlow.Desktop
 
         protected override async void OnStartup(StartupEventArgs e)
         {
+            base.OnStartup(e);
+
+            // Force legacy HTTP handler to fix Cloudflare/Supabase TLS timeout issues
+            AppContext.SetSwitch("System.Net.Http.UseSocketsHttpHandler", false);
+
+            // Disable IPv6 to prevent Happy Eyeballs timeouts on broken networks
+            Environment.SetEnvironmentVariable("DOTNET_SYSTEM_NET_DISABLEIPV6", "1");
+
+            // Force TLS 1.2 and TLS 1.3 for Supabase connection compatibility
+            System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12 | System.Net.SecurityProtocolType.Tls13;
+
+            var culture = new System.Globalization.CultureInfo("fr-FR");
+            System.Threading.Thread.CurrentThread.CurrentCulture = culture;
+            System.Threading.Thread.CurrentThread.CurrentUICulture = culture;
+            System.Globalization.CultureInfo.DefaultThreadCurrentCulture = culture;
+            System.Globalization.CultureInfo.DefaultThreadCurrentUICulture = culture;
+            FrameworkElement.LanguageProperty.OverrideMetadata(typeof(FrameworkElement), new FrameworkPropertyMetadata(System.Windows.Markup.XmlLanguage.GetLanguage(culture.IetfLanguageTag)));
+
             await AppHost!.StartAsync();
 
             DispatcherUnhandledException += App_DispatcherUnhandledException;
-            base.OnStartup(e);
-            
+            AppDomain.CurrentDomain.UnhandledException += CurrentDomain_UnhandledException;
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += TaskScheduler_UnobservedTaskException;
+
             try 
             {
                 // Initialize Supabase Connection
                 var supabaseService = AppHost.Services.GetRequiredService<SupabaseService>();
-                await supabaseService.InitializeAsync();
-                
-                if (supabaseService.Client.Auth.CurrentUser == null)
+                try 
                 {
-                    var loginViewModel = AppHost.Services.GetRequiredService<LoginViewModel>();
-                    var loginWindow = new MainWindow(loginViewModel);
+                    await supabaseService.InitializeAsync();
+                }
+                catch (System.Exception wsEx)
+                {
+                    var logger = AppHost.Services.GetService<ILogger<App>>();
+                    logger?.LogWarning(wsEx, "Realtime Websocket failed to connect, but continuing app initialization.");
+                }
+                
+                bool hasValidSession = false;
+                if (supabaseService.Client.Auth.CurrentUser != null)
+                {
+                    var (isAllowed, _) = await supabaseService.VerifyDesktopAccessAsync();
+                    hasValidSession = isAllowed;
+                }
+
+                if (!hasValidSession)
+                {
+                    var loginWindow = AppHost.Services.GetRequiredService<Views.LoginWindow>();
                     Application.Current.MainWindow = loginWindow;
                     loginWindow.Show();
                 }
@@ -143,6 +178,23 @@ namespace StoreFlow.Desktop
             MessageBox.Show($"Une erreur inattendue est survenue : {e.Exception.Message}\n\n{e.Exception.InnerException?.Message}", "Crash de l'application", MessageBoxButton.OK, MessageBoxImage.Error);
             e.Handled = true;
             Shutdown();
+        }
+
+        private void CurrentDomain_UnhandledException(object sender, UnhandledExceptionEventArgs e)
+        {
+            var exception = e.ExceptionObject as System.Exception;
+            var logger = AppHost?.Services.GetService<ILogger<App>>();
+            logger?.LogCritical(exception, "Fatal Background Crash");
+
+            MessageBox.Show($"Erreur fatale en arrière-plan : {exception?.Message}", "Erreur Système", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+
+        private void TaskScheduler_UnobservedTaskException(object? sender, System.Threading.Tasks.UnobservedTaskExceptionEventArgs e)
+        {
+            var logger = AppHost?.Services.GetService<ILogger<App>>();
+            logger?.LogCritical(e.Exception, "Unobserved Task Exception");
+
+            e.SetObserved();
         }
     }
 }

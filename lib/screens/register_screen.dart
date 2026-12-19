@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../l10n/app_localizations.dart';
+import '../services/auth_service.dart';
 import '../widgets/branded_app_bar.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -34,12 +35,14 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     setState(() => _isLoading = true);
     try {
-      // Sign up with metadata that the Supabase trigger will use to create the profile
-      await Supabase.instance.client.auth.signUp(
-        email: _emailController.text.trim(),
-        password: _passwordController.text.trim(),
+      // Sign up with metadata that the Supabase trigger uses to populate public.profiles
+      final trimmedName = _nameController.text.trim();
+      await AuthService().signUp(
+        _emailController.text.trim(),
+        _passwordController.text.trim(),
         data: {
-          'full_name': _nameController.text.trim(),
+          'full_name': trimmedName,
+          'name': trimmedName,
           'phone': _phoneController.text.trim(),
           'address': _locationController.text.trim(),
         },

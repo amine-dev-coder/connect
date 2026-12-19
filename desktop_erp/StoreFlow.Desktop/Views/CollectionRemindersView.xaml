@@ -1,9 +1,10 @@
-<UserControl x:Class="StoreFlow.Desktop.Views.CollectionRemindersView"
+﻿<UserControl x:Class="StoreFlow.Desktop.Views.CollectionRemindersView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             
              xmlns:vm="clr-namespace:StoreFlow.Desktop.ViewModels"
              mc:Ignorable="d" 
              d:DesignHeight="800" d:DesignWidth="1200"
@@ -436,16 +437,7 @@
                                         <!-- Chauffeur -->
                                         <StackPanel Grid.Row="2" Margin="0,0,0,15">
                                             <TextBlock Text="Chauffeur assigné *" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#374151"/>
-                                            <ComboBox ItemsSource="{Binding DataContext.AvailableDrivers, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                                                      SelectedItem="{Binding SelectedDriver}"
-                                                      DisplayMemberPath="Name"
-                                                      Padding="10,5" BorderBrush="#E5E7EB" Height="45" FontSize="14">
-                                                <ComboBox.Resources>
-                                                    <Style TargetType="Border">
-                                                        <Setter Property="CornerRadius" Value="6"/>
-                                                    </Style>
-                                                </ComboBox.Resources>
-                                            </ComboBox>
+                                            <ComboBox ItemsSource="{Binding DataContext.AvailableDrivers, RelativeSource={RelativeSource AncestorType=UserControl}}" SelectedItem="{Binding SelectedDriver}" DisplayMemberPath="Name"  />
                                         </StackPanel>
 
                                         <!-- Notes -->

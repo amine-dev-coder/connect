@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using StoreFlow.Desktop.Models;
 using Supabase;
 
@@ -20,7 +21,7 @@ namespace StoreFlow.Desktop.Services
         {
             try
             {
-                var response = await _supabase.Rpc("get_current_inventory_value", null);
+                var response = await _supabase.Rpc("get_current_inventory_value", new Dictionary<string, object>());
                 if (response != null && !string.IsNullOrWhiteSpace(response.Content))
                 {
                     return Convert.ToDecimal(response.Content);
@@ -37,7 +38,7 @@ namespace StoreFlow.Desktop.Services
         {
             try
             {
-                var response = await _supabase.Rpc("get_inventory_value_breakdown", null);
+                var response = await _supabase.Rpc("get_inventory_value_breakdown", new Dictionary<string, object>());
                 if (response != null && !string.IsNullOrWhiteSpace(response.Content))
                 {
                     return JsonConvert.DeserializeObject<List<InventoryValueBreakdown>>(response.Content) ?? new List<InventoryValueBreakdown>();
@@ -54,7 +55,7 @@ namespace StoreFlow.Desktop.Services
         {
             try
             {
-                var response = await _supabase.Rpc("get_inventory_30_day_trend", null);
+                var response = await _supabase.Rpc("get_inventory_30_day_trend", new Dictionary<string, object>());
                 if (response != null && !string.IsNullOrWhiteSpace(response.Content))
                 {
                     return JsonConvert.DeserializeObject<List<InventoryTrendItem>>(response.Content) ?? new List<InventoryTrendItem>();
@@ -67,7 +68,7 @@ namespace StoreFlow.Desktop.Services
             return new List<InventoryTrendItem>();
         }
 
-        public async Task<bool> ProcessStockAdjustmentAsync(Guid productId, decimal qty, decimal cost, string reason, Guid driverId, Guid? registerId = null)
+        public async Task<(bool Success, string Message)> ProcessStockAdjustmentAsync(Guid productId, decimal qty, decimal cost, string reason, Guid driverId, Guid? registerId = null)
         {
             try
             {
@@ -77,28 +78,50 @@ namespace StoreFlow.Desktop.Services
                     { "p_adjustment_qty", qty },
                     { "p_unit_cost", cost },
                     { "p_reason", reason },
-                    { "p_driver_id", driverId }
+                    { "p_driver_id", driverId },
+                    { "p_register_id", registerId.HasValue ? registerId.Value : null! }
                 };
 
-                if (registerId.HasValue)
-                {
-                    parameters.Add("p_register_id", registerId.Value);
-                }
-                else
-                {
-                    // Assuming null parameter is accepted by Supabase if it's optional, 
-                    // or explicitly pass a null Guid which Postgres will accept as UUID NULL
-                    parameters.Add("p_register_id", null);
-                }
-
-                var response = await _supabase.Rpc("process_stock_adjustment", parameters);
-                return true;
+                await _supabase.Rpc("process_stock_adjustment", parameters);
+                return (true, "Ajustement de stock enregistré avec succès.");
             }
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"ProcessStockAdjustmentAsync Error: {ex.Message}");
-                return false;
+                return (false, ExtractReadableError(ex.Message));
             }
+        }
+
+        private static string ExtractReadableError(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "Une erreur s'est produite lors de l'ajustement du stock.";
+
+            try
+            {
+                int braceStart = raw.IndexOf('{');
+                int braceEnd = raw.LastIndexOf('}');
+                if (braceStart >= 0 && braceEnd > braceStart)
+                {
+                    var obj = JObject.Parse(raw[braceStart..(braceEnd + 1)]);
+                    var msg = obj["message"]?.ToString();
+                    if (!string.IsNullOrWhiteSpace(msg))
+                        return FormatKnownStockError(msg);
+                }
+            }
+            catch
+            {
+                // Ignore JSON parse fallback
+            }
+
+            return FormatKnownStockError(raw);
+        }
+
+        private static string FormatKnownStockError(string msg)
+        {
+            if (msg.Contains("Insufficient stock in FIFO batches", StringComparison.OrdinalIgnoreCase))
+                return "Stock FIFO insuffisant dans les lots ouverts pour déduire cette quantité.";
+            return msg;
         }
     }
 }

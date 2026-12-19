@@ -1,452 +1,1247 @@
 <UserControl x:Class="StoreFlow.Desktop.Views.AnalyticsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
-             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:viewModels="clr-namespace:StoreFlow.Desktop.ViewModels"
-             xmlns:lvc="clr-namespace:LiveCharts.Wpf;assembly=LiveCharts.Wpf"
-             mc:Ignorable="d" 
-             d:DesignHeight="720" d:DesignWidth="1080"
-             Background="#F5F7FB">
+             xmlns:controls="clr-namespace:StoreFlow.Desktop.Controls"
+             xmlns:lvc="clr-namespace:LiveChartsCore.SkiaSharpView.WPF;assembly=LiveChartsCore.SkiaSharpView.WPF"
+             mc:Ignorable="d"
+             d:DataContext="{d:DesignInstance Type=viewModels:AnalyticsViewModel}"
+             d:DesignHeight="900" d:DesignWidth="1360"
+             Background="#F8FAFC">
 
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
-        
-        <!-- LiveCharts Global Styling for High Contrast -->
-        <Style TargetType="lvc:CartesianChart">
-            <Setter Property="Foreground" Value="#1E293B"/>
+
+        <Style x:Key="PanelCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="BorderBrush" Value="#E2E8F0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="20"/>
         </Style>
-        <Style TargetType="lvc:PieChart">
-            <Setter Property="Foreground" Value="#1E293B"/>
+
+        <Style x:Key="KpiStripCardStyle" TargetType="Border">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="CornerRadius" Value="12"/>
+            <Setter Property="BorderBrush" Value="#E2E8F0"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="16,14"/>
         </Style>
-        <Style TargetType="lvc:Axis">
-            <Setter Property="Foreground" Value="#1E293B"/>
+
+        <Style x:Key="PillButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#475569"/>
             <Setter Property="FontSize" Value="12"/>
-        </Style>
-        
-        <!-- Modern TabItem Style -->
-        <Style TargetType="TabItem">
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="TabItem">
-                        <Border Name="Border" Padding="15,10" Margin="0,0,5,0" Background="Transparent" CornerRadius="4,4,0,0">
-                            <ContentPresenter x:Name="ContentSite" VerticalAlignment="Center" HorizontalAlignment="Center" ContentSource="Header"/>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Border" Property="Background" Value="#3B82F6"/>
-                                <Setter Property="Foreground" Value="White"/>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
                             </Trigger>
-                            <Trigger Property="IsSelected" Value="False">
-                                <Setter TargetName="Border" Property="Background" Value="White"/>
-                                <Setter Property="Foreground" Value="#6B7280"/>
-                            </Trigger>
-                            <MultiTrigger>
-                                <MultiTrigger.Conditions>
-                                    <Condition Property="IsMouseOver" Value="True"/>
-                                    <Condition Property="IsSelected" Value="False"/>
-                                </MultiTrigger.Conditions>
-                                <Setter TargetName="Border" Property="Background" Value="#E5E7EB"/>
-                            </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
+        </Style>
+
+        <Style x:Key="NavTabButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="Foreground" Value="#475569"/>
+            <Setter Property="FontSize" Value="13"/>
             <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Padding" Value="14,9"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+            <Setter Property="BorderBrush" Value="#E2E8F0"/>
+            <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="9" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.9"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ReportDataGridStyle" TargetType="DataGrid">
+            <Setter Property="AutoGenerateColumns" Value="False"/>
+            <Setter Property="IsReadOnly" Value="True"/>
+            <Setter Property="HeadersVisibility" Value="Column"/>
+            <Setter Property="GridLinesVisibility" Value="Horizontal"/>
+            <Setter Property="HorizontalGridLinesBrush" Value="#F1F5F9"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="RowHeight" Value="38"/>
+            <Setter Property="ColumnHeaderHeight" Value="36"/>
+            <Setter Property="CanUserAddRows" Value="False"/>
+            <Setter Property="SelectionMode" Value="Single"/>
+        </Style>
+
+        <Style x:Key="DonutLegendItemContainer" TargetType="ItemsControl">
+            <Setter Property="ItemTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <DockPanel Margin="0,4">
+                            <Ellipse DockPanel.Dock="Left" Width="10" Height="10" Fill="{Binding ColorHex}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding PercentageText}" FontSize="12" FontWeight="Bold" Foreground="#0F172A" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding ValueText}" FontSize="12" Foreground="#64748B" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding Label}" FontSize="12.5" FontWeight="Medium" Foreground="#334155" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </UserControl.Resources>
 
-    <Grid Margin="24">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="26,22,26,32">
 
-        <!-- Header and Global Filters -->
-        <Grid Grid.Row="0" Margin="0,0,0,20">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-            </Grid.ColumnDefinitions>
-
-            <StackPanel Grid.Column="0">
-                <TextBlock Text="Analytique &amp; Rapports Financiers" FontSize="24" FontWeight="Bold" Foreground="#1F2937"/>
-                <TextBlock Text="Analyse complète de l'entreprise à 360°" FontSize="14" Foreground="#6B7280" Margin="0,4,0,0"/>
-            </StackPanel>
-
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock Text="Du:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#6B7280"/>
-                <DatePicker SelectedDate="{Binding StartDate}" Width="120" Margin="0,0,16,0"/>
-                
-                <TextBlock Text="Au:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#6B7280"/>
-                <DatePicker SelectedDate="{Binding EndDate}" Width="120" Margin="0,0,16,0"/>
-                
-                <TextBlock Text="Grouper par:" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#6B7280"/>
-                <ComboBox ItemsSource="{Binding AvailableIntervals}" SelectedItem="{Binding SelectedInterval}" Width="100"/>
-            </StackPanel>
-        </Grid>
-
-        <!-- Loading Indicator -->
-        <ProgressBar Grid.Row="1" IsIndeterminate="True" Height="4" VerticalAlignment="Top" 
-                     Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}"
-                     Panel.ZIndex="10"/>
-
-        <!-- Main Tab Control -->
-        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0" 
-                    SelectedValuePath="Tag" SelectedValue="{Binding ActiveTab, Mode=TwoWay}">
-            
-            <!-- Tab 1: Sales -->
-            <TabItem Header="Ventes &amp; Rentabilité" Tag="Sales">
-                <Grid Margin="0,16,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="1*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Line Chart -->
-                    <Border Grid.Column="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,16,0">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Évolution des Revenus &amp; Bénéfices" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:CartesianChart Grid.Row="1" Series="{Binding SalesLineSeries}" LegendLocation="Top">
-                                <lvc:CartesianChart.AxisX>
-                                    <lvc:Axis Labels="{Binding SalesLabels}"/>
-                                </lvc:CartesianChart.AxisX>
-                                <lvc:CartesianChart.AxisY>
-                                    <lvc:Axis LabelFormatter="{Binding YFormatter}"/>
-                                </lvc:CartesianChart.AxisY>
-                            </lvc:CartesianChart>
-                        </Grid>
-                    </Border>
-
-                    <!-- Donut Chart -->
-                    <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="16">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Répartition des Ventes" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:PieChart Grid.Row="1" Series="{Binding SalesDonutSeries}" LegendLocation="Bottom" InnerRadius="40"/>
-                        </Grid>
-                    </Border>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 2: Purchases -->
-            <TabItem Header="Achats" Tag="Purchases">
-                <Grid Margin="0,16,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="1*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,16,0">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Évolution des Achats" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:CartesianChart Grid.Row="1" Series="{Binding PurchasesLineSeries}" LegendLocation="Top">
-                                <lvc:CartesianChart.AxisX>
-                                    <lvc:Axis Labels="{Binding PurchasesLabels}"/>
-                                </lvc:CartesianChart.AxisX>
-                                <lvc:CartesianChart.AxisY>
-                                    <lvc:Axis LabelFormatter="{Binding YFormatter}"/>
-                                </lvc:CartesianChart.AxisY>
-                            </lvc:CartesianChart>
-                        </Grid>
-                    </Border>
-
-                    <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="16">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Top Fournisseurs" FontSize="14" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,8"/>
-                            <lvc:PieChart Grid.Row="1" Series="{Binding PurchasesDonutSuppliers}" LegendLocation="Right" InnerRadius="20"/>
-                        </Grid>
-                    </Border>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 3: Expenses -->
-            <TabItem Header="Dépenses d'Exploitation" Tag="Expenses">
-                <Grid Margin="0,16,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="1*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,16,0">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Évolution des Dépenses" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:CartesianChart Grid.Row="1" Series="{Binding ExpensesLineSeries}" LegendLocation="Top">
-                                <lvc:CartesianChart.AxisX>
-                                    <lvc:Axis Labels="{Binding ExpensesLabels}"/>
-                                </lvc:CartesianChart.AxisX>
-                                <lvc:CartesianChart.AxisY>
-                                    <lvc:Axis LabelFormatter="{Binding YFormatter}"/>
-                                </lvc:CartesianChart.AxisY>
-                            </lvc:CartesianChart>
-                        </Grid>
-                    </Border>
-
-                    <Grid Grid.Column="1">
-                        <Grid.RowDefinitions>
-                            <RowDefinition Height="*"/>
-                            <RowDefinition Height="*"/>
-                        </Grid.RowDefinitions>
-                        
-                        <Border Grid.Row="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,0,8">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="Répartition des Dépenses" FontSize="14" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,8"/>
-                                <lvc:PieChart Grid.Row="1" Series="{Binding ExpensesDonutSeries}" LegendLocation="Right" InnerRadius="20"/>
-                            </Grid>
+            <!-- ==================== 1. HEADER & TOOLBAR ==================== -->
+            <DockPanel Margin="0,0,0,14" LastChildFill="False">
+                <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Analytique &amp; Rapports Financiers" FontSize="24" FontWeight="Bold" Foreground="#0F172A"/>
+                        <Border Background="#E2E8F0" CornerRadius="10" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center"
+                                Visibility="{Binding IsLoading, Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <TextBlock Text="Chargement..." FontSize="11" FontWeight="SemiBold" Foreground="#334155"/>
                         </Border>
-
-                        <Border Grid.Row="1" Background="White" CornerRadius="8" Padding="16" Margin="0,8,0,0">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="Top Dépenses" FontSize="14" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,8"/>
-                                <DataGrid Grid.Row="1" ItemsSource="{Binding TopExpenses}" AutoGenerateColumns="False" 
-                                          IsReadOnly="True" HeadersVisibility="Column" Background="Transparent" BorderThickness="0"
-                                          RowBackground="White" AlternatingRowBackground="#F9FAFB" 
-                                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#E5E7EB">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Titre" Binding="{Binding Title}" Width="*"/>
-                                        <DataGridTextColumn Header="Montant" Binding="{Binding Amount, StringFormat='{}{0:N2} DA'}" Width="100">
-                                            <DataGridTextColumn.ElementStyle>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Foreground" Value="#EF4444"/>
-                                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                                    <Setter Property="HorizontalAlignment" Value="Right"/>
-                                                </Style>
-                                            </DataGridTextColumn.ElementStyle>
-                                        </DataGridTextColumn>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </Grid>
-                        </Border>
-                    </Grid>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 3: Stock -->
-            <TabItem Header="Valorisation du Stock" Tag="Stock">
-                <Grid Margin="0,16,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="1*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,16,0">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Évolution Cumulée de la Valeur du Stock" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:CartesianChart Grid.Row="1" Series="{Binding StockLineSeries}" LegendLocation="Top">
-                                <lvc:CartesianChart.AxisX>
-                                    <lvc:Axis Labels="{Binding StockLabels}"/>
-                                </lvc:CartesianChart.AxisX>
-                                <lvc:CartesianChart.AxisY>
-                                    <lvc:Axis LabelFormatter="{Binding YFormatter}"/>
-                                </lvc:CartesianChart.AxisY>
-                            </lvc:CartesianChart>
-                        </Grid>
-                    </Border>
-
-                    <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="16">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Valeur par Marque" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:PieChart Grid.Row="1" Series="{Binding StockDonutSeries}" LegendLocation="Bottom" InnerRadius="40"/>
-                        </Grid>
-                    </Border>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 4: Liquidity -->
-            <TabItem Header="Trésorerie &amp; Liquidité" Tag="Liquidity">
-                <Grid Margin="0,16,0,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="2*"/>
-                        <ColumnDefinition Width="1*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <Border Grid.Column="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,16,0">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Évolution Cumulée de la Trésorerie Globale" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:CartesianChart Grid.Row="1" Series="{Binding LiquidityLineSeries}" LegendLocation="Top">
-                                <lvc:CartesianChart.AxisX>
-                                    <lvc:Axis Labels="{Binding LiquidityLabels}"/>
-                                </lvc:CartesianChart.AxisX>
-                                <lvc:CartesianChart.AxisY>
-                                    <lvc:Axis LabelFormatter="{Binding YFormatter}"/>
-                                </lvc:CartesianChart.AxisY>
-                            </lvc:CartesianChart>
-                        </Grid>
-                    </Border>
-
-                    <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="16">
-                        <Grid>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="*"/>
-                            </Grid.RowDefinitions>
-                            <TextBlock Text="Solde par Caisse/Compte" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                            <lvc:PieChart Grid.Row="1" Series="{Binding LiquidityDonutSeries}" LegendLocation="Bottom" InnerRadius="40"/>
-                        </Grid>
-                    </Border>
-                </Grid>
-            </TabItem>
-
-            <!-- Tab 5: Debts -->
-            <TabItem Header="Créances &amp; Dettes" Tag="Debts">
-                <Grid Margin="0,16,0,0">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="*"/>
-                    </Grid.RowDefinitions>
-
-                    <!-- Nested Sub-tabs for Debts -->
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
-                        <RadioButton Content="Créances Clients" Tag="CustomerDebts" 
-                                     GroupName="DebtsSubTabs" IsChecked="True"
-                                     Command="{Binding SelectSubTabCommand}" CommandParameter="CustomerDebts"
-                                     Style="{StaticResource {x:Type ToggleButton}}" 
-                                     Padding="12,6" Margin="0,0,8,0" Cursor="Hand"/>
-                        <RadioButton Content="Dettes Fournisseurs" Tag="SupplierDebts" 
-                                     GroupName="DebtsSubTabs"
-                                     Command="{Binding SelectSubTabCommand}" CommandParameter="SupplierDebts"
-                                     Style="{StaticResource {x:Type ToggleButton}}" 
-                                     Padding="12,6" Cursor="Hand"/>
                     </StackPanel>
+                    <TextBlock Text="Analyse comptable &amp; opérationnelle à 360°" FontSize="13" Foreground="#64748B" Margin="0,4,0,0"/>
+                </StackPanel>
 
-                    <Grid Grid.Row="1">
-                        <Grid.Style>
-                            <Style TargetType="Grid">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ActiveSubTab}" Value="CustomerDebts">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Grid.Style>
-                        
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="2*"/>
-                            <ColumnDefinition Width="1*"/>
-                        </Grid.ColumnDefinitions>
+                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- 1-Click Presets -->
+                    <Border Background="#E2E8F0" CornerRadius="9" Padding="3" Margin="0,0,10,4" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Aujourd'hui" Command="{Binding SelectPresetRangeCommand}" CommandParameter="Today">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPresetToday}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="7J" Command="{Binding SelectPresetRangeCommand}" CommandParameter="7Days">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPreset7Days}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="Ce Mois" Command="{Binding SelectPresetRangeCommand}" CommandParameter="ThisMonth">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPresetThisMonth}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="Mois Dernier" Command="{Binding SelectPresetRangeCommand}" CommandParameter="LastMonth">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsPresetLastMonth}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </StackPanel>
+                    </Border>
 
-                        <Border Grid.Column="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,16,0">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="Évolution des Créances Clients (Non payées)" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                                <lvc:CartesianChart Grid.Row="1" Series="{Binding CustomerDebtsLineSeries}" LegendLocation="Top">
-                                    <lvc:CartesianChart.AxisX>
-                                        <lvc:Axis Labels="{Binding CustomerDebtsLabels}"/>
-                                    </lvc:CartesianChart.AxisX>
-                                    <lvc:CartesianChart.AxisY>
-                                        <lvc:Axis LabelFormatter="{Binding YFormatter}"/>
-                                    </lvc:CartesianChart.AxisY>
-                                </lvc:CartesianChart>
-                            </Grid>
-                        </Border>
+                    <!-- Date Range Picker -->
+                    <controls:DateRangePickerControl
+                        StartDate="{Binding StartDate, Mode=TwoWay}"
+                        EndDate="{Binding EndDate, Mode=TwoWay}"
+                        ApplyCommand="{Binding ApplyDateRangeCommand}"
+                        Margin="0,0,10,4"
+                        VerticalAlignment="Center"/>
 
-                        <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="16">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="Top Clients Endettés" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                                <lvc:PieChart Grid.Row="1" Series="{Binding CustomerDebtsDonutSeries}" LegendLocation="Bottom" InnerRadius="40"/>
-                            </Grid>
-                        </Border>
-                    </Grid>
+                    <!-- Localized Interval Selector -->
+                    <Border Background="#E2E8F0" CornerRadius="9" Padding="3" Margin="0,0,10,4" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal">
+                            <Button Content="Jour" Command="{Binding ChangeIntervalCommand}" CommandParameter="day">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsIntervalDay}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="Semaine" Command="{Binding ChangeIntervalCommand}" CommandParameter="week">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsIntervalWeek}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="Mois" Command="{Binding ChangeIntervalCommand}" CommandParameter="month">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsIntervalMonth}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                            <Button Content="Année" Command="{Binding ChangeIntervalCommand}" CommandParameter="year">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsIntervalYear}" Value="True">
+                                                <Setter Property="Background" Value="White"/>
+                                                <Setter Property="Foreground" Value="#2563EB"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </StackPanel>
+                    </Border>
 
-                    <Grid Grid.Row="1">
-                        <Grid.Style>
-                            <Style TargetType="Grid">
-                                <Setter Property="Visibility" Value="Collapsed"/>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ActiveSubTab}" Value="SupplierDebts">
-                                        <Setter Property="Visibility" Value="Visible"/>
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Grid.Style>
-                        
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="2*"/>
-                            <ColumnDefinition Width="1*"/>
-                        </Grid.ColumnDefinitions>
+                    <!-- Export PDF (P&L) -->
+                    <Button Command="{Binding ExportPnlPdfCommand}" Padding="12,8" Background="#DC2626" Foreground="White"
+                            FontWeight="SemiBold" FontSize="12" BorderThickness="0" Cursor="Hand" Margin="0,0,8,4">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                    <TextBlock Text="📄 PDF P&amp;L"/>
+                                </Border>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
 
-                        <Border Grid.Column="0" Background="White" CornerRadius="8" Padding="16" Margin="0,0,16,0">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="Évolution des Dettes Fournisseurs (Non payées)" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                                <lvc:CartesianChart Grid.Row="1" Series="{Binding SupplierDebtsLineSeries}" LegendLocation="Top">
-                                    <lvc:CartesianChart.AxisX>
-                                        <lvc:Axis Labels="{Binding SupplierDebtsLabels}"/>
-                                    </lvc:CartesianChart.AxisX>
-                                    <lvc:CartesianChart.AxisY>
-                                        <lvc:Axis LabelFormatter="{Binding YFormatter}"/>
-                                    </lvc:CartesianChart.AxisY>
-                                </lvc:CartesianChart>
-                            </Grid>
-                        </Border>
+                    <!-- Export CSV (Active Tab) -->
+                    <Button Command="{Binding ExportActiveTabCsvCommand}" Padding="12,8" Background="#059669" Foreground="White"
+                            FontWeight="SemiBold" FontSize="12" BorderThickness="0" Cursor="Hand" Margin="0,0,8,4">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                    <TextBlock Text="📊 CSV"/>
+                                </Border>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
 
-                        <Border Grid.Column="1" Background="White" CornerRadius="8" Padding="16">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto"/>
-                                    <RowDefinition Height="*"/>
-                                </Grid.RowDefinitions>
-                                <TextBlock Text="Top Fournisseurs à Payer" FontSize="16" FontWeight="SemiBold" Foreground="#1F2937" Margin="0,0,0,16"/>
-                                <lvc:PieChart Grid.Row="1" Series="{Binding SupplierDebtsDonutSeries}" LegendLocation="Bottom" InnerRadius="40"/>
-                            </Grid>
-                        </Border>
-                    </Grid>
+                    <!-- Refresh -->
+                    <Button Command="{Binding RefreshActiveTabCommand}" Padding="12,8" Background="#0F172A" Foreground="White"
+                            FontWeight="SemiBold" FontSize="12" BorderThickness="0" Cursor="Hand" Margin="0,0,0,4">
+                        <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                                <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                    <TextBlock Text="↻ Actualiser"/>
+                                </Border>
+                            </ControlTemplate>
+                        </Button.Template>
+                    </Button>
+                </WrapPanel>
+            </DockPanel>
 
+            <!-- ==================== 2. BANNERS ==================== -->
+            <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,12"
+                    Visibility="{Binding HasErrorMessage, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <DockPanel LastChildFill="True">
+                    <Button DockPanel.Dock="Right" Content="Réessayer" Command="{Binding RefreshActiveTabCommand}"
+                            Background="#DC2626" Foreground="White" Padding="12,5" FontSize="12" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"/>
+                    <TextBlock Text="{Binding ErrorMessage}" Foreground="#991B1B" FontSize="13" FontWeight="Medium" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                </DockPanel>
+            </Border>
+
+            <Border Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="10" Padding="12,8" Margin="0,0,0,12"
+                    Visibility="{Binding HasStatusBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <TextBlock Text="{Binding StatusBannerText}" Foreground="#065F46" FontSize="12.5" FontWeight="SemiBold"/>
+            </Border>
+
+            <!-- ==================== 3. TAB NAVIGATION BAR ==================== -->
+            <WrapPanel Orientation="Horizontal" Margin="0,0,0,14">
+                <Button Content="État de Résultat (P&amp;L)" Command="{Binding SelectTabCommand}" CommandParameter="PnL">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource NavTabButtonStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsPnLTab}" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Ventes &amp; Rentabilité" Command="{Binding SelectTabCommand}" CommandParameter="Sales">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource NavTabButtonStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSalesTab}" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Achats" Command="{Binding SelectTabCommand}" CommandParameter="Purchases">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource NavTabButtonStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsPurchasesTab}" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Dépenses d'Exploitation" Command="{Binding SelectTabCommand}" CommandParameter="Expenses">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource NavTabButtonStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsExpensesTab}" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Valorisation du Stock" Command="{Binding SelectTabCommand}" CommandParameter="Stock">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource NavTabButtonStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsStockTab}" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Trésorerie &amp; Liquidité" Command="{Binding SelectTabCommand}" CommandParameter="Liquidity">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource NavTabButtonStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsLiquidityTab}" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button Content="Créances &amp; Dettes" Command="{Binding SelectTabCommand}" CommandParameter="Debts">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource NavTabButtonStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDebtsTab}" Value="True">
+                                    <Setter Property="Background" Value="#2563EB"/>
+                                    <Setter Property="Foreground" Value="White"/>
+                                    <Setter Property="BorderBrush" Value="#2563EB"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+            </WrapPanel>
+
+            <!-- ==================== TAB 0: P&L ==================== -->
+            <StackPanel Visibility="{Binding IsPnLTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Grid Margin="0,0,0,18">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 1. Revenus -->
+                    <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="1. Flux de Revenus" FontSize="17" FontWeight="Bold" Foreground="#2563EB" Margin="0,0,0,14"/>
+                            <TextBlock Text="Ventes Brutes (Nettes de Remises)" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="34" Margin="0,2,0,10">
+                                <TextBlock Text="{Binding GrossSales, StringFormat='{}{0:N2} DA'}" FontSize="22" FontWeight="Bold" Foreground="#059669"/>
+                            </Viewbox>
+
+                            <TextBlock Text="Retours sur Ventes (-)" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="30" Margin="0,2,0,10">
+                                <TextBlock Text="{Binding SalesReturns, StringFormat='{}{0:N2} DA'}" FontSize="19" FontWeight="Bold" Foreground="#DC2626"/>
+                            </Viewbox>
+
+                            <Border Height="1" Background="#E2E8F0" Margin="0,6,0,12"/>
+
+                            <TextBlock Text="Chiffre d'Affaires Net" FontSize="13" FontWeight="SemiBold" Foreground="#0F172A"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="38" Margin="0,2,0,14">
+                                <TextBlock Text="{Binding NetSales, StringFormat='{}{0:N2} DA'}" FontSize="25" FontWeight="Bold" Foreground="#0F172A"/>
+                            </Viewbox>
+
+                            <DockPanel Margin="0,3"><TextBlock Text="Frais Retours Clients :" Foreground="#64748B" FontSize="12.5"/><TextBlock Text="{Binding CustomerReturnFees, StringFormat='{}+{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#059669" FontWeight="SemiBold"/></DockPanel>
+                            <DockPanel Margin="0,3"><TextBlock Text="Gains d'Inventaire :" Foreground="#64748B" FontSize="12.5"/><TextBlock Text="{Binding InventoryGains, StringFormat='{}+{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#059669" FontWeight="SemiBold"/></DockPanel>
+                            <DockPanel Margin="0,3"><TextBlock Text="Excédents de Caisse :" Foreground="#64748B" FontSize="12.5"/><TextBlock Text="{Binding RegisterSurpluses, StringFormat='{}+{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#059669" FontWeight="SemiBold"/></DockPanel>
+                            <DockPanel Margin="0,3,0,14"><TextBlock Text="Autres Revenus :" Foreground="#64748B" FontSize="12.5"/><TextBlock Text="{Binding OtherIncome, StringFormat='{}+{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#059669" FontWeight="SemiBold"/></DockPanel>
+
+                            <Border Padding="12" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="10">
+                                <StackPanel>
+                                    <TextBlock Text="TOTAL REVENUS" FontSize="12" FontWeight="Bold" Foreground="#065F46"/>
+                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,2,0,0">
+                                        <TextBlock Text="{Binding TotalRevenue, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#059669"/>
+                                    </Viewbox>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 2. COGS & Marge Brute -->
+                    <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,14">
+                                <Border DockPanel.Dock="Right" Background="#FEF3C7" CornerRadius="8" Padding="8,3" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding PnlGrossMarginPercent, StringFormat='{}Marge : {0:0.#}%'}" FontSize="11.5" FontWeight="Bold" Foreground="#B45309"/>
+                                </Border>
+                                <TextBlock Text="2. COGS &amp; Marge Brute" FontSize="17" FontWeight="Bold" Foreground="#D97706" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <TextBlock Text="COGS Brut (Sorties FIFO)" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="34" Margin="0,2,0,10">
+                                <TextBlock Text="{Binding GrossCogs, StringFormat='{}{0:N2} DA'}" FontSize="22" FontWeight="Bold" Foreground="#D97706"/>
+                            </Viewbox>
+
+                            <TextBlock Text="COGS Retours Clients (-)" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="30" Margin="0,2,0,8">
+                                <TextBlock Text="{Binding ReturnsCogs, StringFormat='{}{0:N2} DA'}" FontSize="19" FontWeight="Bold" Foreground="#059669"/>
+                            </Viewbox>
+
+                            <DockPanel Margin="0,2,0,8" Visibility="{Binding HasCogsVariance, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock Text="Écart COGS (Déficits comblés) :" FontSize="12" Foreground="#64748B"/>
+                                <TextBlock Text="{Binding CogsVariance, StringFormat='{}{0:+#,##0.00;-#,##0.00;0.00} DA'}" HorizontalAlignment="Right" FontSize="12.5" FontWeight="SemiBold" Foreground="#D97706"/>
+                            </DockPanel>
+
+                            <Border Height="1" Background="#E2E8F0" Margin="0,6,0,12"/>
+
+                            <TextBlock Text="COGS Net (Coût des Ventes)" FontSize="13" FontWeight="SemiBold" Foreground="#0F172A"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="38" Margin="0,2,0,16">
+                                <TextBlock Text="{Binding NetCogs, StringFormat='{}{0:N2} DA'}" FontSize="25" FontWeight="Bold" Foreground="#0F172A"/>
+                            </Viewbox>
+
+                            <Border Padding="14" Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="10">
+                                <StackPanel>
+                                    <TextBlock Text="MARGE BRUTE (GROSS PROFIT)" FontSize="12" FontWeight="Bold" Foreground="#92400E"/>
+                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="38" Margin="0,4,0,2">
+                                        <TextBlock Text="{Binding GrossProfit, StringFormat='{}{0:N2} DA'}" FontSize="26" FontWeight="Bold" Foreground="#D97706"/>
+                                    </Viewbox>
+                                    <TextBlock Text="CA Net - COGS Net FIFO" FontSize="11.5" Foreground="#B45309"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Border Margin="0,10,0,0" Padding="10,8" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="8"
+                                    Visibility="{Binding HasOpenDeficits, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <DockPanel LastChildFill="True">
+                                    <Button DockPanel.Dock="Right" Content="Inspecter →" Command="{Binding OpenDeficitProductsCommand}"
+                                            Background="Transparent" BorderThickness="0" Foreground="#B91C1C" FontWeight="Bold" FontSize="11.5" Cursor="Hand" Padding="6,0"/>
+                                    <TextBlock Text="{Binding OpenDeficitsNote}" FontSize="11.5" Foreground="#991B1B" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 3. Dépenses & Pertes -->
+                    <Border Grid.Column="4" Style="{StaticResource PanelCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="3. Dépenses &amp; Pertes" FontSize="17" FontWeight="Bold" Foreground="#DC2626" Margin="0,0,0,14"/>
+                            <DockPanel Margin="0,5"><TextBlock Text="Frais Opérationnels :" Foreground="#64748B" FontSize="13"/><TextBlock Text="{Binding OperatingExpenses, StringFormat='{}-{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#DC2626" FontWeight="Bold" FontSize="13.5"/></DockPanel>
+                            <DockPanel Margin="0,5"><TextBlock Text="Manquants Caisse :" Foreground="#64748B" FontSize="13"/><TextBlock Text="{Binding RegisterShortages, StringFormat='{}-{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#DC2626" FontWeight="Bold" FontSize="13.5"/></DockPanel>
+                            <DockPanel Margin="0,5"><TextBlock Text="Pertes d'Inventaire :" Foreground="#64748B" FontSize="13"/><TextBlock Text="{Binding InventoryLosses, StringFormat='{}-{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#DC2626" FontWeight="Bold" FontSize="13.5"/></DockPanel>
+                            <DockPanel Margin="0,5,0,20"><TextBlock Text="Frais Retours Fournisseurs :" Foreground="#64748B" FontSize="13"/><TextBlock Text="{Binding SupplierReturnVariances, StringFormat='{}-{0:N2} DA'}" HorizontalAlignment="Right" Foreground="#DC2626" FontWeight="Bold" FontSize="13.5"/></DockPanel>
+
+                            <Border Padding="12" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="10">
+                                <StackPanel>
+                                    <TextBlock Text="TOTAL DÉPENSES &amp; PERTES" FontSize="12" FontWeight="Bold" Foreground="#991B1B"/>
+                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,2,0,0">
+                                        <TextBlock Text="{Binding TotalExpenses, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#DC2626"/>
+                                    </Viewbox>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
                 </Grid>
-            </TabItem>
-            
-        </TabControl>
-    </Grid>
+
+                <!-- Net Profit Executive Banner -->
+                <Border Background="#0F172A" CornerRadius="14" Padding="26,22">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="BÉNÉFICE NET DE LA PÉRIODE" FontSize="18" FontWeight="Bold" Foreground="#E2E8F0" VerticalAlignment="Center"/>
+                                <Border Background="#1E293B" CornerRadius="8" Padding="10,4" Margin="14,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding PnlNetMarginPercent, StringFormat='{}Marge Nette : {0:0.#}%'}" FontSize="12" FontWeight="Bold" Foreground="#34D399"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="Total Revenus - COGS Net FIFO - Total Dépenses &amp; Pertes" FontSize="12.5" Foreground="#94A3B8" Margin="0,4,0,0"/>
+                        </StackPanel>
+                        <Viewbox Grid.Column="1" StretchDirection="DownOnly" MaxWidth="420" MaxHeight="52" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding NetProfit, StringFormat='{}{0:N2} DA'}" FontSize="38" FontWeight="Bold" Foreground="#34D399"/>
+                        </Viewbox>
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- ==================== TAB 1: SALES ==================== -->
+            <StackPanel Visibility="{Binding IsSalesTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <UniformGrid Columns="4" Margin="0,0,0,16">
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Ventes Brutes" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding TotalSalesBrut, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#0F172A"/>
+                            </Viewbox>
+                            <TextBlock Text="{Binding SalesInvoiceCount, StringFormat='{}{0} facture(s) filtrée(s)'}" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Remises Accordées" FontSize="12.5" Foreground="#64748B"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
+                                <Viewbox StretchDirection="DownOnly" MaxHeight="32">
+                                    <TextBlock Text="{Binding TotalSalesRemises, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#0F172A"/>
+                                </Viewbox>
+                                <Border Background="#FEF2F2" CornerRadius="6" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding TotalSalesDiscountRate, StringFormat='{}{0:0.#}%'}" FontSize="11" FontWeight="Bold" Foreground="#EF4444"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="Taux de remise moyen" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Retours sur Ventes" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding TotalSalesRetours, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#DC2626"/>
+                            </Viewbox>
+                            <TextBlock Text="Avoirs &amp; retours clients" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Chiffre d'Affaires Net" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding TotalSalesNet, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#059669"/>
+                            </Viewbox>
+                            <TextBlock FontSize="11" Foreground="#059669" FontWeight="SemiBold">
+                                <Run Text="Marge Brute : "/>
+                                <Run Text="{Binding SalesGrossMargin, StringFormat='{}{0:N0} DA', Mode=OneWay}"/>
+                                <Run Text="{Binding SalesMarginPercent, StringFormat='{} ({0:0.#}%)', Mode=OneWay}"/>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="1*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Sales Line Chart -->
+                    <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="330"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
+                                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableBrands}" DefaultText="Toutes les Marques" Width="155" Margin="0,0,8,0" ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                                    <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableProducts}" DefaultText="Produits" Width="155" Margin="0,0,8,0" ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                                    <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableCustomers}" DefaultText="Clients" Width="165" ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                                </WrapPanel>
+                                <TextBlock Text="Évolution Revenus &amp; Marge" FontSize="16" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <lvc:CartesianChart Grid.Row="1" Series="{Binding SalesLineSeries}" XAxes="{Binding SalesXAxes}" YAxes="{Binding CommonYAxes}" LegendPosition="Top" ZoomMode="X"/>
+                            <TextBlock Grid.Row="1" Text="Aucune vente sur cette période / sélection" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding ShowSalesLineEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- Sales Donut Chart (Fixed non-clipped 250px height) -->
+                    <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="250"/>
+                                <RowDefinition Height="130"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel Grid.Row="0" Margin="0,0,0,8">
+                                <ComboBox DockPanel.Dock="Right" Width="125" ItemsSource="{Binding AvailableGroupByOptions}" SelectedItem="{Binding SelectedGroupBy}"/>
+                                <TextBlock Text="Répartition Ventes" FontSize="16" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <Grid Grid.Row="1">
+                                <lvc:PieChart Series="{Binding SalesDonutSeries}" LegendPosition="Hidden" Margin="6"/>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                            Visibility="{Binding HasSalesDonutData, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <TextBlock Text="Total" FontSize="11" Foreground="#64748B" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding SalesDonutTotalText}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="Aucune donnée" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowSalesDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </Grid>
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Margin="0,6,0,0">
+                                <ItemsControl ItemsSource="{Binding SalesDonutLegend}" Style="{StaticResource DonutLegendItemContainer}"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Top Breakdown Table -->
+                <Border Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Top 15 Détail des Ventes (Selon Regroupement Actif)" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                        <DataGrid ItemsSource="{Binding SalesBreakdownItems}" Style="{StaticResource ReportDataGridStyle}" MaxHeight="320">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Libellé" Binding="{Binding Label}" Width="2*"/>
+                                <DataGridTextColumn Header="Quantité" Binding="{Binding Qty, StringFormat='{}{0:N2}'}" Width="*"/>
+                                <DataGridTextColumn Header="CA Net" Binding="{Binding Revenue, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                                <DataGridTextColumn Header="COGS FIFO" Binding="{Binding Cogs, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                                <DataGridTextColumn Header="Marge Brute" Binding="{Binding Profit, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                                <DataGridTextColumn Header="Marge %" Binding="{Binding MarginPercent, StringFormat='{}{0:0.#}%'}" Width="90"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ==================== TAB 2: PURCHASES ==================== -->
+            <StackPanel Visibility="{Binding IsPurchasesTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <UniformGrid Columns="4" Margin="0,0,0,16">
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Achats Bruts" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding TotalPurchasesBrut, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#0F172A"/>
+                            </Viewbox>
+                            <TextBlock Text="{Binding PurchasesInvoiceCount, StringFormat='{}{0} bon(s) d\'achat'}" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Remises Fournisseurs" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding TotalPurchasesRemises, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#059669"/>
+                            </Viewbox>
+                            <TextBlock Text="Économies sur achats" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Retours Fournisseurs" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding TotalPurchasesRetours, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#D97706"/>
+                            </Viewbox>
+                            <TextBlock Text="Avoirs reçus" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Volume Net des Achats" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding TotalPurchasesNet, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#2563EB"/>
+                            </Viewbox>
+                            <TextBlock Text="Achats nets de retours" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="1*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="320"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Évolution des Achats &amp; Dépenses" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <lvc:CartesianChart Grid.Row="1" Series="{Binding PurchasesLineSeries}" XAxes="{Binding PurchasesXAxes}" YAxes="{Binding CommonYAxes}" LegendPosition="Top" ZoomMode="X"/>
+                            <TextBlock Grid.Row="1" Text="Aucun achat sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding ShowPurchasesLineEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        </Grid>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="250"/>
+                                <RowDefinition Height="120"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Top Fournisseurs" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+                            <Grid Grid.Row="1">
+                                <lvc:PieChart Series="{Binding PurchasesDonutSuppliers}" LegendPosition="Hidden" Margin="6"/>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                            Visibility="{Binding HasPurchasesDonutData, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <TextBlock Text="Total" FontSize="11" Foreground="#64748B" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding PurchasesDonutTotalText}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="Aucun fournisseur" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowPurchasesDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </Grid>
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding PurchasesDonutLegend}" Style="{StaticResource DonutLegendItemContainer}"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Récapitulatif par Fournisseur" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                        <DataGrid ItemsSource="{Binding TopSuppliers}" Style="{StaticResource ReportDataGridStyle}" MaxHeight="280">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Fournisseur" Binding="{Binding Label}" Width="2*"/>
+                                <DataGridTextColumn Header="Nb Bons" Binding="{Binding InvoicesCount}" Width="100"/>
+                                <DataGridTextColumn Header="Montant Net" Binding="{Binding Cost, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ==================== TAB 3: EXPENSES ==================== -->
+            <StackPanel Visibility="{Binding IsExpensesTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <UniformGrid Columns="4" Margin="0,0,0,16">
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Total Dépenses" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding ExpensesTotal, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#DC2626"/>
+                            </Viewbox>
+                            <TextBlock Text="Décaissements confirmés" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Nombre d'Opérations" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding ExpensesCount}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                            <TextBlock Text="Hors contre-passations" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Dépense Moyenne" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding ExpensesAverage, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#0F172A"/>
+                            </Viewbox>
+                            <TextBlock Text="Par écriture de caisse" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Poste Principal" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding ExpensesTopCategory}" FontSize="19" FontWeight="Bold" Foreground="#0F172A" TextTrimming="CharacterEllipsis" Margin="0,6,0,2"/>
+                            <TextBlock Text="Catégorie la plus coûteuse" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="1*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="320"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Évolution des Dépenses" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <lvc:CartesianChart Grid.Row="1" Series="{Binding ExpensesLineSeries}" XAxes="{Binding ExpensesXAxes}" YAxes="{Binding CommonYAxes}" LegendPosition="Top" ZoomMode="X"/>
+                            <TextBlock Grid.Row="1" Text="Aucune dépense sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding ShowExpensesLineEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        </Grid>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="250"/>
+                                <RowDefinition Height="120"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Répartition par Catégorie" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+                            <Grid Grid.Row="1">
+                                <lvc:PieChart Series="{Binding ExpensesDonutSeries}" LegendPosition="Hidden" Margin="6"/>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                            Visibility="{Binding HasExpensesDonutData, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <TextBlock Text="Total" FontSize="11" Foreground="#64748B" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding ExpensesDonutTotalText}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="Aucune dépense" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowExpensesDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </Grid>
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding ExpensesDonutLegend}" Style="{StaticResource DonutLegendItemContainer}"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Top 15 Dépenses de la Période" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                        <DataGrid ItemsSource="{Binding TopExpenses}" Style="{StaticResource ReportDataGridStyle}" MaxHeight="280">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Date" Binding="{Binding Timestamp, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="140"/>
+                                <DataGridTextColumn Header="Libellé" Binding="{Binding Title}" Width="2*"/>
+                                <DataGridTextColumn Header="Catégorie" Binding="{Binding ExpenseCategoryName}" Width="*"/>
+                                <DataGridTextColumn Header="Montant" Binding="{Binding Amount, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ==================== TAB 4: STOCK ==================== -->
+            <StackPanel Visibility="{Binding IsStockTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <UniformGrid Columns="4" Margin="0,0,0,16">
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Valeur Actuelle FIFO" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding StockCurrentValue, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#D97706"/>
+                            </Viewbox>
+                            <TextBlock Text="Lots restants valorisés" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Unités en Stock" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding StockTotalUnits, StringFormat='{}{0:N0}'}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                            <TextBlock Text="Quantité physique en lots" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Lots Actifs (FIFO)" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding StockActiveBatches}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                            <TextBlock Text="Lots avec reliquat &gt; 0" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Produits en Alerte" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding StockLowCount}" FontSize="22" FontWeight="Bold" Foreground="#DC2626" Margin="0,4,0,2"/>
+                            <TextBlock Text="Stock &lt;= seuil minimum" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="1*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="320"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Évolution de la Valeur du Stock (FIFO)" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <lvc:CartesianChart Grid.Row="1" Series="{Binding StockLineSeries}" XAxes="{Binding StockXAxes}" YAxes="{Binding CommonYAxes}" LegendPosition="Top" ZoomMode="X"/>
+                            <TextBlock Grid.Row="1" Text="Aucun mouvement de stock sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding ShowStockLineEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        </Grid>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="250"/>
+                                <RowDefinition Height="120"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Valeur par Marque" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+                            <Grid Grid.Row="1">
+                                <lvc:PieChart Series="{Binding StockDonutSeries}" LegendPosition="Hidden" Margin="6"/>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                            Visibility="{Binding HasStockDonutData, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <TextBlock Text="Total" FontSize="11" Foreground="#64748B" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding StockDonutTotalText}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="Stock FIFO vide (0 DA)" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowStockDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </Grid>
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding StockDonutLegend}" Style="{StaticResource DonutLegendItemContainer}"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Top 15 Produits Valorisés en Stock (Lots Actifs)" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                        <DataGrid ItemsSource="{Binding TopStockProducts}" Style="{StaticResource ReportDataGridStyle}" MaxHeight="280">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Produit" Binding="{Binding Label}" Width="2*"/>
+                                <DataGridTextColumn Header="Quantité" Binding="{Binding Qty, StringFormat='{}{0:N2}'}" Width="*"/>
+                                <DataGridTextColumn Header="Valeur FIFO" Binding="{Binding StockValue, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ==================== TAB 5: LIQUIDITY ==================== -->
+            <StackPanel Visibility="{Binding IsLiquidityTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <UniformGrid Columns="4" Margin="0,0,0,16">
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Liquidité Globale" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding LiquidityTotal, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#059669"/>
+                            </Viewbox>
+                            <TextBlock Text="Total caisses actives" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Caisse Admin Permanente" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding LiquidityAdminBalance, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#0F172A"/>
+                            </Viewbox>
+                            <TextBlock Text="Caisse centrale" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Caisses Livreurs Ouvertes" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding LiquidityDriversBalance, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#D97706"/>
+                            </Viewbox>
+                            <TextBlock Text="En cours de tournée" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Nb Caisses Livreurs" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding LiquidityOpenDriversCount}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                            <TextBlock Text="Actuellement non clôturées" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*"/>
+                        <ColumnDefinition Width="16"/>
+                        <ColumnDefinition Width="1*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="320"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Évolution de la Trésorerie Globale" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <lvc:CartesianChart Grid.Row="1" Series="{Binding LiquidityLineSeries}" XAxes="{Binding LiquidityXAxes}" YAxes="{Binding CommonYAxes}" LegendPosition="Top" ZoomMode="X"/>
+                            <TextBlock Grid.Row="1" Text="Aucun mouvement de caisse sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       Visibility="{Binding ShowLiquidityLineEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                        </Grid>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="250"/>
+                                <RowDefinition Height="120"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Solde par Caisse Active" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+                            <Grid Grid.Row="1">
+                                <lvc:PieChart Series="{Binding LiquidityDonutSeries}" LegendPosition="Hidden" Margin="6"/>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                            Visibility="{Binding HasLiquidityDonutData, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                    <TextBlock Text="Total" FontSize="11" Foreground="#64748B" HorizontalAlignment="Center"/>
+                                    <TextBlock Text="{Binding LiquidityDonutTotalText}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="Aucune caisse active > 0 DA" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowLiquidityDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </Grid>
+                            <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                <ItemsControl ItemsSource="{Binding LiquidityDonutLegend}" Style="{StaticResource DonutLegendItemContainer}"/>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource PanelCardStyle}">
+                    <StackPanel>
+                        <TextBlock Text="Détail des Caisses Ouvertes" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                        <DataGrid ItemsSource="{Binding ActiveRegisters}" Style="{StaticResource ReportDataGridStyle}" MaxHeight="260">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Responsable / Caissier" Binding="{Binding Label}" Width="2*"/>
+                                <DataGridTextColumn Header="Type" Binding="{Binding RegisterType}" Width="*"/>
+                                <DataGridTextColumn Header="Ouverture" Binding="{Binding OpeningBalance, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                                <DataGridTextColumn Header="Solde Actuel" Binding="{Binding Balance, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- ==================== TAB 6: DEBTS ==================== -->
+            <StackPanel Visibility="{Binding IsDebtsTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <UniformGrid Columns="4" Margin="0,0,0,16">
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Créances Clients" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding CustomerDebtsTotal, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#0284C7"/>
+                            </Viewbox>
+                            <TextBlock Text="Encours à recouvrer" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Clients Endettés" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding CustomerDebtsCount}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                            <TextBlock Text="Comptes avec solde &gt; 0" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}" Margin="0,0,14,0">
+                        <StackPanel>
+                            <TextBlock Text="Dettes Fournisseurs" FontSize="12.5" Foreground="#64748B"/>
+                            <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="32" Margin="0,4,0,2">
+                                <TextBlock Text="{Binding SupplierDebtsTotal, StringFormat='{}{0:N2} DA'}" FontSize="21" FontWeight="Bold" Foreground="#EA580C"/>
+                            </Viewbox>
+                            <TextBlock Text="Reste à payer" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource KpiStripCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Fournisseurs à Régler" FontSize="12.5" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding SupplierDebtsCount}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                            <TextBlock Text="Comptes avec solde &gt; 0" FontSize="11" Foreground="#94A3B8"/>
+                        </StackPanel>
+                    </Border>
+                </UniformGrid>
+
+                <!-- Properly Bound Sub-Tabs -->
+                <Border Background="#E2E8F0" CornerRadius="9" Padding="3" HorizontalAlignment="Left" Margin="0,0,0,16">
+                    <StackPanel Orientation="Horizontal">
+                        <Button Content="Créances Clients" Command="{Binding SelectSubTabCommand}" CommandParameter="CustomerDebts">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsCustomerDebtsSubTab}" Value="True">
+                                            <Setter Property="Background" Value="White"/>
+                                            <Setter Property="Foreground" Value="#2563EB"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                        <Button Content="Dettes Fournisseurs" Command="{Binding SelectSubTabCommand}" CommandParameter="SupplierDebts">
+                            <Button.Style>
+                                <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsSupplierDebtsSubTab}" Value="True">
+                                            <Setter Property="Background" Value="White"/>
+                                            <Setter Property="Foreground" Value="#EA580C"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Button.Style>
+                        </Button>
+                    </StackPanel>
+                </Border>
+
+                <!-- Customer Debts Sub-Tab -->
+                <StackPanel Visibility="{Binding IsCustomerDebtsSubTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <Grid Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="1*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="320"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Évolution des Créances Clients" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                                <lvc:CartesianChart Grid.Row="1" Series="{Binding CustomerDebtsLineSeries}" XAxes="{Binding CustomerDebtsXAxes}" YAxes="{Binding CommonYAxes}" LegendPosition="Top" ZoomMode="X"/>
+                                <TextBlock Grid.Row="1" Text="Aucune créance sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowCustomerDebtsLineEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="250"/>
+                                    <RowDefinition Height="120"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Top Clients Endettés (Actuel)" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+                                <Grid Grid.Row="1">
+                                    <lvc:PieChart Series="{Binding CustomerDebtsDonutSeries}" LegendPosition="Hidden" Margin="6"/>
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                Visibility="{Binding HasCustomerDebtsDonutData, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <TextBlock Text="Total" FontSize="11" Foreground="#64748B" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding CustomerDebtsDonutTotalText}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Aucune créance client" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Visibility="{Binding ShowCustomerDebtsDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                </Grid>
+                                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding CustomerDebtsDonutLegend}" Style="{StaticResource DonutLegendItemContainer}"/>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <Border Style="{StaticResource PanelCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Top 15 Clients Endettés" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <DataGrid ItemsSource="{Binding CustomerDebtsBreakdown}" Style="{StaticResource ReportDataGridStyle}" MaxHeight="260">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Client" Binding="{Binding Label}" Width="2*"/>
+                                    <DataGridTextColumn Header="Créance Actuelle" Binding="{Binding DebtValue, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Supplier Debts Sub-Tab -->
+                <StackPanel Visibility="{Binding IsSupplierDebtsSubTab, Converter={StaticResource BooleanToVisibilityConverter}}">
+                    <Grid Margin="0,0,0,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="2*"/>
+                            <ColumnDefinition Width="16"/>
+                            <ColumnDefinition Width="1*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Style="{StaticResource PanelCardStyle}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="320"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Évolution des Dettes Fournisseurs" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                                <lvc:CartesianChart Grid.Row="1" Series="{Binding SupplierDebtsLineSeries}" XAxes="{Binding SupplierDebtsXAxes}" YAxes="{Binding CommonYAxes}" LegendPosition="Top" ZoomMode="X"/>
+                                <TextBlock Grid.Row="1" Text="Aucune dette fournisseur sur la période" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowSupplierDebtsLineEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Column="2" Style="{StaticResource PanelCardStyle}">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="250"/>
+                                    <RowDefinition Height="120"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Text="Top Fournisseurs à Payer (Actuel)" FontSize="16" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+                                <Grid Grid.Row="1">
+                                    <lvc:PieChart Series="{Binding SupplierDebtsDonutSeries}" LegendPosition="Hidden" Margin="6"/>
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
+                                                Visibility="{Binding HasSupplierDebtsDonutData, Converter={StaticResource BooleanToVisibilityConverter}}">
+                                        <TextBlock Text="Total" FontSize="11" Foreground="#64748B" HorizontalAlignment="Center"/>
+                                        <TextBlock Text="{Binding SupplierDebtsDonutTotalText}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Aucune dette fournisseur" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Visibility="{Binding ShowSupplierDebtsDonutEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
+                                </Grid>
+                                <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding SupplierDebtsDonutLegend}" Style="{StaticResource DonutLegendItemContainer}"/>
+                                </ScrollViewer>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                    <Border Style="{StaticResource PanelCardStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Top 15 Fournisseurs à Payer" FontSize="15" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,12"/>
+                            <DataGrid ItemsSource="{Binding SupplierDebtsBreakdown}" Style="{StaticResource ReportDataGridStyle}" MaxHeight="260">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Fournisseur" Binding="{Binding Label}" Width="2*"/>
+                                    <DataGridTextColumn Header="Dette Actuelle" Binding="{Binding DebtValue, StringFormat='{}{0:N2} DA'}" Width="*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
 </UserControl>

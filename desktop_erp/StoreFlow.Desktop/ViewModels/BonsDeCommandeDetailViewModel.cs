@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Views;
 
 namespace StoreFlow.Desktop.ViewModels
 {
@@ -17,104 +19,147 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ISupplierService _supplierService;
         private readonly IPdfGenerationService _pdfGenerationService;
         private readonly ITransactionService _transactionService;
+        private readonly ICashRegisterService _cashRegisterService;
+
+        private List<Product> _cachedProducts = new();
+        private List<ExpenseRegisterOptionDto> _cachedRegisters = new();
 
         public event EventHandler? CloseRequested;
-        public event EventHandler? ReloadRequested; // To refresh main grid if status changes
+        public event EventHandler? ReloadRequested;
         public event EventHandler<string>? OpenPaymentsRequested;
         public event EventHandler<PreOrder>? EditRequested;
 
-        [ObservableProperty]
-        private PreOrder? _selectedBon;
+        [ObservableProperty] private PreOrder? _selectedBon;
+        [ObservableProperty] private Profile? _supplier;
+        [ObservableProperty] private ObservableCollection<PreOrderItem> _items = new();
+        [ObservableProperty] private string _status = string.Empty;
+        [ObservableProperty] private ObservableCollection<TransactionLogWithDetails> _transactionLogs = new();
+        [ObservableProperty] private bool _isLoading;
+        [ObservableProperty] private decimal _subTotal;
+        [ObservableProperty] private decimal _globalDiscount;
+        [ObservableProperty] private decimal _netTotal;
 
-        [ObservableProperty]
-        private Profile? _supplier;
-
-        [ObservableProperty]
-        private ObservableCollection<PreOrderItem> _items = new();
-
-        [ObservableProperty]
-        private string _status = string.Empty;
-
-        [ObservableProperty]
-        private ObservableCollection<TransactionLogWithDetails> _transactionLogs = new();
-
-        [ObservableProperty]
-        private bool _isLoading;
-
-        [ObservableProperty]
-        private decimal _subTotal;
-
-        [ObservableProperty]
-        private decimal _globalDiscount;
-
-        [ObservableProperty]
-        private decimal _netTotal;
-
-
-
-        // --- PE Properties ---
-        [ObservableProperty]
-        private bool _isPEOverlayVisible;
-
-        [ObservableProperty]
-        private decimal _pEAmount;
-
-        [ObservableProperty]
-        private string _pEPaymentMethod = "Espèces";
-
-        [ObservableProperty]
-        private decimal _remainingBalance;
-
+        // PE Properties
+        [ObservableProperty] private bool _isPEOverlayVisible;
+        [ObservableProperty] private decimal _pEAmount;
+        [ObservableProperty] private string _pEPaymentMethod = "Espèces";
+        partial void OnPEPaymentMethodChanged(string value) => OnPropertyChanged(nameof(IsCashPEMethod));
+        public bool IsCashPEMethod => string.Equals(PEPaymentMethod, "Espèces", StringComparison.OrdinalIgnoreCase);
+        [ObservableProperty] private ObservableCollection<ExpenseRegisterOptionDto> _openPERegisters = new();
+        [ObservableProperty] private ExpenseRegisterOptionDto? _selectedPERegister;
+        [ObservableProperty] private decimal _remainingBalance;
         private TransactionWithParty? _targetPETransaction;
 
         public ObservableCollection<string> PaymentMethods { get; } = new() { "Espèces", "Chèque", "Virement" };
-        // ---------------------
+
+        public bool IsConverted => SelectedBon?.IsConverted ?? false;
+        public bool CanConvertOrModify => SelectedBon != null && !IsConverted;
+        public bool IsExpired => SelectedBon?.IsExpired ?? false;
+        public bool CanMarkSent => CanConvertOrModify && Status == "Brouillon";
+        public bool CanMarkConfirmed => CanConvertOrModify && Status is "Brouillon" or "Envoyé";
+        public bool CanMarkRefusedOrCancelled => CanConvertOrModify && Status is "Brouillon" or "Envoyé" or "Confirmé";
 
         public BonsDeCommandeDetailViewModel(
             IPreOrderService preOrderService,
             SupabaseService supabaseService,
             ISupplierService supplierService,
             IPdfGenerationService pdfGenerationService,
-            ITransactionService transactionService)
+            ITransactionService transactionService,
+            ICashRegisterService cashRegisterService)
         {
             _preOrderService = preOrderService;
             _supabaseService = supabaseService;
             _supplierService = supplierService;
             _pdfGenerationService = pdfGenerationService;
             _transactionService = transactionService;
+            _cashRegisterService = cashRegisterService;
         }
 
-        public async Task InitializeAsync(PreOrder bon)
+        public async Task InitializeAsync(
+            PreOrder bon,
+            List<Product>? preloadedProducts = null,
+            List<ExpenseRegisterOptionDto>? preloadedRegisters = null)
         {
             IsLoading = true;
             try
             {
+                _cachedProducts = preloadedProducts ?? new List<Product>();
+                _cachedRegisters = preloadedRegisters ?? new List<ExpenseRegisterOptionDto>();
+
                 SelectedBon = bon;
                 Status = bon.Status ?? "Brouillon";
-                
-                // Fetch Items
-                var fetchedItems = await _preOrderService.GetPreOrderItemsAsync(bon.Id!);
-                Items = new ObservableCollection<PreOrderItem>(fetchedItems ?? Enumerable.Empty<PreOrderItem>());
-                
-                // Calculate Totals
-                SubTotal = Items.Sum(i => i.Quantity * i.UnitPrice);
-                GlobalDiscount = bon.Discount;
-                NetTotal = bon.TotalAmount;
 
-                // Fetch Supplier
+                var fetchedItems = bon.Items != null && bon.Items.Count > 0
+                    ? bon.Items
+                    : await _preOrderService.GetPreOrderItemsAsync(bon.Id!);
+
+                Items = new ObservableCollection<PreOrderItem>(fetchedItems ?? Enumerable.Empty<PreOrderItem>());
+                SubTotal = Math.Round(Items.Sum(i => i.TotalPrice), 2);
+                GlobalDiscount = Math.Round(bon.Discount, 2);
+                NetTotal = Math.Round(bon.TotalAmount, 2);
+
                 if (!string.IsNullOrEmpty(bon.PartyId))
                 {
-                    var allSuppliers = await _supplierService.GetSuppliersAsync();
-                    Supplier = allSuppliers.FirstOrDefault(c => c.Id == bon.PartyId);
+                    Supplier = await _supplierService.GetSupplierByIdAsync(bon.PartyId);
+                    if (Supplier != null && SelectedBon != null)
+                    {
+                        SelectedBon.PartyDebt = Supplier.TotalDebt ?? SelectedBon.PartyDebt;
+                    }
                 }
 
-                // Fetch Transaction Logs
                 var logs = await _transactionService.GetTransactionLogsAsync(bon.Id!, bon.ConvertedTransactionId);
                 TransactionLogs = new ObservableCollection<TransactionLogWithDetails>(logs);
+                NotifyActionFlags();
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Erreur lors du chargement des détails: {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"Erreur lors du chargement des détails : {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsLoading = false;
+            }
+        }
+
+        public async Task RefreshAfterPaymentsChangedAsync()
+        {
+            if (SelectedBon == null) return;
+            var logs = await _transactionService.GetTransactionLogsAsync(SelectedBon.Id!, SelectedBon.ConvertedTransactionId);
+            TransactionLogs = new ObservableCollection<TransactionLogWithDetails>(logs);
+        }
+
+        private void NotifyActionFlags()
+        {
+            OnPropertyChanged(nameof(IsConverted));
+            OnPropertyChanged(nameof(CanConvertOrModify));
+            OnPropertyChanged(nameof(IsExpired));
+            OnPropertyChanged(nameof(CanMarkSent));
+            OnPropertyChanged(nameof(CanMarkConfirmed));
+            OnPropertyChanged(nameof(CanMarkRefusedOrCancelled));
+        }
+
+        [RelayCommand]
+        private void Close() => CloseRequested?.Invoke(this, EventArgs.Empty);
+
+        [RelayCommand]
+        private async Task ChangeStatusAsync(string? newStatus)
+        {
+            if (SelectedBon == null || string.IsNullOrWhiteSpace(newStatus) || IsConverted) return;
+
+            IsLoading = true;
+            try
+            {
+                await _preOrderService.UpdatePreOrderStatusAsync(SelectedBon.Id!, newStatus);
+                SelectedBon.Status = newStatus;
+                Status = newStatus;
+                NotifyActionFlags();
+                var logs = await _transactionService.GetTransactionLogsAsync(SelectedBon.Id!, SelectedBon.ConvertedTransactionId);
+                TransactionLogs = new ObservableCollection<TransactionLogWithDetails>(logs);
+                ReloadRequested?.Invoke(this, EventArgs.Empty);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Impossible de changer le statut : {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             finally
             {
@@ -123,31 +168,35 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void Close()
-        {
-            CloseRequested?.Invoke(this, EventArgs.Empty);
-        }
-
-        [RelayCommand]
         private async Task ConvertToPurchase()
         {
-            if (SelectedBon == null) return;
-            if (Status != "Brouillon")
+            if (SelectedBon == null || IsConverted) return;
+
+            if (_cachedRegisters.Count == 0)
             {
-                MessageBox.Show("Seul un bon de commande au statut Brouillon peut être converti en bon d'achat.", "Attention", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
+                IsLoading = true;
+                try
+                {
+                    var ws = await _preOrderService.GetPreOrdersWorkspaceAsync("bon_commande", "Tous", null, null, null, null, 1, 1);
+                    _cachedRegisters = ws.OpenRegisters;
+                }
+                finally { IsLoading = false; }
             }
 
-            var result = await _preOrderService.ConvertToTransactionAsync(SelectedBon.Id!, _supabaseService.Client.Auth.CurrentUser?.Id!);
-            if (result.Success)
+            var dlgVm = new ConvertPreOrderViewModel(_preOrderService, SelectedBon, Items.ToList(), _cachedProducts, _cachedRegisters);
+            var win = new ConvertPreOrderWindow(dlgVm);
+            if (Application.Current?.MainWindow != null && Application.Current.MainWindow.IsVisible)
+                win.Owner = Application.Current.MainWindow;
+
+            if (win.ShowDialog() == true && win.ConversionResult != null)
             {
-                MessageBox.Show("Bon de commande converti en bon d'achat avec succès.", "Succès", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(
+                    $"Bon de Commande {win.ConversionResult.DocRef} converti en achat {win.ConversionResult.TxDocRef} avec succès.",
+                    "Conversion réussie",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
                 ReloadRequested?.Invoke(this, EventArgs.Empty);
                 Close();
-            }
-            else
-            {
-                MessageBox.Show(result.Message, "Erreur de conversion", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -158,11 +207,10 @@ namespace StoreFlow.Desktop.ViewModels
             try
             {
                 await _pdfGenerationService.GenerateBonDeCommandePdfAsync(SelectedBon, Items.ToList(), Supplier);
-                MessageBox.Show("Le PDF du bon de commande a été généré avec succès.", "Impression", MessageBoxButton.OK, MessageBoxImage.Information);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Erreur lors de la génération du PDF: {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show($"Erreur lors de la génération du PDF : {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
@@ -170,42 +218,69 @@ namespace StoreFlow.Desktop.ViewModels
         private void Edit()
         {
             if (SelectedBon == null) return;
-
-            if (Status != "Brouillon")
+            if (IsConverted)
             {
-                MessageBox.Show("Ce bon de commande ne peut être modifié que s'il est au statut Brouillon. Veuillez utiliser le bouton 'Retour en Brouillon' d'abord.", "Modification Interdite", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("Un bon de commande converti ne peut pas être modifié. Utilisez « Retour en Brouillon » d'abord.", "Modification interdite", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
-
             EditRequested?.Invoke(this, SelectedBon);
         }
 
         [RelayCommand]
         private async Task Delete()
         {
-            if (SelectedBon == null) return;
-            var result = MessageBox.Show("Voulez-vous vraiment supprimer ce bon de commande ?", "Confirmation de suppression", MessageBoxButton.YesNo, MessageBoxImage.Warning);
-            if (result == MessageBoxResult.Yes)
+            if (SelectedBon == null || IsConverted) return;
+            var result = MessageBox.Show($"Voulez-vous vraiment supprimer le bon de commande {SelectedBon.ShortId} ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (result != MessageBoxResult.Yes) return;
+
+            try
             {
-                try
-                {
-                    await _preOrderService.DeletePreOrderAsync(SelectedBon.Id!);
-                    MessageBox.Show("Bon de commande supprimé.", "Succès", MessageBoxButton.OK, MessageBoxImage.Information);
-                    ReloadRequested?.Invoke(this, EventArgs.Empty);
-                    Close();
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Erreur: {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
+                await _preOrderService.DeletePreOrderAsync(SelectedBon.Id!);
+                ReloadRequested?.Invoke(this, EventArgs.Empty);
+                Close();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Erreur : {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
 
         [RelayCommand]
-        private void ViewPurchase()
+        private async Task ViewPurchase()
         {
             if (SelectedBon == null || string.IsNullOrEmpty(SelectedBon.ConvertedTransactionId)) return;
-            MessageBox.Show($"Ouvrir le bon d'achat ID: {SelectedBon.ConvertedTransactionId}", "Information", MessageBoxButton.OK, MessageBoxImage.Information);
+
+            IsLoading = true;
+            try
+            {
+                var tx = await _transactionService.GetTransactionByIdAsync(SelectedBon.ConvertedTransactionId);
+                if (tx == null)
+                {
+                    MessageBox.Show("Bon d'achat lié introuvable.", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+                    return;
+                }
+
+                var detailsVm = new TransactionDetailsViewModel(tx);
+                var win = new TransactionDetailsWindow { DataContext = detailsVm };
+                detailsVm.CloseRequested += (_, _) => win.Close();
+                detailsVm.ReloadRequested += (_, _) =>
+                {
+                    ReloadRequested?.Invoke(this, EventArgs.Empty);
+                };
+
+                if (Application.Current?.MainWindow != null && Application.Current.MainWindow.IsVisible)
+                    win.Owner = Application.Current.MainWindow;
+
+                win.ShowDialog();
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show($"Erreur lors de l'ouverture du bon d'achat : {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsLoading = false;
+            }
         }
 
         [RelayCommand]
@@ -219,35 +294,34 @@ namespace StoreFlow.Desktop.ViewModels
                 var transaction = await _transactionService.GetTransactionByIdAsync(SelectedBon.ConvertedTransactionId);
                 if (transaction != null && transaction.AmountPaid > 0)
                 {
-                    MessageBox.Show($"Cet achat a déjà reçu un paiement de {transaction.AmountPaid} DA.\n\nVous devez d'abord annuler ces paiements avant de pouvoir retourner ce bon en brouillon.", "Paiement existant", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    MessageBox.Show(
+                        $"Cet achat a déjà reçu un paiement de {transaction.AmountPaid:N2} DA.\n\nAnnulez d'abord les paiements avant de retourner ce bon de commande en brouillon.",
+                        "Paiement existant", MessageBoxButton.OK, MessageBoxImage.Warning);
                     OpenPaymentsRequested?.Invoke(this, SelectedBon.ConvertedTransactionId);
                     return;
                 }
 
-                // If no payment, show a simple confirmation
                 var dialogResult = MessageBox.Show(
-                    "Êtes-vous sûr de vouloir retourner ce bon de commande en brouillon ? Cette action annulera la transaction et restaurera les stocks.", 
-                    "Confirmation de retour", 
-                    MessageBoxButton.YesNo, 
+                    "Êtes-vous sûr de vouloir retourner ce bon de commande en brouillon ?\nCela annulera le bon d'achat généré et retirera les lots FIFO non consommés.",
+                    "Confirmation de retour en brouillon",
+                    MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);
-                    
-                if (dialogResult == MessageBoxResult.Yes)
+
+                if (dialogResult != MessageBoxResult.Yes) return;
+
+                var userId = _supabaseService.Client.Auth.CurrentUser?.Id;
+                if (string.IsNullOrEmpty(userId)) return;
+
+                var result = await _transactionService.ExecuteRetourEnBrouillonAsync(SelectedBon.Id!, userId, "Retour en brouillon depuis Bon de Commande");
+                if (result.Success)
                 {
-                    var userId = _supabaseService.Client.Auth.CurrentUser?.Id;
-                    if (string.IsNullOrEmpty(userId)) return;
-
-                    var result = await _transactionService.ExecuteRetourEnBrouillonAsync(SelectedBon.Id!, userId, "Non spécifié");
-
-                    if (result.Success)
-                    {
-                        MessageBox.Show(result.Message, "Succès", MessageBoxButton.OK, MessageBoxImage.Information);
-                        ReloadRequested?.Invoke(this, EventArgs.Empty);
-                        Close();
-                    }
-                    else
-                    {
-                        MessageBox.Show(result.Message, "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
-                    }
+                    MessageBox.Show(result.Message, "Succès", MessageBoxButton.OK, MessageBoxImage.Information);
+                    ReloadRequested?.Invoke(this, EventArgs.Empty);
+                    Close();
+                }
+                else
+                {
+                    MessageBox.Show(result.Message, "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
             }
             finally
@@ -256,7 +330,6 @@ namespace StoreFlow.Desktop.ViewModels
             }
         }
 
-        // --- PE Commands ---
         [RelayCommand]
         private async Task OpenExclusivePayment()
         {
@@ -272,10 +345,16 @@ namespace StoreFlow.Desktop.ViewModels
                     return;
                 }
 
-                RemainingBalance = _targetPETransaction.TotalAmount - _targetPETransaction.AmountPaid;
-                PEAmount = 0;
+                RemainingBalance = Math.Round(_targetPETransaction.TotalAmount - _targetPETransaction.AmountPaid, 2);
+                PEAmount = 0m;
                 PEPaymentMethod = "Espèces";
-                
+
+                var regs = (_cachedRegisters != null && _cachedRegisters.Count > 0)
+                    ? _cachedRegisters.Where(r => !r.IsClosed).ToList()
+                    : await _cashRegisterService.GetOpenRegisterOptionsAsync();
+                OpenPERegisters = new ObservableCollection<ExpenseRegisterOptionDto>(regs);
+                SelectedPERegister = regs.FirstOrDefault();
+
                 IsPEOverlayVisible = true;
             }
             finally
@@ -285,10 +364,7 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void CancelExclusivePayment()
-        {
-            IsPEOverlayVisible = false;
-        }
+        private void CancelExclusivePayment() => IsPEOverlayVisible = false;
 
         [RelayCommand(CanExecute = nameof(CanConfirmPE))]
         private async Task ConfirmExclusivePayment()
@@ -297,7 +373,6 @@ namespace StoreFlow.Desktop.ViewModels
 
             IsPEOverlayVisible = false;
             IsLoading = true;
-
             try
             {
                 var userId = _supabaseService.Client.Auth.CurrentUser?.Id;
@@ -307,15 +382,15 @@ namespace StoreFlow.Desktop.ViewModels
                     _targetPETransaction.Id.ToString(),
                     PEAmount,
                     PEPaymentMethod,
-                    "Non spécifié",
-                    userId
-                );
+                    "Paiement exclusif Bon de Commande",
+                    userId,
+                    IsCashPEMethod ? SelectedPERegister?.Id : null);
 
                 if (result.Success)
                 {
                     MessageBox.Show(result.Message, "Succès", MessageBoxButton.OK, MessageBoxImage.Information);
                     ReloadRequested?.Invoke(this, EventArgs.Empty);
-                    Close(); 
+                    Close();
                 }
                 else
                 {
@@ -328,13 +403,7 @@ namespace StoreFlow.Desktop.ViewModels
             }
         }
 
-        private bool CanConfirmPE()
-        {
-            if (PEAmount <= 0) return false;
-            if (PEAmount > RemainingBalance) return false;
-            return true;
-        }
-
+        private bool CanConfirmPE() => PEAmount > 0m && PEAmount <= RemainingBalance;
         partial void OnPEAmountChanged(decimal value) => ConfirmExclusivePaymentCommand.NotifyCanExecuteChanged();
     }
 }

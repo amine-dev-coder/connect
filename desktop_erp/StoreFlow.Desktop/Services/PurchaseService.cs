@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using StoreFlow.Desktop.Models;
 
 namespace StoreFlow.Desktop.Services
@@ -15,6 +17,154 @@ namespace StoreFlow.Desktop.Services
             _supabaseService = supabaseService;
         }
 
+        public async Task<PurchaseBootstrapResult> GetPurchaseBootstrapAsync(CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var response = await _supabaseService.Client.Rpc("get_purchase_bootstrap", new Dictionary<string, object?>());
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = new PurchaseBootstrapResult();
+            if (response == null || string.IsNullOrWhiteSpace(response.Content))
+                return result;
+
+            var root = JObject.Parse(response.Content);
+
+            if (root["suppliers"] is JArray supArr)
+            {
+                foreach (var s in supArr.OfType<JObject>())
+                {
+                    result.Suppliers.Add(new Profile
+                    {
+                        Id = s.Value<string?>("id") ?? string.Empty,
+                        Name = s.Value<string?>("name"),
+                        Phone = s.Value<string?>("phone"),
+                        Email = s.Value<string?>("email"),
+                        Address = s.Value<string?>("address"),
+                        WilayaId = s.Value<int?>("wilaya_id"),
+                        CommuneId = s.Value<int?>("commune_id"),
+                        WilayaName = s.Value<string?>("wilaya_name") ?? string.Empty,
+                        TotalDebt = s.Value<decimal?>("total_debt") ?? 0m,
+                        ContactName = s.Value<string?>("contact_name"),
+                        RC = s.Value<string?>("rc"),
+                        NIF = s.Value<string?>("nif"),
+                        Role = "supplier"
+                    });
+                }
+            }
+
+            if (root["products"] is JArray prodArr)
+            {
+                foreach (var row in prodArr.OfType<JObject>())
+                {
+                    if (!Guid.TryParse(row.Value<string?>("id"), out var pid))
+                        continue;
+
+                    var p = new Product
+                    {
+                        Id = pid,
+                        Name = row.Value<string?>("name") ?? string.Empty,
+                        Reference = row.Value<string?>("reference"),
+                        Barcode = row.Value<string?>("barcode"),
+                        Brand = row.Value<string?>("brand"),
+                        CategoryId = row.Value<int?>("category_id"),
+                        CategoryName = row.Value<string?>("category_name") ?? "-",
+                        PiecesPerCarton = row.Value<int?>("pieces_per_carton") ?? 1,
+                        BuyingPrice = row.Value<decimal?>("buying_price") ?? 0m,
+                        PricePerUnit = row.Value<decimal?>("price_per_unit") ?? 0m,
+                        PricePerCarton = row.Value<decimal?>("price_per_carton") ?? 0m,
+                        StockActuel = row.Value<int?>("stock_actuel") ?? 0,
+                        StockMinimum = row.Value<int?>("stock_minimum") ?? 10,
+                        IsActive = row.Value<bool?>("is_active") ?? true,
+                        FifoAvgCost = row.Value<decimal?>("fifo_avg_cost") ?? (row.Value<decimal?>("buying_price") ?? 0m)
+                    };
+
+                    ProductService.ApplyComputedUiFields(p);
+                    result.Products.Add(p);
+                }
+            }
+
+            if (root["open_registers"] is JArray regArr)
+            {
+                foreach (var r in regArr.OfType<JObject>())
+                {
+                    if (!Guid.TryParse(r.Value<string?>("id"), out var rid))
+                        continue;
+
+                    result.OpenRegisters.Add(new ExpenseRegisterOptionDto
+                    {
+                        Id = rid,
+                        Type = r.Value<string?>("type") ?? "driver",
+                        DriverId = Guid.TryParse(r.Value<string?>("driver_id"), out var did) ? did : null,
+                        DriverName = r.Value<string?>("driver_name") ?? string.Empty,
+                        ShortLabel = r.Value<string?>("short_label") ?? "Caisse",
+                        CurrentBalance = r.Value<decimal?>("current_balance") ?? 0m,
+                        IsClosed = false,
+                        Date = r.Value<DateTime?>("date")
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        public async Task<PurchaseTransactionResult> ProcessPurchaseAsync(
+            Guid supplierId,
+            List<PurchaseLineRequest> items,
+            decimal discount,
+            decimal amountPaid,
+            string paymentMethod,
+            string? notes,
+            Guid? registerId,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var payloadItems = items.Select(i => new Dictionary<string, object>
+            {
+                { "product_id", i.ProductId },
+                { "quantity", i.Quantity },
+                { "unit_price", Math.Round(i.UnitPrice, 2) },
+                { "discount_percent", Math.Round(Math.Clamp(i.DiscountPercent, 0m, 100m), 2) },
+                { "update_selling_prices", i.UpdateSellingPrices },
+                { "retail_price", Math.Round(Math.Max(0m, i.RetailPrice), 2) },
+                { "wholesale_price", Math.Round(Math.Max(0m, i.WholesalePrice), 2) }
+            }).ToList();
+
+            var parameters = new Dictionary<string, object?>
+            {
+                { "p_supplier_id", supplierId },
+                { "p_items", payloadItems },
+                { "p_discount", Math.Round(Math.Max(0m, discount), 2) },
+                { "p_amount_paid", Math.Round(Math.Max(0m, amountPaid), 2) },
+                { "p_payment_method", string.IsNullOrWhiteSpace(paymentMethod) ? "Espèces" : paymentMethod },
+                { "p_notes", string.IsNullOrWhiteSpace(notes) ? null : notes.Trim() },
+                { "p_register_id", registerId },
+                { "p_source", "desktop_purchase" }
+            };
+
+            var response = await _supabaseService.Client.Rpc("process_purchase_transaction", parameters);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (response == null || string.IsNullOrWhiteSpace(response.Content))
+                throw new Exception("Réponse vide du serveur lors de l'enregistrement de l'achat.");
+
+            var obj = JObject.Parse(response.Content);
+            return new PurchaseTransactionResult
+            {
+                Success = obj.Value<bool?>("success") ?? false,
+                TransactionId = Guid.TryParse(obj.Value<string?>("transaction_id"), out var tid) ? tid : Guid.Empty,
+                DocRef = obj.Value<string?>("doc_ref") ?? string.Empty,
+                Subtotal = obj.Value<decimal?>("subtotal") ?? 0m,
+                Discount = obj.Value<decimal?>("discount") ?? 0m,
+                TotalAmount = obj.Value<decimal?>("total_amount") ?? 0m,
+                AmountPaid = obj.Value<decimal?>("amount_paid") ?? 0m,
+                DebtBefore = obj.Value<decimal?>("debt_before") ?? 0m,
+                DebtAfter = obj.Value<decimal?>("debt_after") ?? 0m,
+                ItemsCount = obj.Value<int?>("items_count") ?? items.Count
+            };
+        }
+
         public async Task<string> CreatePurchaseAsync(
             Profile supplier,
             decimal totalAmount,
@@ -23,101 +173,34 @@ namespace StoreFlow.Desktop.Services
             List<TransactionItem> items,
             string notes,
             decimal discount,
-            List<ProductPriceUpdate> priceUpdates = null)
+            List<ProductPriceUpdate>? priceUpdates = null)
         {
-            var userId = _supabaseService.Client.Auth.CurrentUser?.Id;
-            var transactionId = Guid.NewGuid().ToString();
-            var createdAt = DateTime.UtcNow; // UTC for database
+            if (supplier == null || !Guid.TryParse(supplier.Id, out var sid))
+                throw new ArgumentException("Fournisseur invalide.");
 
-            // 1. Calculate debt before and after
-            decimal debtBefore = supplier.TotalDebt ?? 0;
-            // Debt increases when we buy on credit. 
-            // The total invoice amount increases debt, the amount paid reduces the addition.
-            // So New Debt = Old Debt + (TotalAmount - AmountPaid)
-            decimal debtAfter = debtBefore + (totalAmount - amountPaid);
+            var updateMap = priceUpdates?.ToDictionary(u => u.ProductId) ?? new Dictionary<Guid, ProductPriceUpdate>();
 
-            // 2. Create the Transaction (Purchase Header)
-            var transaction = new Transaction
-            {
-                Id = transactionId,
-                Category = "purchase",
-                PartyId = supplier.Id,
-                PartyType = "supplier",
-                TotalAmount = totalAmount,
-                AmountPaid = amountPaid,
-                DebtBefore = debtBefore,
-                DebtAfter = debtAfter,
-                CreatedBy = userId,
-                DriverId = userId, // StoreFlow convention
-                Notes = notes,
-                PaymentMethod = paymentMethod,
-                CreatedAt = createdAt,
-                Source = "desktop_purchase",
-                Discount = discount
-            };
-
-            // Insert Transaction. The backend trigger `trg_transactions_debt_update` will automatically
-            // update the supplier's TotalDebt in the profiles table.
-            var txResponse = await _supabaseService.Client.From<Transaction>().Insert(transaction);
-            
-            // CRITICAL VALIDATION: Ensure the transaction was fully accepted by Supabase and returned.
-            // If the user's session expired or they lack RLS permissions, PostgREST will silently return an empty array []
-            if (txResponse.Models == null || txResponse.Models.Count == 0)
-            {
-                throw new Exception(
-                    "Échec critique : La base de données a rejeté la transaction principale.\n\n" +
-                    "Causes possibles :\n" +
-                    "1. Votre session est expirée (veuillez vous reconnecter).\n" +
-                    "2. Vous n'avez pas les permissions nécessaires (Droits RLS bloqués).\n" +
-                    "Opération annulée pour garantir l'intégrité des données."
-                );
-            }
-
-            // 3. Insert Transaction Items
-            // This triggers `trg_fifo_purchase_insert_action` to create `inventory_batches`.
-            var insertedTransaction = txResponse.Models.FirstOrDefault();
+            var reqItems = new List<PurchaseLineRequest>();
             foreach (var item in items)
             {
-                // Fix: Use the ID generated by the database, not the local one.
-                item.TransactionId = insertedTransaction?.Id;
-                item.Id = Guid.NewGuid().ToString();
-            }
+                if (!Guid.TryParse(item.ProductId, out var pid))
+                    continue;
 
-            if (items.Any())
-            {
-                await _supabaseService.Client.From<TransactionItem>().Insert(items);
-            }
-
-            // 4. Update Product Prices
-            if (priceUpdates != null && priceUpdates.Any())
-            {
-                foreach (var update in priceUpdates)
+                bool hasUpdate = updateMap.TryGetValue(pid, out var upd);
+                reqItems.Add(new PurchaseLineRequest
                 {
-                    await _supabaseService.Client.From<Product>()
-                        .Where(p => p.Id == update.ProductId)
-                        .Set(p => p.BuyingPrice, update.PurchasePrice)
-                        .Set(p => p.PricePerUnit, update.RetailPrice)
-                        .Set(p => p.PricePerCarton, update.WholesalePrice)
-                        .Update();
-                }
-            }
-            else
-            {
-                // Fallback for backward compatibility
-                foreach (var item in items)
-                {
-                    if (!string.IsNullOrEmpty(item.ProductId))
-                    {
-                        var productIdGuid = Guid.Parse(item.ProductId);
-                        await _supabaseService.Client.From<Product>()
-                            .Where(p => p.Id == productIdGuid)
-                            .Set(p => p.BuyingPrice, item.UnitPrice)
-                            .Update();
-                    }
-                }
+                    ProductId = pid,
+                    Quantity = item.Quantity,
+                    UnitPrice = item.UnitPrice,
+                    DiscountPercent = item.DiscountPercent,
+                    UpdateSellingPrices = hasUpdate,
+                    RetailPrice = upd?.RetailPrice ?? 0m,
+                    WholesalePrice = upd?.WholesalePrice ?? 0m
+                });
             }
 
-            return transactionId;
+            var result = await ProcessPurchaseAsync(sid, reqItems, discount, amountPaid, paymentMethod, notes, null);
+            return result.TransactionId.ToString();
         }
     }
 }

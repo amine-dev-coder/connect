@@ -8,11 +8,38 @@ import 'product_list_screen.dart';
 import '../widgets/branded_app_bar.dart';
 import '../services/connectivity_service.dart';
 import '../services/persistent_cache_service.dart';
+import '../widgets/cart_total_bar.dart';
+import '../models/product.dart';
+import '../widgets/product_item.dart';
+import 'qr_scanner_screen.dart';
 
 class CategoryScreen extends StatefulWidget {
   final bool isDriverSale;
+  final bool isPreOrder;
+  final String? preOrderType;
+  final String? existingPreOrderId;
+  final DateTime? existingPreOrderValidUntil;
+  final String? initialCustomerId;
+  final String? initialCustomerName;
+  final String? initialCustomerPhone;
+  final double? existingPreOrderDiscount;
+  final String? existingPreOrderNotes;
+  final String? existingPreOrderStatus;
 
-  const CategoryScreen({super.key, this.isDriverSale = false});
+  const CategoryScreen({
+    super.key, 
+    this.isDriverSale = false,
+    this.isPreOrder = false,
+    this.preOrderType,
+    this.existingPreOrderId,
+    this.existingPreOrderValidUntil,
+    this.initialCustomerId,
+    this.initialCustomerName,
+    this.initialCustomerPhone,
+    this.existingPreOrderDiscount,
+    this.existingPreOrderNotes,
+    this.existingPreOrderStatus,
+  });
 
   @override
   State<CategoryScreen> createState() => _CategoryScreenState();
@@ -24,14 +51,26 @@ class _CategoryScreenState extends State<CategoryScreen> {
   final _cacheService = PersistentCacheService();
   final String _cacheKey = 'categories_list';
   List<Category> _categories = [];
+  List<Product> _searchedProducts = [];
   bool _isLoading = true;
+  bool _isSearching = false;
+  bool _searchLoading = false;
   bool _isOffline = false;
   String? _errorMessage;
+  final _searchController = TextEditingController();
+  Timer? _debounce;
 
   @override
   void initState() {
     super.initState();
     _loadFromCacheAndFetch();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _debounce?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadFromCacheAndFetch() async {
@@ -74,12 +113,15 @@ class _CategoryScreenState extends State<CategoryScreen> {
         });
       }
       final data = await _supabase.from('categories').select().order('id');
-      final List<Category> fetchedCategories =
-          (data as List).map((e) => Category.fromJson(e)).toList();
+      final List<Category> fetchedCategories = (data as List)
+          .map((e) => Category.fromJson(e))
+          .toList();
 
       // Save to cache
       await _cacheService.setCache(
-          _cacheKey, fetchedCategories.map((e) => e.toJson()).toList());
+        _cacheKey,
+        fetchedCategories.map((e) => e.toJson()).toList(),
+      );
 
       if (mounted) {
         setState(() {
@@ -106,22 +148,173 @@ class _CategoryScreenState extends State<CategoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: const BrandedAppBar(
-        showBackButton: false,
-        showToggles: false,
-      ),
-      body: RefreshIndicator(
-        onRefresh: _fetchCategories,
-        child: _isLoading && _categories.isEmpty
-            ? const Center(child: CircularProgressIndicator())
-            : _isOffline && _categories.isEmpty
-                ? _buildOfflineUI()
-                : _errorMessage != null && _categories.isEmpty
-                    ? _buildErrorUI()
-                    : _categories.isEmpty
+      appBar: const BrandedAppBar(showBackButton: false, showToggles: false),
+      body: Column(
+        children: [
+          _buildProductSearchUI(),
+          Expanded(
+            child: _isSearching
+                ? _buildSearchResultsUI()
+                : RefreshIndicator(
+                    onRefresh: _fetchCategories,
+                    child: _isLoading && _categories.isEmpty
+                        ? const Center(child: CircularProgressIndicator())
+                        : _isOffline && _categories.isEmpty
+                        ? _buildOfflineUI()
+                        : _errorMessage != null && _categories.isEmpty
+                        ? _buildErrorUI()
+                        : _categories.isEmpty
                         ? _buildEmptyUI()
                         : _buildGridUI(),
+                  ),
+          ),
+          CartTotalBar(
+            isDriverSale: widget.isDriverSale,
+            isPreOrder: widget.isPreOrder,
+            preOrderType: widget.preOrderType,
+            existingPreOrderId: widget.existingPreOrderId,
+            existingPreOrderValidUntil: widget.existingPreOrderValidUntil,
+            initialCustomerId: widget.initialCustomerId,
+            initialCustomerName: widget.initialCustomerName,
+            initialCustomerPhone: widget.initialCustomerPhone,
+            existingPreOrderDiscount: widget.existingPreOrderDiscount,
+            existingPreOrderNotes: widget.existingPreOrderNotes,
+            existingPreOrderStatus: widget.existingPreOrderStatus,
+          ),
+        ],
       ),
+    );
+  }
+
+  Widget _buildProductSearchUI() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _searchController,
+              onChanged: _onSearchChanged,
+              decoration: InputDecoration(
+                hintText: AppLocalizations.of(context)!.searchProductHint,
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () {
+                          _searchController.clear();
+                          _onSearchChanged('');
+                        },
+                      )
+                    : null,
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(15)),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                filled: true,
+                fillColor: Theme.of(
+                  context,
+                ).colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary,
+              borderRadius: BorderRadius.circular(15),
+            ),
+            child: IconButton(
+              icon: const Icon(Icons.qr_code_scanner, color: Colors.white),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => QrScannerScreen(isDriverSale: widget.isDriverSale),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _onSearchChanged(String query) {
+    if (_debounce?.isActive ?? false) _debounce!.cancel();
+    _debounce = Timer(const Duration(milliseconds: 300), () async {
+      if (query.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _isSearching = false;
+            _searchedProducts = [];
+          });
+        }
+        return;
+      }
+
+      if (mounted) {
+        setState(() {
+          _isSearching = true;
+          _searchLoading = true;
+        });
+      }
+
+      try {
+        final response = await _supabase
+            .from('products')
+            .select()
+            .or(
+              'name.ilike.%$query%,brand.ilike.%$query%,reference.ilike.%$query%',
+            )
+            .limit(50);
+
+        if (mounted) {
+          setState(() {
+            _searchedProducts = (response as List)
+                .map((e) => Product.fromJson(e))
+                .toList();
+            _searchLoading = false;
+          });
+        }
+      } catch (e) {
+        debugPrint('Error searching products: $e');
+        if (mounted) {
+          setState(() => _searchLoading = false);
+        }
+      }
+    });
+  }
+
+  Widget _buildSearchResultsUI() {
+    if (_searchLoading && _searchedProducts.isEmpty) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    if (_searchedProducts.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20.0),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.search_off, size: 64, color: Colors.grey),
+              const SizedBox(height: 16),
+              Text(
+                AppLocalizations.of(context)!.noProducts,
+                style: const TextStyle(fontSize: 18, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.only(top: 8, bottom: 20),
+      itemCount: _searchedProducts.length,
+      itemBuilder: (context, index) {
+        return ProductItem(product: _searchedProducts[index]);
+      },
     );
   }
 
@@ -153,8 +346,11 @@ class _CategoryScreenState extends State<CategoryScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.error_outline,
-                size: 60, color: Theme.of(context).colorScheme.error),
+            Icon(
+              Icons.error_outline,
+              size: 60,
+              color: Theme.of(context).colorScheme.error,
+            ),
             const SizedBox(height: 16),
             Text(
               '${AppLocalizations.of(context)!.error}: $_errorMessage',
@@ -203,10 +399,9 @@ class _CategoryScreenState extends State<CategoryScreen> {
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(20),
               side: BorderSide(
-                color: Theme.of(context)
-                    .colorScheme
-                    .outlineVariant
-                    .withOpacity(0.5),
+                color: Theme.of(
+                  context,
+                ).colorScheme.outlineVariant.withValues(alpha: 0.5),
               ),
             ),
             child: InkWell(
@@ -217,6 +412,16 @@ class _CategoryScreenState extends State<CategoryScreen> {
                     builder: (context) => ProductListScreen(
                       categoryId: category.id,
                       isDriverSale: widget.isDriverSale,
+                      isPreOrder: widget.isPreOrder,
+                      preOrderType: widget.preOrderType,
+                      existingPreOrderId: widget.existingPreOrderId,
+                      existingPreOrderValidUntil: widget.existingPreOrderValidUntil,
+                      initialCustomerId: widget.initialCustomerId,
+                      initialCustomerName: widget.initialCustomerName,
+                      initialCustomerPhone: widget.initialCustomerPhone,
+                      existingPreOrderDiscount: widget.existingPreOrderDiscount,
+                      existingPreOrderNotes: widget.existingPreOrderNotes,
+                      existingPreOrderStatus: widget.existingPreOrderStatus,
                     ),
                   ),
                 );
@@ -229,18 +434,26 @@ class _CategoryScreenState extends State<CategoryScreen> {
                           imageUrl: category.imageUrl,
                           fit: BoxFit.cover,
                           placeholder: (context, url) => Container(
-                            color: Theme.of(context).colorScheme.surfaceVariant,
+                            color: Theme.of(context).colorScheme.surfaceContainerHighest,
                             child: const Center(
-                                child: CircularProgressIndicator()),
+                              child: CircularProgressIndicator(),
+                            ),
                           ),
-                          errorWidget: (context, url, error) =>
-                              const Icon(Icons.error),
+                          errorWidget: (context, url, error) => Container(
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.primary.withValues(alpha: 0.05),
+                            child: Icon(
+                              Icons.category_outlined,
+                              color: Theme.of(context).colorScheme.primary,
+                              size: 40,
+                            ),
+                          ),
                         )
                       : Container(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .primary
-                              .withOpacity(0.05),
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.primary.withValues(alpha: 0.05),
                           child: Icon(
                             Icons.category_outlined,
                             color: Theme.of(context).colorScheme.primary,
@@ -254,7 +467,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                         end: Alignment.bottomCenter,
                         colors: [
                           Colors.transparent,
-                          Colors.black.withOpacity(0.7),
+                          Colors.black.withValues(alpha: 0.7),
                         ],
                       ),
                     ),

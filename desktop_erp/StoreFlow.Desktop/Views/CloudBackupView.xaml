@@ -1,0 +1,382 @@
+<UserControl x:Class="StoreFlow.Desktop.Views.CloudBackupView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             d:DesignHeight="820" d:DesignWidth="1280"
+             Background="#F8FAFC">
+
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+
+        <Style x:Key="OutlineBtn" TargetType="Button">
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="Foreground" Value="#334155"/>
+            <Setter Property="BorderBrush" Value="#CBD5E1"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="13,7"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F1F5F9"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="PrimaryBtn" TargetType="Button">
+            <Setter Property="Background" Value="#1D4ED8"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="15,8"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1E40AF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="DangerBtn" TargetType="Button">
+            <Setter Property="Background" Value="#DC2626"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="15,8"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#B91C1C"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <Grid Margin="22,18">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <!-- ROW 0: Header -->
+            <Grid Grid.Row="0" Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Sauvegardes &amp; Restauration Cloud" FontSize="22" FontWeight="Bold" Foreground="#0F172A"/>
+                        <Border Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="6" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="Admin Uniquement" FontSize="11" FontWeight="Bold" Foreground="#4338CA"/>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="Dépôt Google Drive chiffré (AES-256) • Orchestration sécurisée via Edge Function &amp; GitHub Actions"
+                               FontSize="12.5" Foreground="#64748B" Margin="0,3,0,0"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                            Visibility="{Binding IsAuthorizedAdmin, Converter={StaticResource BoolToVis}}">
+                    <Button Content="↻ Actualiser" Command="{Binding RefreshAllCommand}" Style="{StaticResource OutlineBtn}" Margin="0,0,8,0"/>
+                    <Button Content="☁️ Créer une sauvegarde maintenant" Command="{Binding CreateBackupNowCommand}" Style="{StaticResource PrimaryBtn}"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- ROW 1: Error & Status Banners -->
+            <StackPanel Grid.Row="1">
+                <Border Margin="0,0,0,10" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="8" Padding="12,9">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Visible"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ErrorMessage}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                <DataTrigger Binding="{Binding ErrorMessage}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding ErrorMessage}" Foreground="#B91C1C" FontWeight="SemiBold" FontSize="12.5" TextWrapping="Wrap"/>
+                </Border>
+
+                <Border Margin="0,0,0,10" Background="#ECFDF5" BorderBrush="#A7F3D0" BorderThickness="1" CornerRadius="8" Padding="12,9">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Visible"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding StatusMessage}" Value=""><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                <DataTrigger Binding="{Binding StatusMessage}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding StatusMessage}" Foreground="#047857" FontWeight="SemiBold" FontSize="12.5" TextWrapping="Wrap"/>
+                </Border>
+            </StackPanel>
+
+            <!-- ROW 2: 4-KPI Summary Strip -->
+            <Grid Grid.Row="2" Margin="0,0,0,14" Visibility="{Binding IsAuthorizedAdmin, Converter={StaticResource BoolToVis}}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="12"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="SAUVEGARDES DRIVE" FontSize="10.5" FontWeight="Bold" Foreground="#64748B"/>
+                        <TextBlock Text="{Binding TotalBackupsCount}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" Margin="0,4,0,2"/>
+                        <TextBlock Text="{Binding DriveFolderName, StringFormat='Dossier : {0}'}" FontSize="11.5" Foreground="#475569" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="DERNIÈRE SAUVEGARDE" FontSize="10.5" FontWeight="Bold" Foreground="#64748B"/>
+                        <TextBlock Text="{Binding LatestBackupDateDisplay}" FontSize="16" FontWeight="Bold" Foreground="#1D4ED8" Margin="0,6,0,2"/>
+                        <TextBlock Text="{Binding LatestBackupNameDisplay}" FontSize="11" Foreground="#475569" TextTrimming="CharacterEllipsis" ToolTip="{Binding LatestBackupNameDisplay}"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="4" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="PRÉ-RESTAURATIONS" FontSize="10.5" FontWeight="Bold" Foreground="#64748B"/>
+                        <TextBlock Text="{Binding PreRestoreCount}" FontSize="22" FontWeight="Bold" Foreground="#B45309" Margin="0,4,0,2"/>
+                        <TextBlock Text="Instantanés de sécurité automatiques" FontSize="11.5" Foreground="#475569"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="6" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                    <StackPanel>
+                        <TextBlock Text="STATUT DES OPÉRATIONS" FontSize="10.5" FontWeight="Bold" Foreground="#64748B"/>
+                        <TextBlock Text="{Binding ActiveJobSummary}" FontSize="16" FontWeight="Bold" Foreground="#059669" Margin="0,6,0,2" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="Actualisation auto toutes les 4 s si active" FontSize="11" Foreground="#64748B"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- ROW 3: Split Workspace (Drive Backups List + Job History) -->
+            <Grid Grid.Row="3" Visibility="{Binding IsAuthorizedAdmin, Converter={StaticResource BoolToVis}}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="1.35*"/>
+                    <RowDefinition Height="12"/>
+                    <RowDefinition Height="0.95*"/>
+                </Grid.RowDefinitions>
+
+                <!-- Top Card: Available Google Drive Backups -->
+                <Border Grid.Row="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,10">
+                            <TextBlock Text="Points de Restauration Disponibles (Google Drive)" FontSize="14.5" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                            <TextBlock Text="Fichiers chiffrés .sql.gz.enc triés du plus récent au plus ancien" FontSize="11.5" Foreground="#64748B" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+
+                        <DataGrid Grid.Row="1" ItemsSource="{Binding Backups}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  CanUserAddRows="False" SelectionMode="Single" HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F1F5F9"
+                                  BorderThickness="0" Background="White" RowHeight="44" ColumnHeaderHeight="36">
+                            <DataGrid.Columns>
+                                <DataGridTemplateColumn Header="FICHIER DE SAUVEGARDE" Width="2.1*">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel VerticalAlignment="Center" Margin="4,0">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="12.5" Foreground="#0F172A" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+
+                                <DataGridTemplateColumn Header="TYPE" Width="185">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding TypeBadgeBg}" BorderBrush="{Binding TypeBadgeBorder}" BorderThickness="1"
+                                                    CornerRadius="6" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding TypeBadgeText}" FontSize="11" FontWeight="SemiBold" Foreground="{Binding TypeBadgeFg}"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+
+                                <DataGridTextColumn Header="DATE &amp; HEURE (ALGER)" Binding="{Binding DisplayDateTime}" Width="155"/>
+                                <DataGridTextColumn Header="TAILLE" Binding="{Binding DisplaySize}" Width="95"/>
+
+                                <DataGridTemplateColumn Header="ACTION" Width="130">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="↺ Restaurer"
+                                                    Command="{Binding DataContext.OpenRestoreModalCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding}"
+                                                    Background="#FEF2F2" Foreground="#DC2626" BorderBrush="#FECACA" BorderThickness="1"
+                                                    Padding="10,5" FontSize="11.5" FontWeight="Bold" Cursor="Hand" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                                <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
+                                            </Button>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                            </DataGrid.Columns>
+                        </DataGrid>
+
+                        <TextBlock Grid.Row="1" Text="Aucune sauvegarde chiffrée trouvée dans Google Drive."
+                                   Visibility="{Binding HasNoBackups, Converter={StaticResource BoolToVis}}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13.5" Foreground="#64748B"/>
+                    </Grid>
+                </Border>
+
+                <!-- Bottom Card: Job History (public.backup_jobs) -->
+                <Border Grid.Row="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="14,12">
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0" Text="Journal des Opérations (Sauvegardes &amp; Restaurations)" FontSize="14" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,8"/>
+
+                        <DataGrid Grid.Row="1" ItemsSource="{Binding Jobs}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  CanUserAddRows="False" SelectionMode="Single" HeadersVisibility="Column"
+                                  GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#F1F5F9"
+                                  BorderThickness="0" Background="White" RowHeight="38" ColumnHeaderHeight="34">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="OPÉRATION" Binding="{Binding ActionLabel}" Width="105"/>
+                                <DataGridTextColumn Header="FICHIER CIBLE" Binding="{Binding BackupFilename}" Width="1.5*"/>
+                                <DataGridTemplateColumn Header="STATUT" Width="125">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{Binding StatusBg}" BorderBrush="{Binding StatusBorder}" BorderThickness="1"
+                                                    CornerRadius="6" Padding="8,2" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding StatusLabel}" FontSize="11" FontWeight="Bold" Foreground="{Binding StatusFg}"/>
+                                            </Border>
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
+                                <DataGridTextColumn Header="DEMANDÉ PAR" Binding="{Binding RequestedByName}" Width="125"/>
+                                <DataGridTextColumn Header="CRÉÉ LE" Binding="{Binding DisplayCreatedAt}" Width="135"/>
+                                <DataGridTextColumn Header="FIN / DÉTAILS" Binding="{Binding DisplayDetails}" Width="1.6*"/>
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- Safe Restore Confirmation Modal -->
+        <Border Background="#990F172A" Panel.ZIndex="100" Visibility="{Binding IsRestoreModalVisible, Converter={StaticResource BoolToVis}}">
+            <Border Background="White" Width="560" CornerRadius="12" Padding="24" BorderBrush="#E2E8F0" BorderThickness="1"
+                    VerticalAlignment="Center" HorizontalAlignment="Center">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="⚠️ Confirmer la Restauration Complète" FontSize="18" FontWeight="Bold" Foreground="#B91C1C"/>
+                    </StackPanel>
+
+                    <Border Background="#F8FAFC" BorderBrush="#CBD5E1" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="Point de restauration sélectionné :" FontSize="11" FontWeight="Bold" Foreground="#64748B"/>
+                            <TextBlock Text="{Binding SelectedBackupForRestore.Name}" FontSize="13.5" FontWeight="Bold" Foreground="#0F172A" Margin="0,2,0,2" TextWrapping="Wrap"/>
+                            <TextBlock FontSize="12" Foreground="#475569">
+                                <Run Text="Date : "/>
+                                <Run Text="{Binding SelectedBackupForRestore.DisplayDateTime, Mode=OneWay}"/>
+                                <Run Text="  •  Taille : "/>
+                                <Run Text="{Binding SelectedBackupForRestore.DisplaySize, Mode=OneWay}"/>
+                            </TextBlock>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Mobile Offline Sync Warning -->
+                    <Border Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="1. Synchronisation Mobile (SyncService) Requise" FontSize="12.5" FontWeight="Bold" Foreground="#991B1B"/>
+                            <TextBlock Text="Vérifiez impérativement que tous les livreurs ont synchronisé leur file locale (SyncService) avant la restauration. Toute vente ou encaissement mobile non synchronisé ou postérieur à cette sauvegarde sera écrasé ou désynchronisé."
+                                       FontSize="11.5" Foreground="#B91C1C" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Pre-Restore Safety Snapshot Info -->
+                    <Border Background="#FFFBEB" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="2. Instantané de Sécurité Automatique (pre_restore_)" FontSize="12.5" FontWeight="Bold" Foreground="#92400E"/>
+                            <TextBlock Text="Avant d'appliquer ce fichier, un instantané chiffré 'pre_restore_...' de la base actuelle sera automatiquement créé et envoyé vers Google Drive."
+                                       FontSize="11.5" Foreground="#B45309" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock Text="Tapez exactement « RESTAURER » ci-dessous pour activer la restauration :" FontSize="12.5" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,6"/>
+                    <TextBox Text="{Binding RestoreConfirmationText, UpdateSourceTrigger=PropertyChanged}"
+                             Height="38" FontSize="14" FontWeight="Bold" Padding="10,0" VerticalContentAlignment="Center"
+                             BorderBrush="#CBD5E1" BorderThickness="1" Margin="0,0,0,16">
+                        <TextBox.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></TextBox.Resources>
+                    </TextBox>
+
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="12"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column="0" Content="Annuler" Command="{Binding CancelRestoreModalCommand}" Style="{StaticResource OutlineBtn}" Height="38"/>
+                        <Button Grid.Column="2" Content="✓ Lancer la Restauration" Command="{Binding ConfirmRestoreCommand}" Style="{StaticResource DangerBtn}" Height="38"/>
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </Border>
+
+        <!-- Loading Overlay -->
+        <Border Background="#44FFFFFF" Panel.ZIndex="90" Visibility="{Binding IsLoading, Converter={StaticResource BoolToVis}}">
+            <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="20,14"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Text="⏳ Communication sécurisée avec Google Drive / Supabase..." FontSize="13.5" FontWeight="SemiBold" Foreground="#1E293B"/>
+            </Border>
+        </Border>
+    </Grid>
+</UserControl>

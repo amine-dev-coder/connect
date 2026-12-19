@@ -2,17 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:provider/provider.dart';
 import 'package:connect/l10n/app_localizations.dart';
 import 'package:connect/widgets/branded_app_bar.dart';
-import 'package:connect/providers/theme_provider.dart';
 import 'register_screen.dart';
-import 'dashboard_screen.dart';
-import 'driver_dashboard_screen.dart';
-import 'admin_dashboard_screen.dart';
-import 'category_screen.dart';
 import '../services/auth_service.dart';
-import '../utils/constants.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -97,26 +90,8 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handlePostLogin() async {
-    final role = await AuthService().getUserRole();
-
-    if (mounted) {
-      Widget targetScreen;
-      switch (role) {
-        case AppConstants.roleAdmin:
-          targetScreen = const AdminDashboardScreen();
-          break;
-        case AppConstants.roleDriver:
-          targetScreen = const DriverDashboardScreen();
-          break;
-        default:
-          targetScreen = const DashboardScreen();
-      }
-
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => targetScreen),
-      );
-    }
+    // AuthWrapper handles routing automatically based on the auth state and role stream.
+    // No need to push replacement screens here, which would destroy AuthWrapper.
   }
 
   Future<void> _signIn() async {
@@ -142,30 +117,6 @@ class _LoginScreenState extends State<LoginScreen> {
           SnackBar(content: Text(e.toString())),
         );
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  Future<void> _signUp() async {
-    setState(() => _isLoading = true);
-    try {
-      await AuthService().signUp(
-        _emailController.text.trim(),
-        _passwordController.text.trim(),
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.of(context)!.signupSuccess)),
-      );
-    } on AuthException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.message)));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/cash_register_service.dart';
+import '../services/expense_category_service.dart';
+import '../models/expense_category.dart';
 import '../l10n/app_localizations.dart';
 import '../utils/formatters.dart';
 import 'cash_counting_screen.dart';
+import 'sync_status_screen.dart';
+import 'transfer_cash_screen.dart';
+import 'transfer_on_close_screen.dart';
 
 class CashRegisterScreen extends StatefulWidget {
   const CashRegisterScreen({super.key});
@@ -12,73 +17,265 @@ class CashRegisterScreen extends StatefulWidget {
   State<CashRegisterScreen> createState() => _CashRegisterScreenState();
 }
 
-class _CashRegisterScreenState extends State<CashRegisterScreen> {
+class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBindingObserver {
   final _cashService = CashRegisterService();
   CashRegisterData? _register;
   bool _isLoading = true;
-  final _today = DateTime.now();
+  String? _error;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadRegister();
   }
 
-  Future<void> _loadRegister() async {
-    setState(() => _isLoading = true);
-    final data = await _cashService.getRegisterForDate(_today);
-    if (mounted) {
-      setState(() {
-        _register = data;
-        _isLoading = false;
-      });
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // Force refresh the UI state when the app is brought back to the foreground
+      // to resolve the 8-10 hour background stagnation bug.
+      _loadRegister();
     }
   }
 
-  Future<void> _setOpeningBalance() async {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => CashCountingScreen(
-          title: 'Ouverture de la caisse',
-          onConfirm: (total, counts, reason) async {
-            await _cashService.setOpeningBalance(_today, total);
-            if (mounted) {
-              Navigator.pop(context); // Back from counting screen
-              _loadRegister();
-            }
-          },
-        ),
-      ),
-    );
+  Future<void> _loadRegister({int retryCount = 0, bool allowAutoCreate = true}) async {
+    setState(() => _isLoading = true);
+    try {
+      var data = await _cashService.getActiveRegister();
+
+      // Auto-open a fresh register only when allowed and no register was closed today.
+      if (allowAutoCreate && (data == null || (data.isClosed && !data.wasClosedToday))) {
+        await _cashService.createNewRegister();
+        data = await _cashService.getActiveRegister();
+
+        // If it's still null, it means there's a serious visibility issue (likely RLS)
+        if (data == null) {
+          throw Exception(
+            'Cannot see the cashbox. Check your phone date or RLS permissions.',
+          );
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _register = data;
+          _isLoading = false;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading register: $e');
+      
+      // Auto-retry logic for network interface handover (e.g., switching from 4G to Office Wi-Fi)
+      final errorStr = e.toString();
+      if (retryCount < 1 && (errorStr.contains('SocketException') || errorStr.contains('ClientException') || errorStr.contains('HandshakeException'))) {
+        debugPrint('Network exception detected during load. Retrying in 2 seconds to allow network stack to stabilize...');
+        await Future.delayed(const Duration(seconds: 2));
+        if (mounted) {
+          return _loadRegister(retryCount: retryCount + 1);
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _error = errorStr.replaceAll('Exception: ', '');
+          _isLoading = false;
+        });
+      }
+    }
   }
 
   Future<void> _addExpense() async {
-    if (_register == null) return;
+    if (_register == null || _register!.isClosed) return;
+    final l10n = AppLocalizations.of(context)!;
+    final titleController = TextEditingController();
+    final amountController = TextEditingController();
+    
+    // Fetch categories
+    final categoryService = ExpenseCategoryService();
+    final Future<List<ExpenseCategory>> categoriesFuture = categoryService.getActiveCategories();
+    String? selectedCategoryId;
+    
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) {
+        return FutureBuilder<List<ExpenseCategory>>(
+          future: categoriesFuture,
+          builder: (context, snapshot) {
+            return StatefulBuilder(
+              builder: (context, setState) {
+                return AlertDialog(
+                  title: Text(l10n.addExpense),
+                  content: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (snapshot.connectionState == ConnectionState.waiting)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 16.0),
+                            child: CircularProgressIndicator(),
+                          )
+                        else if (snapshot.hasError)
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 16.0),
+                            child: Text(
+                              'Erreur lors du chargement des catégories',
+                              style: TextStyle(color: Colors.red),
+                              textAlign: TextAlign.center,
+                            ),
+                          )
+                        else if (snapshot.hasData && snapshot.data!.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12.0),
+                            child: DropdownButtonFormField<String>(
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Catégorie *', // Required
+                                border: OutlineInputBorder(),
+                              ),
+                              initialValue: selectedCategoryId ?? snapshot.data!.first.id,
+                              items: snapshot.data!.map((c) {
+                                return DropdownMenuItem(
+                                  value: c.id,
+                                  child: Text(
+                                    c.name,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                );
+                              }).toList(),
+                              onChanged: (val) {
+                                setState(() {
+                                  selectedCategoryId = val;
+                                });
+                              },
+                            ),
+                          ),
+                        TextField(
+                          controller: titleController,
+                          decoration: const InputDecoration(
+                            labelText: 'Description (optionnel)',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: amountController,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: '${l10n.amountDzd} *', // Required
+                            border: const OutlineInputBorder(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: Text(l10n.cancel),
+                    ),
+                    ElevatedButton(
+                      onPressed: () {
+                        final finalCategoryId = selectedCategoryId ?? (snapshot.hasData && snapshot.data!.isNotEmpty ? snapshot.data!.first.id : null);
+                        
+                        if (finalCategoryId == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Veuillez sélectionner une catégorie')),
+                          );
+                          return;
+                        }
+                        final amount = double.tryParse(amountController.text);
+                        if (amount == null || amount <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Veuillez saisir un montant valide')),
+                          );
+                          return;
+                        }
+                        
+                        if (amount > _register!.expectedBalance) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Solde insuffisant dans la caisse pour effectuer cette dépense.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        
+                        Navigator.pop(context, {
+                          'title': titleController.text.trim(),
+                          'amount': amount,
+                          'categoryId': finalCategoryId,
+                        });
+                      },
+                      child: Text(l10n.add),
+                    ),
+                  ],
+                );
+              }
+            );
+          }
+        );
+      },
+    );
+
+    if (result != null) {
+      try {
+        await _cashService.addTransaction(
+          _register!.id,
+          result['title'],
+          result['amount'],
+          false,
+          'expense',
+          false,
+          null,
+          result['categoryId'],
+        );
+        await _loadRegister();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(l10n.errorAddingExpense(e.toString()))),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _addInflow() async {
+    if (_register == null || _register!.isClosed) return;
+    final l10n = AppLocalizations.of(context)!;
     final titleController = TextEditingController();
     final amountController = TextEditingController();
 
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Add Expense'),
+        title: Text(l10n.addMoney),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             TextField(
               controller: titleController,
-              decoration: const InputDecoration(
-                labelText: 'Expense Name (e.g., Fuel)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.entryReason,
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: amountController,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Amount (DZD)',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: l10n.amountDzd,
+                border: const OutlineInputBorder(),
               ),
             ),
           ],
@@ -86,7 +283,7 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           ElevatedButton(
             onPressed: () {
@@ -98,34 +295,66 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
                 });
               }
             },
-            child: const Text('Add'),
+            child: Text(l10n.add),
           ),
         ],
       ),
     );
 
     if (result != null) {
-      await _cashService.addTransaction(
-          _register!.id, result['title'], result['amount'], false, 'expense');
-      _loadRegister();
+      try {
+        await _cashService.addTransaction(
+          _register!.id,
+          result['title'],
+          result['amount'],
+          true,
+          null, // This maps to type NULL in the DB thanks to forceNullType=true
+          true, // forceNullType: true
+          'money income', // Pass 'money income' as the category
+        );
+        await _loadRegister();
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('${l10n.error}: ${e.toString()}')),
+          );
+        }
+      }
     }
   }
 
   Future<void> _closeRegister() async {
-    if (_register == null) return;
+    if (_register == null || _register!.isClosed) return;
 
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => CashCountingScreen(
-          title: 'Fermeture de la caisse',
+        builder: (countingCtx) => CashCountingScreen(
+          title: AppLocalizations.of(countingCtx)!.closingCashRegister,
           showExpectedBalance: true,
           expectedBalance: _register!.expectedBalance,
+          requireExactMatch: true,
           onConfirm: (total, counts, reason) async {
-            await _cashService.closeRegister(_register!.id, total, reason);
-            if (mounted) {
-              Navigator.pop(context); // Back from counting screen
-              _loadRegister();
+            // Step 2: Mandatory Transfer before actual closure
+            if (!countingCtx.mounted) return;
+            final closeSuccess = await Navigator.push(
+              countingCtx,
+              MaterialPageRoute(
+                builder: (_) => TransferOnCloseScreen(
+                  currentRegister: _register!,
+                  actualBalance: total,
+                  discrepancyReason: reason,
+                ),
+              ),
+            );
+
+            if (closeSuccess == true) {
+              if (countingCtx.mounted) {
+                Navigator.pop(countingCtx); // Back from counting screen
+              }
+              if (mounted) {
+                _loadRegister(allowAutoCreate: false);
+              }
             }
           },
         ),
@@ -133,31 +362,68 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
     );
   }
 
+  Future<void> _navigateToTransfer() async {
+    if (_register == null || _register!.isClosed) return;
+    final result = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => TransferCashScreen(currentRegister: _register!),
+      ),
+    );
+    if (result == true) {
+      _loadRegister();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+
     if (_isLoading) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
 
-    // If opening balance not set, force user to set it
-    if (_register != null &&
-        _register!.openingBalance == 0 &&
-        _register!.transactions.isEmpty) {
+    if (_register == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Cash Register')),
+        appBar: AppBar(title: Text(l10n.cashRegister)),
         body: Center(
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(Icons.account_balance_wallet_outlined,
-                  size: 64, color: Colors.grey),
-              const SizedBox(height: 24),
-              const Text('Start your day',
-                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const Icon(Icons.error_outline, size: 64, color: Colors.red),
               const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: _setOpeningBalance,
-                child: const Text('Set Opening Balance'),
+              Text(
+                'Impossible de charger le coffre.\nFailed to load cashbox.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Colors.grey[700]),
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 32),
+                  child: Text(
+                    _error!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
+              ElevatedButton.icon(
+                onPressed: _loadRegister,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Réessayer / Retry'),
+              ),
+              const SizedBox(height: 12),
+              TextButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const SyncStatusScreen(),
+                  ),
+                ),
+                icon: const Icon(Icons.sync_problem),
+                label: const Text('Vérifier Sync / Check Sync'),
               ),
             ],
           ),
@@ -170,194 +436,333 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Cash Register'),
+        title: Text(l10n.cashRegister),
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
         elevation: 0,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: _loadRegister,
+            tooltip: 'Actualiser / تحديث',
+          ),
+          IconButton(
+            icon: const Icon(Icons.sync_problem),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (context) => const SyncStatusScreen()),
+            ),
+          ),
+        ],
       ),
       backgroundColor: Colors.grey[100],
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            // Header Summary
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                      color: Colors.black.withOpacity(0.05),
+      body: RefreshIndicator(
+        onRefresh: _loadRegister,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            children: [
+              // Header Summary
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.05),
                       blurRadius: 10,
-                      offset: const Offset(0, 4))
-                ],
-              ),
-              child: Column(
-                children: [
-                  Text('Current Balance',
-                      style: TextStyle(color: Colors.grey[600])),
-                  const SizedBox(height: 8),
-                  Text(
-                    formatCurrency(reg.expectedBalance),
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Theme.of(context).primaryColor,
+                      offset: const Offset(0, 4),
                     ),
-                  ),
-                  if (reg.isClosed) ...[
-                    const Divider(height: 32),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Actual Cash:',
-                            style: TextStyle(fontWeight: FontWeight.bold)),
-                        Text(formatCurrency(reg.actualClosingBalance ?? 0),
-                            style:
-                                const TextStyle(fontWeight: FontWeight.bold)),
-                      ],
+                  ],
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      l10n.currentBalance,
+                      style: TextStyle(color: Colors.grey[600]),
                     ),
-                    if (difference != 0) ...[
-                      const SizedBox(height: 8),
+                    const SizedBox(height: 8),
+                    Text(
+                      formatCurrency(reg.expectedBalance),
+                      style: TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.bold,
+                        color: Theme.of(context).primaryColor,
+                      ),
+                    ),
+                    if (reg.isClosed) ...[
+                      const Divider(height: 32),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Difference:',
-                              style: TextStyle(color: Colors.red)),
-                          Text(formatCurrency(difference),
-                              style: const TextStyle(
-                                  color: Colors.red,
-                                  fontWeight: FontWeight.bold)),
+                          Text(
+                            l10n.actualCash,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            formatCurrency(reg.actualClosingBalance ?? 0),
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
                         ],
                       ),
-                      if (reg.discrepancyReason != null) ...[
+                      if (difference != 0) ...[
                         const SizedBox(height: 8),
-                        Text('Reason: ${reg.discrepancyReason}',
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              l10n.difference,
+                              style: const TextStyle(color: Colors.red),
+                            ),
+                            Text(
+                              formatCurrency(difference),
+                              style: const TextStyle(
+                                color: Colors.red,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (reg.discrepancyReason != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            l10n.reasonLabel(reg.discrepancyReason!),
                             style: const TextStyle(
-                                color: Colors.grey, fontSize: 12)),
+                              color: Colors.grey,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
                           color: Colors.red[50],
-                          borderRadius: BorderRadius.circular(8)),
-                      child: const Text('REGISTER CLOSED',
-                          style: TextStyle(
-                              color: Colors.red, fontWeight: FontWeight.bold)),
-                    ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          l10n.registerClosed,
+                          style: const TextStyle(
+                            color: Colors.red,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 16),
+              const SizedBox(height: 16),
 
-            // Breakdown
-            Row(
-              children: [
-                Expanded(
-                  child: _buildMiniCard('Opening', reg.openingBalance,
-                      Colors.blue[50]!, Colors.blue),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildMiniCard(
-                      'In', reg.totalInflows, Colors.green[50]!, Colors.green),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildMiniCard('Out', reg.totalOutflows,
-                      Colors.orange[50]!, Colors.orange),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-
-            // Transactions List
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Transactions',
-                style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey[800]),
-              ),
-            ),
-            const SizedBox(height: 12),
-            ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: reg.transactions.length,
-              itemBuilder: (context, index) {
-                // Show newest first
-                final tx =
-                    reg.transactions[reg.transactions.length - 1 - index];
-                return Card(
-                  elevation: 0,
-                  margin: const EdgeInsets.only(bottom: 8),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      side: BorderSide(color: Colors.grey.shade200)),
-                  child: ListTile(
-                    leading: Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: tx.isInflow
-                            ? Colors.green.withOpacity(0.1)
-                            : Colors.red.withOpacity(0.1),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        _getIconForType(tx.type),
-                        color: tx.isInflow ? Colors.green : Colors.red,
-                        size: 20,
-                      ),
-                    ),
-                    title: Text(tx.title,
-                        style: const TextStyle(fontWeight: FontWeight.bold)),
-                    subtitle: Text(DateFormat('HH:mm').format(tx.timestamp)),
-                    trailing: Text(
-                      '${tx.isInflow ? '+' : '-'} ${formatCurrency(tx.amount)}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: tx.isInflow ? Colors.green : Colors.red,
-                      ),
+              // Breakdown
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildMiniCard(
+                      l10n.inflow,
+                      reg.totalInflows,
+                      Colors.green[50]!,
+                      Colors.green,
                     ),
                   ),
-                );
-              },
-            ),
-            const SizedBox(height: 80), // Space for FAB
-          ],
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _buildMiniCard(
+                      l10n.outflow,
+                      reg.totalOutflows,
+                      Colors.orange[50]!,
+                      Colors.orange,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+
+              // Transactions List
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  l10n.transactions,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.grey[800],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: reg.transactions.length,
+                itemBuilder: (context, index) {
+                  // Show newest first
+                  final tx =
+                      reg.transactions[reg.transactions.length - 1 - index];
+                  return Card(
+                    elevation: 0,
+                    margin: const EdgeInsets.only(bottom: 8),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: BorderSide(color: Colors.grey.shade200),
+                    ),
+                    child: ListTile(
+                      leading: Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: tx.isInflow
+                              ? Colors.green.withValues(alpha: 0.1)
+                              : Colors.red.withValues(alpha: 0.1),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          _getIconForType(tx.type),
+                          color: tx.isInflow ? Colors.green : Colors.red,
+                          size: 20,
+                        ),
+                      ),
+                      title: Text(
+                        tx.title,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(DateFormat('HH:mm').format(tx.timestamp)),
+                      trailing: Text(
+                        '${tx.isInflow ? '+' : '-'} ${formatCurrency(tx.amount)}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: tx.isInflow ? Colors.green : Colors.red,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 80), // Space for FAB
+            ],
+          ),
         ),
       ),
-      floatingActionButton: !reg.isClosed
-          ? FloatingActionButton.extended(
-              onPressed: _addExpense,
-              label: const Text('Add Expense'),
-              icon: const Icon(Icons.add),
-              backgroundColor: Colors.orange,
-            )
-          : null,
+      floatingActionButton: null,
       bottomNavigationBar: !reg.isClosed
           ? SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(16.0),
-                child: ElevatedButton(
-                  onPressed: _closeRegister,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.black,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('CLOSE REGISTER FOR TODAY',
-                      style: TextStyle(fontWeight: FontWeight.bold)),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _addInflow,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              elevation: 2,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.add_circle_outline, size: 24),
+                                const SizedBox(height: 4),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    l10n.addMoney,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _addExpense,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.orange,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              elevation: 2,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.remove_circle_outline, size: 24),
+                                const SizedBox(height: 4),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    l10n.addExpense,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton(
+                            onPressed: _navigateToTransfer,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.blue,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              elevation: 2,
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.swap_horiz, size: 24),
+                                const SizedBox(height: 4),
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    l10n.transferBtn,
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: _closeRegister,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.black,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: Text(
+                          l10n.closeRegisterLong,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             )
@@ -366,7 +771,11 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
   }
 
   Widget _buildMiniCard(
-      String label, double value, Color bgColor, Color textColor) {
+    String label,
+    double value,
+    Color bgColor,
+    Color textColor,
+  ) {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
@@ -376,18 +785,24 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label,
-              style: TextStyle(
-                  fontSize: 12,
-                  color: textColor.withOpacity(0.8),
-                  fontWeight: FontWeight.bold)),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: textColor.withValues(alpha: 0.8),
+              fontWeight: FontWeight.bold,
+            ),
+          ),
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
               value.toStringAsFixed(0),
               style: TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.bold, color: textColor),
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+                color: textColor,
+              ),
             ),
           ),
         ],
@@ -407,6 +822,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> {
         return Icons.local_shipping;
       case 'expense':
         return Icons.money_off;
+      case 'transfer_out':
+        return Icons.arrow_outward;
+      case 'transfer_in':
+        return Icons.arrow_downward;
       default:
         return Icons.attach_money;
     }

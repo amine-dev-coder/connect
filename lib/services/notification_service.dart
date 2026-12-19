@@ -1,14 +1,39 @@
-import 'dart:async';
+import 'dart:io';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/foundation.dart';
+import 'dart:async';
 
 class NotificationService {
-  static final FirebaseMessaging _fcm = FirebaseMessaging.instance;
+  static FirebaseMessaging? get _fcm {
+    if (kIsWeb || Platform.isWindows || Platform.isLinux) return null;
+    try {
+      return FirebaseMessaging.instance;
+    } catch (e) {
+      debugPrint('FirebaseMessaging not available: $e');
+      return null;
+    }
+  }
+
+  static bool _initialized = false;
+
+  static final StreamController<RemoteMessage> _onTapController =
+      StreamController<RemoteMessage>.broadcast();
+  static Stream<RemoteMessage> get onTap => _onTapController.stream;
 
   static Future<void> initialize() async {
+    if (_initialized) return;
+
+    final fcm = _fcm;
+    if (fcm == null) {
+      debugPrint('FCM not supported or Firebase not initialized, skipping initialization');
+      return;
+    }
+
+    _initialized = true;
+
     // Request permissions for iOS
-    NotificationSettings settings = await _fcm.requestPermission(
+    NotificationSettings settings = await fcm.requestPermission(
       alert: true,
       badge: true,
       sound: true,
@@ -28,17 +53,32 @@ class NotificationService {
 
       if (message.notification != null) {
         debugPrint(
-            'Message also contained a notification: ${message.notification}');
+          'Message also contained a notification: ${message.notification}',
+        );
+      }
+    });
+
+    // Handle notification taps when app is in background
+    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+      debugPrint('Notification tapped! (Background)');
+      _onTapController.add(message);
+    });
+
+    // Handle initial message when app is opened from terminated state
+    fcm.getInitialMessage().then((RemoteMessage? message) {
+      if (message != null) {
+        debugPrint('App opened from terminated state via notification');
+        _onTapController.add(message);
       }
     });
 
     // Handle token refresh
-    _fcm.onTokenRefresh.listen((newToken) {
+    fcm.onTokenRefresh.listen((newToken) {
       _updateToken(newToken);
     });
 
     // Get initial token
-    String? token = await _fcm.getToken();
+    String? token = await fcm.getToken();
     if (token != null) {
       await _updateToken(token);
     }
@@ -50,7 +90,8 @@ class NotificationService {
       try {
         await Supabase.instance.client
             .from('profiles')
-            .update({'fcm_token': token}).eq('id', user.id);
+            .update({'fcm_token': token})
+            .eq('id', user.id);
         debugPrint('FCM Token updated successfully');
       } catch (e) {
         debugPrint('Error updating FCM token: $e');
@@ -59,25 +100,31 @@ class NotificationService {
   }
 
   static Future<void> _firebaseMessagingBackgroundHandler(
-      RemoteMessage message) async {
+    RemoteMessage message,
+  ) async {
     debugPrint("Handling a background message: ${message.messageId}");
   }
 
-  /// Sends a push notification to a specific user via a server-side trigger (Edge Function).
+  /// Sends a push notification to a specific user via the 'send_notification' RPC.
   /// This is called by the driver app when an order is accepted.
   static Future<void> sendOrderAcceptedNotification({
-    required String fcmToken,
-    required String deliveryDate,
+    required String customerId,
+    required String orderId,
+    required DateTime deliveryDate,
   }) async {
-    // In a production environment, you would call a Supabase Edge Function:
-    /*
-    await Supabase.instance.client.functions.invoke('send-push-notification', body: {
-      'to': fcmToken,
-      'title': 'Your order has been accepted! 🎉',
-      'body': 'Delivery scheduled for: $deliveryDate',
-    });
-    */
-    debugPrint(
-        'MOCK: Sending FCM to $fcmToken content: Delivery on $deliveryDate');
+    try {
+      await Supabase.instance.client.rpc(
+        'send_notification',
+        params: {
+          'user_id': customerId,
+          'title': 'Order Accepted',
+          'body':
+              'Delivery scheduled for ${deliveryDate.day}/${deliveryDate.month}',
+          'data': {'order_id': orderId},
+        },
+      );
+    } catch (e) {
+      debugPrint('Notification failed (safe): $e'); // Fail silently
+    }
   }
 }

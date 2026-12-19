@@ -1,0 +1,59 @@
+<Window x:Class="StoreFlow.Desktop.Views.AvoirValidateDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Validation de l'Avoir"
+        Icon="pack://application:,,,/Resources/Images/connect_logo.ico"
+        Width="480" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize"
+        Background="#F8FAFC">
+    <Border Margin="18" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="18">
+        <StackPanel>
+            <TextBlock x:Name="TitleText" Text="Valider l'Avoir" FontSize="17" FontWeight="Bold" Foreground="#0F172A"/>
+            <TextBlock x:Name="SubtitleText" Text="" FontSize="12" Foreground="#64748B" Margin="0,3,0,12" TextWrapping="Wrap"/>
+
+            <Border Background="#F1F5F9" CornerRadius="8" Padding="12,10" Margin="0,0,0,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock x:Name="PartyText" Text="" FontWeight="SemiBold" FontSize="13" Foreground="#0F172A"/>
+                        <TextBlock x:Name="OriginText" Text="" FontSize="11.5" Foreground="#64748B" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <TextBlock x:Name="AmountText" Grid.Column="1" Text="0,00 DA" FontSize="16" FontWeight="Bold" Foreground="#2563EB" VerticalAlignment="Center"/>
+                </Grid>
+            </Border>
+
+            <TextBlock Text="Mode de règlement :" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,8"/>
+
+            <RadioButton x:Name="DebtRadio" GroupName="SettleMode" IsChecked="True" Margin="0,0,0,8"
+                         Checked="ModeRadio_Changed" Unchecked="ModeRadio_Changed" FontSize="12.5" Foreground="#0F172A">
+                <TextBlock Text="Imputation sur Dette (réduit le solde tiers et la facture d'origine)" TextWrapping="Wrap"/>
+            </RadioButton>
+
+            <RadioButton x:Name="CashRadio" GroupName="SettleMode" Margin="0,0,0,8"
+                         Checked="ModeRadio_Changed" Unchecked="ModeRadio_Changed" FontSize="12.5" Foreground="#0F172A">
+                <TextBlock Text="Règlement en Espèces (mouvement immédiat en caisse)" TextWrapping="Wrap"/>
+            </RadioButton>
+
+            <StackPanel x:Name="RegisterPanel" Visibility="Collapsed" Margin="20,4,0,10">
+                <TextBlock Text="Caisse ouverte :" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,0,0,4"/>
+                <ComboBox x:Name="RegisterComboBox" Height="34" Padding="10,0" VerticalContentAlignment="Center"/>
+                <TextBlock x:Name="RegisterWarningText" Text="" Foreground="#DC2626" FontSize="11" Margin="0,5,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+            </StackPanel>
+
+            <TextBlock Text="Note / Motif (optionnel) :" FontSize="11.5" FontWeight="SemiBold" Foreground="#475569" Margin="0,4,0,4"/>
+            <TextBox x:Name="NotesBox" Height="56" TextWrapping="Wrap" AcceptsReturn="True" Padding="8,6"
+                     BorderBrush="#CBD5E1" BorderThickness="1" VerticalScrollBarVisibility="Auto"/>
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                <Button Content="Annuler" Click="CancelBtn_Click" Padding="14,7" Margin="0,0,8,0"
+                        Background="White" Foreground="#334155" BorderBrush="#CBD5E1" BorderThickness="1" Cursor="Hand"/>
+                <Button Content="✓ Valider &amp; Impacter Stock/Compta" Click="ConfirmBtn_Click" Padding="14,7"
+                        Background="#059669" Foreground="White" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand"/>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

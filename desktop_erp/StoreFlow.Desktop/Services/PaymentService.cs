@@ -36,8 +36,18 @@ namespace StoreFlow.Desktop.Services
                 };
 
                 var response = await _supabaseService.Client.Rpc("cancel_payment_atomic", parameters);
-                
-                // Assuming response returns json like { "success": true, "message": "..." }
+                if (!string.IsNullOrWhiteSpace(response?.Content))
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(response.Content);
+                    if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                        doc.RootElement.TryGetProperty("success", out var successProp) &&
+                        successProp.ValueKind == System.Text.Json.JsonValueKind.False)
+                    {
+                        var msg = doc.RootElement.TryGetProperty("message", out var m) ? m.GetString() : "Annulation refusée par le serveur.";
+                        return (false, msg ?? "Annulation refusée par le serveur.");
+                    }
+                }
+
                 return (true, "Paiement annulé avec succès.");
             }
             catch (Exception ex)

@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
              xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             
              xmlns:viewModels="clr-namespace:StoreFlow.Desktop.ViewModels"
              mc:Ignorable="d" 
              d:DesignHeight="700" d:DesignWidth="1100"
@@ -32,31 +33,121 @@
                     </Grid.RowDefinitions>
 
                     <!-- Header -->
-                    <StackPanel Grid.Row="0" Margin="20">
-                        <TextBlock Text="Clients" FontSize="24" FontWeight="Bold" Foreground="#111827"/>
-                        <TextBlock Text="{Binding Customers.Count, StringFormat='{}Liste des clients ({0})'}" Foreground="#6B7280" Margin="0,5,0,0"/>
+                    <StackPanel Grid.Row="0" Margin="18,16,18,12">
+                        <TextBlock Text="Clients" FontSize="22" FontWeight="Bold" Foreground="#111827"/>
+                        <TextBlock Text="{Binding Customers.Count, StringFormat='{}Liste des clients ({0})'}" Foreground="#6B7280" FontSize="12.5" Margin="0,3,0,0"/>
                     </StackPanel>
 
                     <!-- Search and Actions -->
-                    <StackPanel Grid.Row="1" Margin="20,0,20,10">
-                        <Border Background="#F3F4F6" CornerRadius="8" Padding="10,5" Margin="0,0,0,10">
+                    <StackPanel Grid.Row="1" Margin="18,0,18,10">
+                        <Border Background="#F3F4F6" BorderBrush="#E5E7EB" BorderThickness="1" CornerRadius="8" Padding="10,0" Height="38" Margin="0,0,0,10">
                             <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="🔍" VerticalAlignment="Center" Foreground="#6B7280" Margin="0,0,10,0"/>
-                                <TextBox Grid.Column="1" 
-                                         Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                                         Background="Transparent" BorderThickness="0" 
-                                         VerticalAlignment="Center"
-                                         Tag="Rechercher un client...">
-                                    <TextBox.InputBindings>
-                                        <KeyBinding Key="Enter" Command="{Binding SearchCommand}"/>
-                                    </TextBox.InputBindings>
-                                </TextBox>
+                                <TextBlock Text="🔍" VerticalAlignment="Center" Foreground="#6B7280" Margin="0,0,8,0" FontSize="13"/>
+                                <Grid Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Rechercher (nom, tél, wilaya...)" Foreground="#9CA3AF" FontSize="13" VerticalAlignment="Center" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding SearchQuery}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding SearchQuery}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBox Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                             Background="Transparent" BorderThickness="0" Padding="0" Margin="0"
+                                             FontSize="13" Foreground="#111827" VerticalContentAlignment="Center">
+                                        <TextBox.Template>
+                                            <ControlTemplate TargetType="TextBox">
+                                                <ScrollViewer x:Name="PART_ContentHost" Focusable="false" VerticalAlignment="Center"/>
+                                            </ControlTemplate>
+                                        </TextBox.Template>
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Enter" Command="{Binding SearchCommand}"/>
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                </Grid>
+                                <Button Grid.Column="2" Content="✕" Command="{Binding ClearSearchCommand}"
+                                        Background="Transparent" BorderThickness="0" Foreground="#9CA3AF" FontSize="12" FontWeight="Bold"
+                                        Cursor="Hand" Padding="4,0" VerticalAlignment="Center" ToolTip="Effacer la recherche">
+                                    <Button.Style>
+                                        <Style TargetType="Button">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SearchQuery}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding SearchQuery}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                             </Grid>
                         </Border>
+
+                        <!-- Filter and Sort Bar -->
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <ToggleButton Grid.Column="0" 
+                                          IsChecked="{Binding ShowOnlyWithDebt}" 
+                                          ToolTip="Afficher uniquement les clients avec dettes"
+                                          Padding="10,6" Background="Transparent" 
+                                          BorderThickness="1" 
+                                          Foreground="#4B5563" FontWeight="SemiBold" Cursor="Hand">
+                                <ToggleButton.Style>
+                                    <Style TargetType="ToggleButton">
+                                        <Setter Property="BorderBrush" Value="#D1D5DB"/>
+                                        <Style.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter Property="BorderBrush" Value="#3B82F6"/>
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ToggleButton.Style>
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border CornerRadius="16" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="💰" Margin="0,0,6,0" VerticalAlignment="Center" FontSize="12"/>
+                                                <TextBlock Text="Avec Dettes" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter Property="Background" Value="#EFF6FF"/>
+                                                <Setter Property="Foreground" Value="#1D4ED8"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock Text="Trier par :" Foreground="#6B7280" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12"/>
+                                <ComboBox SelectedIndex="{Binding SortOption}" Width="140" Padding="5,4" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" Foreground="#374151" FontSize="12">
+                                    <ComboBoxItem Content="Nom (A-Z)"/>
+                                    <ComboBoxItem Content="Solde (Croissant)"/>
+                                    <ComboBoxItem Content="Solde (Décroissant)"/>
+                                </ComboBox>
+                            </StackPanel>
+                        </Grid>
                         
                         <Button Content="+ Ajouter un Client" 
                                 Command="{Binding AddCustomerCommand}"
@@ -73,22 +164,22 @@
                     </StackPanel>
 
                     <!-- Financial Summary Card -->
-                    <Border Margin="20,0,20,10" Height="80" Background="White" CornerRadius="8" Padding="15" BorderThickness="1" BorderBrush="#E5E7EB">
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Total des dettes clients" Foreground="#6B7280" FontSize="12" FontWeight="SemiBold"/>
-                            <TextBlock Text="{Binding TotalBalance, StringFormat='{}{0:N2} DA'}" FontSize="16" FontWeight="Bold" Margin="0,5,0,0">
+                    <Border Grid.Row="2" Margin="18,0,18,8" Background="#FEF2F2" CornerRadius="8" Padding="14,10" BorderThickness="1" BorderBrush="#FECACA">
+                        <DockPanel>
+                            <TextBlock Text="Total des dettes clients" Foreground="#7F1D1D" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="{Binding TotalBalance, StringFormat='{}{0:N2} DA'}" FontSize="15.5" FontWeight="Bold" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
-                                        <Setter Property="Foreground" Value="#EF4444"/>
+                                        <Setter Property="Foreground" Value="#DC2626"/>
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding TotalBalance}" Value="0">
-                                                <Setter Property="Foreground" Value="#10B981"/>
+                                                <Setter Property="Foreground" Value="#059669"/>
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
-                        </StackPanel>
+                        </DockPanel>
                     </Border>
 
                     <!-- ListBox with Virtualization -->
@@ -139,21 +230,21 @@
                                     </Grid.ColumnDefinitions>
 
                                     <!-- Avatar -->
-                                    <Border Width="40" Height="40" CornerRadius="20" Background="#DBEAFE" VerticalAlignment="Center">
+                                    <Border Width="38" Height="38" CornerRadius="19" Background="#DBEAFE" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" 
-                                                   Foreground="#1D4ED8" FontWeight="Bold"/>
+                                                   Foreground="#1D4ED8" FontWeight="Bold" FontSize="13"/>
                                     </Border>
 
-                                    <!-- Name and Email -->
-                                    <StackPanel Grid.Column="1" Margin="15,0" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="{Binding Email}" FontSize="12" Foreground="#6B7280" TextTrimming="CharacterEllipsis"/>
+                                    <!-- Name and Phone / Location -->
+                                    <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
+                                        <TextBlock Text="{Binding DisplayListSubtitle}" FontSize="11.5" Foreground="#6B7280" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                     </StackPanel>
 
                                     <!-- Debt Status -->
                                     <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
                                         <TextBlock x:Name="DebtText" Text="{Binding TotalDebt, StringFormat='{}{0:N2} DA'}" 
-                                                   FontWeight="Bold" FontSize="14" HorizontalAlignment="Right" Foreground="#EF4444"/>
+                                                   FontWeight="Bold" FontSize="13" HorizontalAlignment="Right" Foreground="#EF4444"/>
                                     </StackPanel>
                                 </Grid>
                                 <DataTemplate.Triggers>
@@ -182,6 +273,23 @@
 
                     <!-- Top Bar Actions -->
                     <StackPanel Grid.Row="0" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,20">
+                        <!-- Error message -->
+                        <TextBlock Text="{Binding ErrorMessage}" Foreground="#DC2626" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,15,0" MaxWidth="360" TextTrimming="CharacterEllipsis">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ErrorMessage}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ErrorMessage}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
                         <!-- Status message -->
                         <TextBlock Text="{Binding StatusMessage}" Foreground="#10B981" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,15,0">
                             <TextBlock.Style>
@@ -275,31 +383,40 @@
                         </Grid.RowDefinitions>
 
                         <!-- Header Info -->
-                        <Grid Grid.Row="0" Margin="0,0,0,30">
+                        <Grid Grid.Row="0" Margin="0,0,0,16">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <Border Width="60" Height="60" CornerRadius="30" Background="#DBEAFE" VerticalAlignment="Center">
+                            <Border Width="54" Height="54" CornerRadius="27" Background="#DBEAFE" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding SelectedCustomer.Initials}" HorizontalAlignment="Center" VerticalAlignment="Center" 
-                                           Foreground="#1D4ED8" FontWeight="Bold" FontSize="20"/>
+                                           Foreground="#1D4ED8" FontWeight="Bold" FontSize="18"/>
                             </Border>
 
-                            <StackPanel Grid.Column="1" Margin="20,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding SelectedCustomer.Name}" FontSize="28" FontWeight="Bold" Foreground="#111827"/>
-                                <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
-                                    <TextBlock Text="⭐ Points de fidélité :" Foreground="#6B7280" FontSize="14"/>
-                                    <TextBlock Text="{Binding SelectedCustomer.LoyaltyPoints, TargetNullValue='-'}" Foreground="#374151" FontSize="14" FontWeight="SemiBold" Margin="5,0,0,0"/>
-                                </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="16,0" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SelectedCustomer.Name}" FontSize="24" FontWeight="Bold" Foreground="#111827" TextTrimming="CharacterEllipsis"/>
+                                <WrapPanel Orientation="Horizontal" Margin="0,5,0,0">
+                                    <Border Background="#F1F5F9" CornerRadius="6" Padding="8,3" Margin="0,0,8,0">
+                                        <TextBlock Text="{Binding SelectedCustomer.DisplayPhone, StringFormat='{}📞 {0}'}" Foreground="#334155" FontSize="12" FontWeight="SemiBold"/>
+                                    </Border>
+                                    <Border Background="#EEF2FF" CornerRadius="6" Padding="8,3">
+                                        <TextBlock Text="{Binding SelectedCustomer.DisplayWilaya, StringFormat='{}📍 {0}'}" Foreground="#3730A3" FontSize="12" FontWeight="SemiBold"/>
+                                    </Border>
+                                </WrapPanel>
                             </StackPanel>
 
-                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Content="📄 Relevé PDF" Command="{Binding ExportCustomerStatementPdfCommand}"
+                                        Background="White" BorderBrush="#E5E7EB" BorderThickness="1" Padding="12,8" Margin="0,0,8,0" Foreground="#1D4ED8" FontWeight="SemiBold" Cursor="Hand"/>
+                                <Button Content="📊 Relevé Excel" Command="{Binding ExportCustomerStatementExcelCommand}"
+                                        Background="White" BorderBrush="#E5E7EB" BorderThickness="1" Padding="12,8" Margin="0,0,8,0" Foreground="#059669" FontWeight="SemiBold" Cursor="Hand"/>
                                 <Button Content="Modifier" Command="{Binding EditCustomerCommand}" CommandParameter="{Binding SelectedCustomer}"
-                                        Background="White" BorderBrush="#E5E7EB" BorderThickness="1" Padding="15,8" Margin="0,0,10,0"/>
+                                        Background="White" BorderBrush="#E5E7EB" BorderThickness="1" Padding="14,8" Margin="0,0,8,0" FontWeight="SemiBold" Cursor="Hand"/>
                                 <Button Content="Supprimer" Command="{Binding DeleteCustomerCommand}" CommandParameter="{Binding SelectedCustomer}"
-                                        Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1" Foreground="#DC2626" Padding="15,8"/>
+                                        Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1" Foreground="#DC2626" Padding="14,8" FontWeight="SemiBold" Cursor="Hand"
+                                        Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}"/>
                             </StackPanel>
                         </Grid>
 
@@ -335,94 +452,115 @@
 
                             <!-- Profile Tab -->
                             <TabItem Header="Profil">
-                                <Grid Margin="0,20,0,0">
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto"/>
-                                        <RowDefinition Height="Auto"/>
-                                    </Grid.RowDefinitions>
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+                                    <Grid Margin="0,14,0,0">
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="Auto"/>
+                                            <RowDefinition Height="Auto"/>
+                                        </Grid.RowDefinitions>
 
-                                    <!-- Customer Information Card -->
-                                    <Border Grid.Row="0" Background="White" CornerRadius="12" Padding="25" Margin="0,0,0,20"
-                                            BorderBrush="#E5E7EB" BorderThickness="1">
-                                        <Grid>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                            </Grid.RowDefinitions>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="*"/>
-                                            </Grid.ColumnDefinitions>
+                                        <!-- Customer Information Card -->
+                                        <Border Grid.Row="0" Background="White" CornerRadius="12" Padding="18" Margin="0,0,0,14"
+                                                BorderBrush="#E5E7EB" BorderThickness="1">
+                                            <Grid>
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto"/>
+                                                    <RowDefinition Height="Auto"/>
+                                                </Grid.RowDefinitions>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
 
-                                            <TextBlock Text="Informations du client" FontWeight="SemiBold" FontSize="16" Foreground="#111827" 
-                                                       Grid.ColumnSpan="2" Margin="0,0,0,20"/>
+                                                <TextBlock Text="Informations du client" FontWeight="SemiBold" FontSize="15" Foreground="#111827" 
+                                                           Grid.ColumnSpan="3" Margin="0,0,0,14"/>
 
-                                            <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,20,0">
-                                                <TextBlock Text="Numéro de téléphone" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
-                                                <TextBlock Text="{Binding SelectedCustomer.Phone}" Foreground="#111827" FontSize="14" FontWeight="Medium" Margin="0,0,0,20"/>
-                                                
-                                                <TextBlock Text="Adresse" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
-                                                <TextBlock Text="{Binding SelectedCustomer.Address}" Foreground="#111827" FontSize="14" FontWeight="Medium" TextWrapping="Wrap"/>
-                                            </StackPanel>
+                                                <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,16,0">
+                                                    <TextBlock Text="Numéro de téléphone" Foreground="#6B7280" FontSize="11.5" Margin="0,0,0,3"/>
+                                                    <TextBlock Text="{Binding SelectedCustomer.DisplayPhone}" Foreground="#111827" FontSize="13.5" FontWeight="SemiBold" Margin="0,0,0,12"/>
 
-                                            <StackPanel Grid.Row="1" Grid.Column="1">
-                                                <TextBlock Text="Adresse email" Foreground="#6B7280" FontSize="12" Margin="0,0,0,5"/>
-                                                <TextBlock Text="{Binding SelectedCustomer.Email}" Foreground="#111827" FontSize="14" FontWeight="Medium"/>
-                                            </StackPanel>
-                                        </Grid>
-                                    </Border>
-
-                                    <!-- Statistics Cards -->
-                                    <UniformGrid Grid.Row="1" Columns="2" Rows="2" VerticalAlignment="Top">
-                                        <!-- Total Purchases -->
-                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="0,0,10,10" BorderBrush="#E5E7EB" BorderThickness="1">
-                                            <StackPanel>
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                                    <TextBlock Text="💰" FontSize="18" Margin="0,0,10,0"/>
-                                                    <TextBlock Text="Total des achats" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                                    <TextBlock Text="Adresse" Foreground="#6B7280" FontSize="11.5" Margin="0,0,0,3"/>
+                                                    <TextBlock Text="{Binding SelectedCustomer.DisplayAddress}" Foreground="#111827" FontSize="13.5" FontWeight="Medium" TextWrapping="Wrap"/>
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding SelectedCustomer.TotalPurchasesAmount, StringFormat='{}{0:N2} DA'}" 
-                                                           FontSize="24" FontWeight="Bold" Foreground="#111827"/>
-                                            </StackPanel>
+
+                                                <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,0,16,0">
+                                                    <TextBlock Text="Adresse email" Foreground="#6B7280" FontSize="11.5" Margin="0,0,0,3"/>
+                                                    <TextBlock Text="{Binding SelectedCustomer.DisplayEmail}" Foreground="#374151" FontSize="13.5" FontWeight="Medium" TextTrimming="CharacterEllipsis" Margin="0,0,0,12"/>
+
+                                                    <TextBlock Text="Wilaya" Foreground="#6B7280" FontSize="11.5" Margin="0,0,0,3"/>
+                                                    <TextBlock Text="{Binding SelectedCustomer.DisplayWilaya}" Foreground="#111827" FontSize="13.5" FontWeight="Medium"/>
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Row="1" Grid.Column="2">
+                                                    <TextBlock Text="Commune" Foreground="#6B7280" FontSize="11.5" Margin="0,0,0,3"/>
+                                                    <TextBlock Text="{Binding SelectedCustomer.DisplayCommune}" Foreground="#111827" FontSize="13.5" FontWeight="Medium" Margin="0,0,0,12"/>
+
+                                                    <TextBlock Text="Solde / Dette actuelle" Foreground="#6B7280" FontSize="11.5" Margin="0,0,0,3"/>
+                                                    <TextBlock Text="{Binding SelectedCustomer.TotalDebt, StringFormat='{}{0:N2} DA', TargetNullValue='0,00 DA'}" FontSize="15" FontWeight="Bold">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Setter Property="Foreground" Value="#EF4444"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding SelectedCustomer.TotalDebt}" Value="0">
+                                                                        <Setter Property="Foreground" Value="#10B981"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                            </Grid>
                                         </Border>
 
-                                        <!-- Number of Purchases -->
-                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="10,0,0,10" BorderBrush="#E5E7EB" BorderThickness="1">
-                                            <StackPanel>
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                                    <TextBlock Text="🛒" FontSize="18" Margin="0,0,10,0"/>
-                                                    <TextBlock Text="Nombre d'achats" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                        <!-- 4-Card Above-The-Fold Executive KPI Strip -->
+                                        <UniformGrid Grid.Row="1" Columns="4" VerticalAlignment="Top">
+                                            <Border Background="White" CornerRadius="12" Padding="14" Margin="0,0,10,0" BorderBrush="#E5E7EB" BorderThickness="1">
+                                                <StackPanel>
+                                                    <TextBlock Text="💰 Total des achats" Foreground="#6B7280" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="28">
+                                                        <TextBlock Text="{Binding SelectedCustomer.TotalPurchasesAmount, StringFormat='{}{0:N2} DA'}"
+                                                                   FontSize="20" FontWeight="Bold" Foreground="#111827"/>
+                                                    </Viewbox>
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding SelectedCustomer.PurchaseCount}" 
-                                                           FontSize="24" FontWeight="Bold" Foreground="#111827"/>
-                                            </StackPanel>
-                                        </Border>
+                                            </Border>
 
-                                        <!-- First Purchase -->
-                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="0,10,10,0" BorderBrush="#E5E7EB" BorderThickness="1">
-                                            <StackPanel>
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                                    <TextBlock Text="📅" FontSize="18" Margin="0,0,10,0"/>
-                                                    <TextBlock Text="Premier achat" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                            <Border Background="White" CornerRadius="12" Padding="14" Margin="0,0,10,0" BorderBrush="#E5E7EB" BorderThickness="1">
+                                                <StackPanel>
+                                                    <TextBlock Text="🛒 Nombre d'achats" Foreground="#6B7280" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                                    <TextBlock Text="{Binding SelectedCustomer.PurchaseCount}"
+                                                               FontSize="20" FontWeight="Bold" Foreground="#2563EB"/>
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding SelectedCustomer.FirstPurchase, StringFormat='{}{0:dd/MM/yyyy}', TargetNullValue='-'}" 
-                                                           FontSize="18" FontWeight="SemiBold" Foreground="#111827"/>
-                                            </StackPanel>
-                                        </Border>
+                                            </Border>
 
-                                        <!-- Last Purchase -->
-                                        <Border Background="White" CornerRadius="12" Padding="20" Margin="10,10,0,0" BorderBrush="#E5E7EB" BorderThickness="1">
-                                            <StackPanel>
-                                                <StackPanel Orientation="Horizontal" Margin="0,0,0,15">
-                                                    <TextBlock Text="🕒" FontSize="18" Margin="0,0,10,0"/>
-                                                    <TextBlock Text="Dernier achat" Foreground="#6B7280" VerticalAlignment="Center"/>
+                                            <Border Background="White" CornerRadius="12" Padding="14" Margin="0,0,10,0" BorderBrush="#E5E7EB" BorderThickness="1">
+                                                <StackPanel>
+                                                    <TextBlock Text="🧾 Panier moyen" Foreground="#6B7280" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="28">
+                                                        <TextBlock Text="{Binding SelectedCustomer.AverageBasket, StringFormat='{}{0:N2} DA'}"
+                                                                   FontSize="20" FontWeight="Bold" Foreground="#059669"/>
+                                                    </Viewbox>
                                                 </StackPanel>
-                                                <TextBlock Text="{Binding SelectedCustomer.LastPurchase, StringFormat='{}{0:dd/MM/yyyy}', TargetNullValue='-'}" 
-                                                           FontSize="18" FontWeight="SemiBold" Foreground="#111827"/>
-                                            </StackPanel>
-                                        </Border>
-                                    </UniformGrid>
-                                </Grid>
+                                            </Border>
+
+                                            <Border Background="White" CornerRadius="12" Padding="14" Margin="0" BorderBrush="#E5E7EB" BorderThickness="1">
+                                                <StackPanel>
+                                                    <TextBlock Text="📅 Premier / Dernier achat" Foreground="#6B7280" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                                    <DockPanel>
+                                                        <TextBlock Text="1er :" Foreground="#6B7280" FontSize="11.5"/>
+                                                        <TextBlock Text="{Binding SelectedCustomer.FirstPurchase, StringFormat='{}{0:dd/MM/yyyy}', TargetNullValue='—'}"
+                                                                   HorizontalAlignment="Right" FontSize="12.5" FontWeight="SemiBold" Foreground="#111827"/>
+                                                    </DockPanel>
+                                                    <DockPanel Margin="0,3,0,0">
+                                                        <TextBlock Text="Dernier :" Foreground="#6B7280" FontSize="11.5"/>
+                                                        <TextBlock Text="{Binding SelectedCustomer.LastPurchase, StringFormat='{}{0:dd/MM/yyyy}', TargetNullValue='—'}"
+                                                                   HorizontalAlignment="Right" FontSize="12.5" FontWeight="SemiBold" Foreground="#111827"/>
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </UniformGrid>
+                                    </Grid>
+                                </ScrollViewer>
                             </TabItem>
 
                             <TabItem Header="Solde">
@@ -573,14 +711,41 @@
                                 </Grid>
                             </TabItem>
                             <TabItem Header="Historique des transactions">
-                                <Grid Margin="20">
+                                <Grid Margin="16">
                                     <Grid.RowDefinitions>
                                         <RowDefinition Height="Auto"/>
                                         <RowDefinition Height="*"/>
                                     </Grid.RowDefinitions>
 
-                                    <!-- Title -->
-                                    <TextBlock Text="Historique des transactions du client" FontSize="16" FontWeight="Bold" Foreground="#111827" Margin="0,0,0,15"/>
+                                    <!-- Filter Bar -->
+                                    <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="False">
+                                        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="Opérations :" FontSize="14" FontWeight="Bold" Foreground="#111827" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                            <Button Content="Tout" Command="{Binding SetHistoryTypeFilterCommand}" CommandParameter="Tout"
+                                                    Padding="10,5" Margin="0,0,6,0" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" FontSize="12" FontWeight="SemiBold" Cursor="Hand"/>
+                                            <Button Content="Ventes" Command="{Binding SetHistoryTypeFilterCommand}" CommandParameter="Ventes"
+                                                    Padding="10,5" Margin="0,0,6,0" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" FontSize="12" FontWeight="SemiBold" Cursor="Hand"/>
+                                            <Button Content="Paiements" Command="{Binding SetHistoryTypeFilterCommand}" CommandParameter="Paiements"
+                                                    Padding="10,5" Margin="0,0,6,0" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" FontSize="12" FontWeight="SemiBold" Cursor="Hand"/>
+                                            <Button Content="Retours" Command="{Binding SetHistoryTypeFilterCommand}" CommandParameter="Retours"
+                                                    Padding="10,5" Margin="0,0,12,0" Background="White" BorderBrush="#D1D5DB" BorderThickness="1" FontSize="12" FontWeight="SemiBold" Cursor="Hand"/>
+                                        </StackPanel>
+
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <CheckBox IsChecked="{Binding ShowCancelledTransactions}" Content="Afficher annulées" FontSize="12" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                            <Border Background="White" BorderBrush="#D1D5DB" BorderThickness="1" CornerRadius="6" Padding="8,0" Width="200" Height="30">
+                                                <TextBox Text="{Binding HistorySearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                                         Background="Transparent" BorderThickness="0" Padding="0" Margin="0" FontSize="12" VerticalContentAlignment="Center"
+                                                         ToolTip="Filtrer par N° pièce, vendeur, mode ou notes">
+                                                    <TextBox.Template>
+                                                        <ControlTemplate TargetType="TextBox">
+                                                            <ScrollViewer x:Name="PART_ContentHost" Focusable="false" VerticalAlignment="Center"/>
+                                                        </ControlTemplate>
+                                                    </TextBox.Template>
+                                                </TextBox>
+                                            </Border>
+                                        </StackPanel>
+                                    </DockPanel>
 
                                     <!-- Sales DataGrid -->
                                     <DataGrid Grid.Row="1" 
@@ -613,6 +778,10 @@
                                                 <Setter Property="Background" Value="White"/>
                                                 <Setter Property="BorderThickness" Value="0"/>
                                                 <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsCancelled}" Value="True">
+                                                        <Setter Property="Background" Value="#FEF2F2"/>
+                                                        <Setter Property="Opacity" Value="0.72"/>
+                                                    </DataTrigger>
                                                     <Trigger Property="IsMouseOver" Value="True">
                                                         <Setter Property="Background" Value="#F9FAFB"/>
                                                     </Trigger>
@@ -625,7 +794,7 @@
                                         </DataGrid.RowStyle>
 
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="150">
+                                            <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="138">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="VerticalAlignment" Value="Center"/>
@@ -633,12 +802,24 @@
                                                     </Style>
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
-                                            
-                                            <DataGridTextColumn Header="Type" Binding="{Binding Category}" Width="100">
+
+                                            <DataGridTextColumn Header="N° Pièce" Binding="{Binding ShortInvoiceCode}" Width="118">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="VerticalAlignment" Value="Center"/>
                                                         <Setter Property="Margin" Value="10,0"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        <Setter Property="Foreground" Value="#4B5563"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
+                                            
+                                            <DataGridTextColumn Header="Type" Binding="{Binding Category}" Width="110">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding Category}" Value="sale">
                                                                 <Setter Property="Text" Value="Vente"/>
@@ -651,6 +832,10 @@
                                                             <DataTrigger Binding="{Binding Category}" Value="customer_payment">
                                                                 <Setter Property="Text" Value="Paiement"/>
                                                                 <Setter Property="Foreground" Value="#10B981"/>
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding IsCancelled}" Value="True">
+                                                                <Setter Property="Text" Value="Annulée"/>
+                                                                <Setter Property="Foreground" Value="#9CA3AF"/>
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
@@ -774,18 +959,18 @@
                                         </DataGrid.RowStyle>
 
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="N° Facture" Binding="{Binding Id, StringFormat='{}#FAC-{0}'}" Width="150">
+                                            <DataGridTextColumn Header="N° Facture" Binding="{Binding ShortInvoiceCode}" Width="125">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="VerticalAlignment" Value="Center"/>
                                                         <Setter Property="Margin" Value="10,0"/>
                                                         <Setter Property="FontWeight" Value="SemiBold"/>
-                                                        <Setter Property="Foreground" Value="#374151"/>
+                                                        <Setter Property="Foreground" Value="#2563EB"/>
                                                     </Style>
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
 
-                                            <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="150">
+                                            <DataGridTextColumn Header="Date" Binding="{Binding LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" Width="140">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="VerticalAlignment" Value="Center"/>
@@ -794,7 +979,7 @@
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
 
-                                            <DataGridTemplateColumn Header="Statut" Width="120">
+                                            <DataGridTemplateColumn Header="Statut" Width="135">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <Border CornerRadius="4" Padding="8,4" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0">
@@ -838,7 +1023,7 @@
                                                 </DataGridTemplateColumn.CellTemplate>
                                             </DataGridTemplateColumn>
 
-                                            <DataGridTextColumn Header="Montant Total" Binding="{Binding TotalAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                                            <DataGridTextColumn Header="Montant Total" Binding="{Binding TotalAmount, StringFormat='{}{0:N2} DA'}" Width="130">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="FontWeight" Value="Bold"/>
@@ -848,7 +1033,7 @@
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
 
-                                            <DataGridTextColumn Header="Montant Payé" Binding="{Binding CalculatedPaidAmount, StringFormat='{}{0:N2} DA'}" Width="150">
+                                            <DataGridTextColumn Header="Montant Payé" Binding="{Binding CalculatedPaidAmount, StringFormat='{}{0:N2} DA'}" Width="130">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="#10B981"/>
@@ -857,8 +1042,19 @@
                                                     </Style>
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
+
+                                            <DataGridTextColumn Header="Reste à payer" Binding="{Binding CalculatedRemainingAmount, StringFormat='{}{0:N2} DA'}" Width="130">
+                                                <DataGridTextColumn.ElementStyle>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="#DC2626"/>
+                                                        <Setter Property="FontWeight" Value="SemiBold"/>
+                                                        <Setter Property="VerticalAlignment" Value="Center"/>
+                                                        <Setter Property="Margin" Value="10,0"/>
+                                                    </Style>
+                                                </DataGridTextColumn.ElementStyle>
+                                            </DataGridTextColumn>
                                             
-                                            <DataGridTextColumn Header="Remise" Binding="{Binding Discount, StringFormat='{}{0:N2} DA'}" Width="120">
+                                            <DataGridTextColumn Header="Remise" Binding="{Binding Discount, StringFormat='{}{0:N2} DA'}" Width="105">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="#6B7280"/>
@@ -868,7 +1064,7 @@
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
 
-                                            <DataGridTemplateColumn Header="Action" Width="120">
+                                            <DataGridTemplateColumn Header="Action" Width="105">
                                                 <DataGridTemplateColumn.CellTemplate>
                                                     <DataTemplate>
                                                         <Button Content="👁️ Détails" 
@@ -928,7 +1124,7 @@
                             </Grid.ColumnDefinitions>
                             
                             <StackPanel>
-                                <TextBlock Text="{Binding SelectedInvoice.Id, StringFormat='Facture #FAC-{0}'}" FontSize="24" FontWeight="Bold" Foreground="#111827"/>
+                                <TextBlock Text="{Binding SelectedInvoice.ShortInvoiceCode, StringFormat='Facture {0}'}" FontSize="24" FontWeight="Bold" Foreground="#111827"/>
                                 <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                     <TextBlock Text="Date : " Foreground="#6B7280"/>
                                     <TextBlock Text="{Binding SelectedInvoice.LocalCreatedAt, StringFormat='{}{0:dd/MM/yyyy HH:mm}'}" FontWeight="SemiBold"/>
@@ -1141,26 +1337,13 @@
                     <!-- Mode de paiement -->
                     <StackPanel Grid.Row="2" Margin="0,0,0,15">
                         <TextBlock Text="Mode de paiement *" FontWeight="SemiBold" Margin="0,0,0,5"/>
-                        <ComboBox ItemsSource="{Binding AvailablePaymentMethods}" SelectedItem="{Binding PaymentMethod}" Padding="10" BorderBrush="#E5E7EB">
-                            <ComboBox.Resources>
-                                <Style TargetType="Border">
-                                    <Setter Property="CornerRadius" Value="6"/>
-                                </Style>
-                            </ComboBox.Resources>
-                        </ComboBox>
+                        <ComboBox ItemsSource="{Binding AvailablePaymentMethods}" SelectedItem="{Binding PaymentMethod}"  />
                     </StackPanel>
 
-                    <!-- Date -->
-                    <StackPanel Grid.Row="3" Margin="0,0,0,15">
-                        <TextBlock Text="Date de paiement" FontWeight="SemiBold" Margin="0,0,0,5"/>
-                        <DatePicker SelectedDate="{Binding PaymentDate}" Padding="10" BorderBrush="#E5E7EB">
-                            <DatePicker.Resources>
-                                <Style TargetType="Border">
-                                    <Setter Property="CornerRadius" Value="6"/>
-                                </Style>
-                            </DatePicker.Resources>
-                        </DatePicker>
-                    </StackPanel>
+                    <!-- Date (Server Timestamp) -->
+                    <Border Grid.Row="3" Background="#F3F4F6" CornerRadius="6" Padding="10,8" Margin="0,0,0,15">
+                        <TextBlock Text="🕒 Date comptable : Horodatage serveur en temps réel (allocation FIFO automatique)" FontSize="11.5" Foreground="#4B5563" TextWrapping="Wrap"/>
+                    </Border>
 
                     <!-- Notes -->
                     <StackPanel Grid.Row="4" Margin="0,0,0,25">

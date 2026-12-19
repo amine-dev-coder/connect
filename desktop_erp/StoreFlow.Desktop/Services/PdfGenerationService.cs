@@ -1,443 +1,379 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
+using QuestPDF.Drawing;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using StoreFlow.Desktop.Models;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.Services
 {
+    public sealed class PnlPdfReportData
+    {
+        public DateTime StartDate { get; init; }
+        public DateTime EndDate { get; init; }
+        public decimal GrossSales { get; init; }
+        public decimal SalesReturns { get; init; }
+        public decimal NetSales { get; init; }
+        public decimal CustomerReturnFees { get; init; }
+        public decimal InventoryGains { get; init; }
+        public decimal RegisterSurpluses { get; init; }
+        public decimal OtherIncome { get; init; }
+        public decimal TotalRevenue { get; init; }
+        public decimal GrossCogs { get; init; }
+        public decimal ReturnsCogs { get; init; }
+        public decimal CogsVariance { get; init; }
+        public decimal NetCogs { get; init; }
+        public decimal GrossProfit { get; init; }
+        public decimal GrossMarginPercent { get; init; }
+        public decimal OperatingExpenses { get; init; }
+        public decimal RegisterShortages { get; init; }
+        public decimal InventoryLosses { get; init; }
+        public decimal SupplierReturnVariances { get; init; }
+        public decimal TotalExpenses { get; init; }
+        public decimal NetProfit { get; init; }
+        public decimal NetMarginPercent { get; init; }
+    }
+
     public interface IPdfGenerationService
     {
         Task<string> GenerateDevisPdfAsync(PreOrder devis, List<PreOrderItem> items, Profile client);
         Task<string> GenerateBonDeCommandePdfAsync(PreOrder bon, List<PreOrderItem> items, Profile supplier);
         Task<string> GenerateAvoirPdfAsync(PreOrder avoir, List<PreOrderItem> items, Profile party);
         Task<string> GenerateTransactionPdfAsync(TransactionWithParty transaction, List<TransactionItem> items);
+        Task<string> GenerateThermalTicket80mmPdfAsync(TransactionWithParty transaction, List<TransactionItem> items);
+        Task<string> GenerateCashRegisterReportPdfAsync(
+            CashRegister register,
+            List<CashTransaction> transactions,
+            List<CashRegisterAuditLog> auditLogs,
+            decimal totalInflows,
+            decimal totalOutflows,
+            DateTime? closedAt);
+        Task<string> GenerateFinancialPnlPdfAsync(PnlPdfReportData data);
+        Task<string> GenerateCustomerStatementPdfAsync(
+            Profile customer,
+            List<TransactionWithParty> activeTransactions,
+            List<TransactionWithParty> activeInvoices);
+        Task<string> GenerateSupplierStatementPdfAsync(
+            Profile supplier,
+            List<TransactionWithParty> activeTransactions,
+            List<TransactionWithParty> activeInvoices);
+        Task<string> GenerateProductLabelsPdfAsync(List<Product> products);
+        Task<string> GenerateProductStockCardPdfAsync(
+            ProductStockCardResult card,
+            DateTime? startDate,
+            DateTime? endDate,
+            string movementType);
+        Task<string> GenerateExpensesReportPdfAsync(
+            ExpensesWorkspaceResult report,
+            DateTime? startDate,
+            DateTime? endDate,
+            string categoryFilter,
+            string registerFilter);
     }
 
-    public class PdfGenerationService : IPdfGenerationService
+    public partial class PdfGenerationService : IPdfGenerationService
     {
         private readonly ICompanySettingsService _settingsService;
+        private readonly SupabaseService? _supabaseService;
+        private static readonly object _fontLock = new();
+        private static bool _fontsInitialized;
 
-        public PdfGenerationService(ICompanySettingsService settingsService)
+        public PdfGenerationService(ICompanySettingsService settingsService, SupabaseService? supabaseService = null)
         {
             _settingsService = settingsService;
+            _supabaseService = supabaseService;
             QuestPDF.Settings.License = LicenseType.Community;
+            EnsureFontsRegistered();
         }
 
-        public async Task<string> GenerateBonDeCommandePdfAsync(PreOrder bon, List<PreOrderItem> items, Profile supplier)
+        private static void EnsureFontsRegistered()
         {
-            return await GenerateDevisPdfAsync(bon, items, supplier);
+            if (_fontsInitialized) return;
+            lock (_fontLock)
+            {
+                if (_fontsInitialized) return;
+                try
+                {
+                    var fontsDir = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
+                    string[] fontFiles =
+                    {
+                        "tahoma.ttf",
+                        "tahomabd.ttf",
+                        "arial.ttf",
+                        "arialbd.ttf",
+                        "ariali.ttf",
+                        "arialbi.ttf"
+                    };
+
+                    foreach (var file in fontFiles)
+                    {
+                        var fullPath = Path.Combine(fontsDir, file);
+                        if (!File.Exists(fullPath)) continue;
+                        using var stream = File.OpenRead(fullPath);
+                        FontManager.RegisterFont(stream);
+                    }
+                }
+                catch
+                {
+                    // System font lookup remains available even if explicit registration skips a file.
+                }
+                _fontsInitialized = true;
+            }
         }
 
-        public async Task<string> GenerateAvoirPdfAsync(PreOrder avoir, List<PreOrderItem> items, Profile party)
+        private static TextStyle BaseTextStyle(TextStyle style, float size = 10f) =>
+            style.FontSize(size)
+                 .FontFamily("Arial", "Tahoma", "Segoe UI");
+
+        private static bool ContainsArabic(string? value)
         {
-            return await GenerateDevisPdfAsync(avoir, items, party);
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            foreach (char ch in value)
+            {
+                if ((ch >= '\u0600' && ch <= '\u06FF') ||
+                    (ch >= '\u0750' && ch <= '\u077F') ||
+                    (ch >= '\u08A0' && ch <= '\u08FF') ||
+                    (ch >= '\uFB50' && ch <= '\uFDFF') ||
+                    (ch >= '\uFE70' && ch <= '\uFEFF'))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static void WriteLocalizedText(IContainer container, string? text, Action<TextSpanDescriptor>? style = null)
+        {
+            var safe = string.IsNullOrWhiteSpace(text) ? "—" : text;
+            container.Text(t =>
+            {
+                var span = t.Span(safe);
+                if (ContainsArabic(safe))
+                    span.DirectionFromRightToLeft();
+                style?.Invoke(span);
+            });
+        }
+
+        private static string FormatMoney(decimal amount) => $"{amount:N2} DA";
+
+        private static string BuildLegalIdentifiersLine(CompanySettings? settings)
+        {
+            if (settings == null) return string.Empty;
+            var parts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(settings.Rc)) parts.Add($"RC : {settings.Rc.Trim()}");
+            if (!string.IsNullOrWhiteSpace(settings.Nif)) parts.Add($"NIF : {settings.Nif.Trim()}");
+            if (!string.IsNullOrWhiteSpace(settings.Nis)) parts.Add($"NIS : {settings.Nis.Trim()}");
+            if (!string.IsNullOrWhiteSpace(settings.Ai)) parts.Add($"AI : {settings.Ai.Trim()}");
+            return string.Join("  |  ", parts);
+        }
+
+        private static void ComposeCompanyBrandBlock(IContainer container, CompanySettings? settings, bool alignRight = false, bool compact = false)
+        {
+            var companyName = string.IsNullOrWhiteSpace(settings?.CompanyName) ? "CONNECT" : settings!.CompanyName.Trim();
+            var legalLine = BuildLegalIdentifiersLine(settings);
+            var contactParts = new List<string>();
+            if (!string.IsNullOrWhiteSpace(settings?.Phone)) contactParts.Add($"Tél : {settings!.Phone.Trim()}");
+            if (!string.IsNullOrWhiteSpace(settings?.Email)) contactParts.Add($"Email : {settings!.Email.Trim()}");
+            var contactLine = string.Join("  •  ", contactParts);
+
+            container.Column(col =>
+            {
+                col.Spacing(1.5f);
+
+                if (!string.IsNullOrWhiteSpace(settings?.LogoPath) && File.Exists(settings.LogoPath))
+                {
+                    var logoItem = alignRight ? col.Item().AlignRight() : col.Item().AlignLeft();
+                    logoItem.MaxHeight(compact ? 38 : 52).MaxWidth(compact ? 90 : 120).Image(settings.LogoPath).FitArea();
+                }
+
+                var nameItem = alignRight ? col.Item().AlignRight() : col.Item().AlignLeft();
+                WriteLocalizedText(nameItem, companyName, s => s.FontSize(compact ? 13.5f : 15f).Bold().FontColor("#1E3A8A"));
+
+                if (!string.IsNullOrWhiteSpace(settings?.Address))
+                {
+                    var addrItem = alignRight ? col.Item().AlignRight() : col.Item().AlignLeft();
+                    WriteLocalizedText(addrItem, settings.Address.Trim(), s => s.FontSize(compact ? 8f : 8.5f).FontColor("#475569"));
+                }
+
+                if (!string.IsNullOrWhiteSpace(contactLine))
+                {
+                    var contactItem = alignRight ? col.Item().AlignRight() : col.Item().AlignLeft();
+                    contactItem.Text(contactLine).FontSize(compact ? 8f : 8.5f).FontColor("#475569");
+                }
+
+                if (!string.IsNullOrWhiteSpace(legalLine))
+                {
+                    var legalItem = alignRight ? col.Item().AlignRight() : col.Item().AlignLeft();
+                    legalItem.Text(legalLine).FontSize(compact ? 7.5f : 8f).SemiBold().FontColor("#334155");
+                }
+            });
+        }
+
+        private static void ComposeReportHeader(
+            IContainer container,
+            CompanySettings? settings,
+            string title,
+            string subtitle,
+            string accentHex = "#1D4ED8",
+            string? rightMetaLine = null)
+        {
+            container.Column(col =>
+            {
+                col.Item().Row(row =>
+                {
+                    row.RelativeItem(1.1f).Element(c => ComposeCompanyBrandBlock(c, settings, alignRight: false, compact: true));
+                    row.RelativeItem(1.0f).AlignRight().Column(right =>
+                    {
+                        right.Spacing(2);
+                        right.Item().AlignRight().Text(title).FontSize(13).Bold().FontColor("#0F172A");
+                        if (!string.IsNullOrWhiteSpace(subtitle))
+                            right.Item().AlignRight().Text(subtitle).FontSize(8.5f).SemiBold().FontColor("#475569");
+                        if (!string.IsNullOrWhiteSpace(rightMetaLine))
+                            right.Item().AlignRight().Text(rightMetaLine).FontSize(8f).FontColor("#64748B");
+                        right.Item().AlignRight().Text($"Édité le {AlgiersTimeHelper.Now:dd/MM/yyyy HH:mm} (Alger)").FontSize(7.5f).FontColor("#64748B");
+                    });
+                });
+                col.Item().PaddingTop(6).LineHorizontal(1.2f).LineColor(accentHex);
+            });
+        }
+
+        private static void ComposePageFooter(IContainer container, string documentLabel)
+        {
+            container.PaddingTop(4).Column(col =>
+            {
+                col.Item().LineHorizontal(0.5f).LineColor("#E2E8F0");
+                col.Item().PaddingTop(4).Row(r =>
+                {
+                    r.RelativeItem().Text(documentLabel).FontSize(8).FontColor("#64748B");
+                    r.ConstantItem(130).AlignRight().Text(x =>
+                    {
+                        x.Span("Page ").FontSize(8).FontColor("#64748B");
+                        x.CurrentPageNumber().FontSize(8).SemiBold().FontColor("#475569");
+                        x.Span(" / ").FontSize(8).FontColor("#64748B");
+                        x.TotalPages().FontSize(8).SemiBold().FontColor("#475569");
+                    });
+                });
+            });
+        }
+
+        private async Task<Profile?> TryHydratePartyAsync(Guid? partyId, string? fallbackName = null, string? fallbackPhone = null)
+        {
+            Profile? profile = null;
+            if (_supabaseService != null && partyId.HasValue && partyId.Value != Guid.Empty)
+            {
+                try
+                {
+                    profile = await _supabaseService.Client.From<Profile>()
+                        .Filter("id", Postgrest.Constants.Operator.Equals, partyId.Value.ToString())
+                        .Single();
+                }
+                catch
+                {
+                    profile = null;
+                }
+            }
+
+            if (profile == null && string.IsNullOrWhiteSpace(fallbackName))
+                return null;
+
+            return profile ?? new Profile
+            {
+                Id = partyId?.ToString() ?? string.Empty,
+                Name = fallbackName,
+                Phone = fallbackPhone
+            };
+        }
+
+        private static string SaveAndOpenPdf(Document document, string fileName)
+        {
+            var outputDir = Path.Combine(Path.GetTempPath(), "StoreFlow_PDFs");
+            Directory.CreateDirectory(outputDir);
+            CleanupOldTempPdfs(outputDir);
+
+            var cleanName = string.Join("_", fileName.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
+            if (string.IsNullOrWhiteSpace(cleanName))
+                cleanName = $"Document_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf";
+            if (!cleanName.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                cleanName += ".pdf";
+
+            var filePath = Path.Combine(outputDir, cleanName);
+            document.GeneratePdf(filePath);
+
+            try
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = filePath,
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"Le PDF a bien été généré ({filePath}), mais son ouverture automatique a échoué : {ex.Message}",
+                    ex);
+            }
+
+            return filePath;
+        }
+
+        private static void CleanupOldTempPdfs(string outputDir)
+        {
+            try
+            {
+                var threshold = DateTime.UtcNow.AddHours(-24);
+                foreach (var path in Directory.EnumerateFiles(outputDir, "*.pdf"))
+                {
+                    try
+                    {
+                        if (File.GetLastWriteTimeUtc(path) < threshold)
+                            File.Delete(path);
+                    }
+                    catch
+                    {
+                        // Ignore files locked by an open PDF reader.
+                    }
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup only.
+            }
         }
 
         public async Task<string> GenerateTransactionPdfAsync(TransactionWithParty transaction, List<TransactionItem> items)
         {
-            var companySettings = await _settingsService.GetSettingsAsync();
+            ArgumentNullException.ThrowIfNull(transaction);
+            var safeItems = items ?? transaction.Items ?? new List<TransactionItem>();
+            var cat = transaction.Category?.Trim().ToLowerInvariant();
 
-            var document = Document.Create(container =>
+            if (cat is TransactionCategory.SaleReturn or TransactionCategory.PurchaseReturn)
             {
-                container.Page(page =>
-                {
-                    page.Size(PageSizes.A4);
-                    page.Margin(2, Unit.Centimetre);
-                    page.PageColor(Colors.White);
-                    page.DefaultTextStyle(x => x.FontSize(11).FontFamily(Fonts.Arial));
-
-                    page.Header().Element(x => ComposeTransactionHeader(x, transaction, companySettings));
-                    page.Content().Element(x => ComposeTransactionContent(x, transaction, items));
-                    page.Footer().Element(x => ComposeTransactionFooter(x, transaction));
-                });
-            });
-
-            var prefix = transaction.Category?.ToLower() switch
-            {
-                "sale" => "Facture",
-                "purchase" => "Facture_Achat",
-                "customer_payment" => "Recu",
-                "supplier_payment" => "Recu",
-                _ => "Document"
-            };
-            var tempPath = Path.Combine(Path.GetTempPath(), $"{prefix}_{transaction.Id.ToString().Substring(0, 8)}.pdf");
-            document.GeneratePdf(tempPath);
-
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = tempPath,
-                    UseShellExecute = true
-                });
+                return await GenerateAvoirFromTransactionAsync(transaction, safeItems);
             }
-            catch { }
 
-            return tempPath;
-        }
-
-        private void ComposeTransactionHeader(IContainer container, TransactionWithParty transaction, CompanySettings settings)
-        {
-            var title = transaction.Category?.ToLower() switch
+            if (cat is TransactionCategory.CustomerPayment or TransactionCategory.SupplierPayment)
             {
-                "sale" => "FACTURE",
-                "purchase" => "FACTURE D'ACHAT",
-                "customer_payment" => "REÇU DE PAIEMENT CLIENT",
-                "supplier_payment" => "REÇU DE PAIEMENT FOURNISSEUR",
-                _ => "TRANSACTION"
-            };
-            var date = transaction.LocalCreatedAt.ToString("dd/MM/yyyy HH:mm");
-            var refNo = $"{title.Substring(0, 3)}-{transaction.LocalCreatedAt:yyyy}-{transaction.Id.ToString().Substring(0, 5).ToUpper()}";
-
-            container.Row(row =>
-            {
-                row.RelativeItem().Column(column =>
-                {
-                    column.Item().Text(title).FontSize(20).SemiBold().FontColor(Colors.Blue.Darken2);
-                    column.Item().Text($"N°: {refNo}").FontSize(14);
-                    column.Item().Text($"Date: {date}").FontSize(12);
-                    
-                    if (transaction.IsCancelled)
-                    {
-                        column.Item().PaddingTop(5).Text("ANNULÉE").FontSize(16).Bold().FontColor(Colors.Red.Medium);
-                    }
-                });
-
-                row.RelativeItem().AlignRight().Column(column =>
-                {
-                    if (!string.IsNullOrWhiteSpace(settings.LogoPath) && File.Exists(settings.LogoPath))
-                    {
-                        column.Item().Width(100).Image(settings.LogoPath);
-                    }
-                    column.Item().AlignRight().Text(settings.CompanyName).FontSize(16).SemiBold();
-                    if (!string.IsNullOrWhiteSpace(settings.Address)) column.Item().AlignRight().Text(settings.Address);
-                    if (!string.IsNullOrWhiteSpace(settings.Phone)) column.Item().AlignRight().Text($"Tél: {settings.Phone}");
-                    if (!string.IsNullOrWhiteSpace(settings.Email)) column.Item().AlignRight().Text($"Email: {settings.Email}");
-                });
-            });
-        }
-
-        private void ComposeTransactionContent(IContainer container, TransactionWithParty transaction, List<TransactionItem> items)
-        {
-            container.PaddingVertical(1, Unit.Centimetre).Column(column =>
-            {
-                column.Spacing(20);
-
-                column.Item().Row(row =>
-                {
-                    var partyRole = transaction.Category?.ToLower() == "purchase" || transaction.Category?.ToLower() == "supplier_payment" ? "Fournisseur" : "Client";
-                    row.RelativeItem().Component(new TransactionAddressComponent(partyRole, transaction.PartyName, transaction.PartyPhone));
-                });
-
-                if (items != null && items.Count > 0)
-                {
-                    column.Item().Element(x => ComposeTransactionTable(x, items));
-                }
-
-                var subtotal = transaction.TotalAmount + transaction.Discount;
-                column.Item().AlignRight().Width(250).PaddingTop(10).Column(c =>
-                {
-                    c.Item().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).PaddingBottom(5).Row(row =>
-                    {
-                        row.RelativeItem().Text("Sous-total:").SemiBold();
-                        row.RelativeItem().AlignRight().Text($"{subtotal:N2} DA");
-                    });
-                    
-                    if (transaction.Discount > 0)
-                    {
-                        c.Item().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).PaddingVertical(5).Row(row =>
-                        {
-                            row.RelativeItem().Text("Remise globale:").SemiBold();
-                            row.RelativeItem().AlignRight().Text($"{transaction.Discount:N2} DA").FontColor(Colors.Red.Medium);
-                        });
-                    }
-                    
-                    c.Item().PaddingVertical(5).Row(row =>
-                    {
-                        row.RelativeItem().Text("Total Net:").FontSize(14).SemiBold();
-                        row.RelativeItem().AlignRight().Text($"{transaction.TotalAmount:N2} DA").FontSize(14).SemiBold().FontColor(Colors.Blue.Darken2);
-                    });
-                    
-                    c.Item().BorderTop(1).BorderColor(Colors.Grey.Lighten2).PaddingTop(5).Row(row =>
-                    {
-                        row.RelativeItem().Text("Montant Payé:").SemiBold();
-                        row.RelativeItem().AlignRight().Text($"{transaction.AmountPaid:N2} DA").FontColor(Colors.Green.Darken2);
-                    });
-                    
-                    var remaining = transaction.TotalAmount - transaction.AmountPaid;
-                    c.Item().PaddingTop(5).Row(row =>
-                    {
-                        row.RelativeItem().Text("Reste à Payer:").SemiBold();
-                        row.RelativeItem().AlignRight().Text($"{remaining:N2} DA").FontColor(remaining > 0 ? Colors.Red.Medium : Colors.Green.Darken2);
-                    });
-                });
-            });
-        }
-
-        private void ComposeTransactionTable(IContainer container, List<TransactionItem> items)
-        {
-            container.Table(table =>
-            {
-                table.ColumnsDefinition(columns =>
-                {
-                    columns.RelativeColumn(3); // Désignation
-                    columns.RelativeColumn();  // Qté
-                    columns.RelativeColumn();  // Prix U.
-                    columns.RelativeColumn();  // Remise %
-                    columns.RelativeColumn();  // Total
-                });
-
-                table.Header(header =>
-                {
-                    header.Cell().Element(CellStyle).Text("Désignation");
-                    header.Cell().Element(CellStyle).AlignRight().Text("Qté");
-                    header.Cell().Element(CellStyle).AlignRight().Text("Prix U.");
-                    header.Cell().Element(CellStyle).AlignRight().Text("Remise %");
-                    header.Cell().Element(CellStyle).AlignRight().Text("Total");
-
-                    static IContainer CellStyle(IContainer container)
-                    {
-                        return container.DefaultTextStyle(x => x.SemiBold()).PaddingVertical(5).BorderBottom(1).BorderColor(Colors.Black);
-                    }
-                });
-
-                foreach (var item in items)
-                {
-                    table.Cell().Element(CellStyle).Text(text =>
-                    {
-                        text.Span(item.ProductName ?? "Produit inconnu").SemiBold();
-                        
-                        if (!string.IsNullOrWhiteSpace(item.ProductBrand))
-                        {
-                            text.Span($"\nMarque: {item.ProductBrand}").FontSize(10).FontColor(Colors.Grey.Darken2);
-                        }
-                        
-                        if (!string.IsNullOrWhiteSpace(item.ProductReference))
-                        {
-                            text.Span($" | Réf: {item.ProductReference}").FontSize(10).FontColor(Colors.Grey.Darken2);
-                        }
-                    });
-                    table.Cell().Element(CellStyle).AlignRight().Text(item.Quantity.ToString());
-                    table.Cell().Element(CellStyle).AlignRight().Text($"{item.UnitPrice:N2}");
-                    table.Cell().Element(CellStyle).AlignRight().Text($"{item.DiscountPercent:N2}%");
-                    table.Cell().Element(CellStyle).AlignRight().Text($"{item.TotalPrice:N2}");
-
-                    static IContainer CellStyle(IContainer container)
-                    {
-                        return container.BorderBottom(1).BorderColor(Colors.Grey.Lighten2).PaddingVertical(5);
-                    }
-                }
-            });
-        }
-
-        private void ComposeTransactionFooter(IContainer container, TransactionWithParty transaction)
-        {
-            container.AlignCenter().Text(x =>
-            {
-                x.Span("Merci de votre confiance !").SemiBold();
-            });
-        }
-
-        public async Task<string> GenerateDevisPdfAsync(PreOrder devis, List<PreOrderItem> items, Profile client)
-        {
-            var companySettings = await _settingsService.GetSettingsAsync();
-
-            var document = Document.Create(container =>
-            {
-                container.Page(page =>
-                {
-                    page.Size(PageSizes.A4);
-                    page.Margin(2, Unit.Centimetre);
-                    page.PageColor(Colors.White);
-                    page.DefaultTextStyle(x => x.FontSize(11).FontFamily(Fonts.Arial));
-
-                    page.Header().Element(x => ComposeHeader(x, devis, companySettings));
-                    page.Content().Element(x => ComposeContent(x, devis, items, client));
-                    page.Footer().Element(x => ComposeFooter(x, devis));
-                });
-            });
-
-            var prefix = devis.Type switch
-            {
-                "bon_commande" => "BC",
-                "avoir_client" => "Avoir",
-                "avoir_fournisseur" => "Avoir",
-                _ => "Devis"
-            };
-            var tempPath = Path.Combine(Path.GetTempPath(), $"{prefix}_{devis.Id.Substring(0, 8)}.pdf");
-            document.GeneratePdf(tempPath);
-
-            // Open the PDF
-            try
-            {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = tempPath,
-                    UseShellExecute = true
-                });
+                return await GeneratePaymentReceiptPdfInternalAsync(transaction);
             }
-            catch { }
 
-            return tempPath;
-        }
-
-        private void ComposeHeader(IContainer container, PreOrder devis, CompanySettings settings)
-        {
-            var title = devis.Type switch
-            {
-                "bon_commande" => "BON DE COMMANDE",
-                "avoir_client" => "BON D'AVOIR (CLIENT)",
-                "avoir_fournisseur" => "BON D'AVOIR (FOURNISSEUR)",
-                _ => "FACTURE PROFORMA"
-            };
-            var date = devis.CreatedAt.ToLocalTime().ToString("dd/MM/yyyy");
-            var refNo = $"{title.Substring(0, 3)}-{devis.CreatedAt:yyyy}-{devis.Id.Substring(0, 5).ToUpper()}";
-
-            container.Row(row =>
-            {
-                row.RelativeItem().Column(column =>
-                {
-                    column.Item().Text(title).FontSize(20).SemiBold().FontColor(Colors.Blue.Darken2);
-                    column.Item().Text($"N°: {refNo}").FontSize(14);
-                    column.Item().Text($"Date: {date}").FontSize(12);
-                    if (devis.ValidUntil.HasValue && devis.Type == "devis")
-                    {
-                        column.Item().Text($"Valable jusqu'au: {devis.ValidUntil.Value.ToString("dd/MM/yyyy")}").FontSize(12);
-                    }
-                });
-
-                row.RelativeItem().AlignRight().Column(column =>
-                {
-                    if (!string.IsNullOrWhiteSpace(settings.LogoPath) && File.Exists(settings.LogoPath))
-                    {
-                        column.Item().Width(100).Image(settings.LogoPath);
-                    }
-                    column.Item().AlignRight().Text(settings.CompanyName).FontSize(16).SemiBold();
-                    if (!string.IsNullOrWhiteSpace(settings.Address)) column.Item().AlignRight().Text(settings.Address);
-                    if (!string.IsNullOrWhiteSpace(settings.Phone)) column.Item().AlignRight().Text($"Tél: {settings.Phone}");
-                    if (!string.IsNullOrWhiteSpace(settings.Email)) column.Item().AlignRight().Text($"Email: {settings.Email}");
-                });
-            });
-        }
-
-        private void ComposeContent(IContainer container, PreOrder devis, List<PreOrderItem> items, Profile party)
-        {
-            container.PaddingVertical(1, Unit.Centimetre).Column(column =>
-            {
-                column.Spacing(20);
-
-                column.Item().Row(row =>
-                {
-                    var partyRole = devis.Type == "bon_commande" || devis.Type == "avoir_fournisseur" ? "Fournisseur" : "Client";
-                    row.RelativeItem().Component(new AddressComponent(partyRole, party));
-                });
-
-                column.Item().Element(x => ComposeTable(x, items));
-
-                var subtotal = devis.TotalAmount + devis.Discount;
-                column.Item().AlignRight().Width(250).PaddingTop(10).Column(c =>
-                {
-                    c.Item().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).PaddingBottom(5).Row(row =>
-                    {
-                        row.RelativeItem().Text("Sous-total:").SemiBold();
-                        row.RelativeItem().AlignRight().Text($"{subtotal:N2} DA");
-                    });
-                    c.Item().BorderBottom(1).BorderColor(Colors.Grey.Lighten2).PaddingVertical(5).Row(row =>
-                    {
-                        row.RelativeItem().Text("Remise:").SemiBold();
-                        row.RelativeItem().AlignRight().Text($"{devis.Discount:N2} DA");
-                    });
-                    c.Item().PaddingTop(5).Row(row =>
-                    {
-                        row.RelativeItem().Text("Total Net:").FontSize(14).SemiBold();
-                        row.RelativeItem().AlignRight().Text($"{devis.TotalAmount:N2} DA").FontSize(14).SemiBold().FontColor(Colors.Blue.Darken2);
-                    });
-                });
-            });
-        }
-
-        private void ComposeTable(IContainer container, List<PreOrderItem> items)
-        {
-            container.Table(table =>
-            {
-                table.ColumnsDefinition(columns =>
-                {
-                    columns.RelativeColumn(3); // Désignation
-                    columns.RelativeColumn();  // Qté
-                    columns.RelativeColumn();  // Prix U.
-                    columns.RelativeColumn();  // Total
-                });
-
-                table.Header(header =>
-                {
-                    header.Cell().Element(CellStyle).Text("Désignation");
-                    header.Cell().Element(CellStyle).AlignRight().Text("Qté");
-                    header.Cell().Element(CellStyle).AlignRight().Text("Prix U.");
-                    header.Cell().Element(CellStyle).AlignRight().Text("Total");
-
-                    static IContainer CellStyle(IContainer container)
-                    {
-                        return container.DefaultTextStyle(x => x.SemiBold()).PaddingVertical(5).BorderBottom(1).BorderColor(Colors.Black);
-                    }
-                });
-
-                if (items != null)
-                {
-                    foreach (var item in items)
-                    {
-                        table.Cell().Element(CellStyle).Text(text =>
-                        {
-                            text.Span(item.ProductName ?? "Produit inconnu").SemiBold();
-                            
-                            if (!string.IsNullOrWhiteSpace(item.ProductBrand))
-                            {
-                                text.Span($"\nMarque: {item.ProductBrand}").FontSize(10).FontColor(Colors.Grey.Darken2);
-                            }
-                            
-                            if (!string.IsNullOrWhiteSpace(item.ProductReference))
-                            {
-                                text.Span($" | Réf: {item.ProductReference}").FontSize(10).FontColor(Colors.Grey.Darken2);
-                            }
-                            
-                            if (!string.IsNullOrWhiteSpace(item.OriginalTransactionNumber))
-                            {
-                                string dateStr = item.OriginalTransactionDate.HasValue ? $" du {item.OriginalTransactionDate.Value:dd/MM/yyyy}" : "";
-                                text.Span($"\n(Facture: {item.OriginalTransactionNumber}{dateStr})").FontSize(10).FontColor(Colors.Grey.Darken2).Italic();
-                            }
-                        });
-                        table.Cell().Element(CellStyle).AlignRight().Text(item.Quantity.ToString());
-                        table.Cell().Element(CellStyle).AlignRight().Text($"{item.UnitPrice:N2}");
-                        table.Cell().Element(CellStyle).AlignRight().Text($"{item.TotalPrice:N2}");
-
-                        static IContainer CellStyle(IContainer container)
-                        {
-                            return container.BorderBottom(1).BorderColor(Colors.Grey.Lighten2).PaddingVertical(5);
-                        }
-                    }
-                }
-            });
-        }
-
-        private void ComposeFooter(IContainer container, PreOrder devis)
-        {
-            container.AlignCenter().Text(x =>
-            {
-                x.Span("Merci de votre confiance !").SemiBold();
-            });
+            return await GenerateInvoicePdfInternalAsync(transaction, safeItems);
         }
     }
 
     public class AddressComponent : IComponent
     {
         private string Title { get; }
-        private Profile Party { get; }
+        private Profile? Party { get; }
 
-        public AddressComponent(string title, Profile party)
+        public AddressComponent(string title, Profile? party)
         {
             Title = title;
             Party = party;
@@ -446,42 +382,66 @@ namespace StoreFlow.Desktop.Services
         public void Compose(IContainer container)
         {
             if (Party == null) return;
-            
-            container.Column(column =>
+
+            container.Background("#F8FAFC").Border(0.6f).BorderColor("#E2E8F0").Padding(10).Column(column =>
             {
-                column.Spacing(2);
-                column.Item().BorderBottom(1).PaddingBottom(5).Text(Title).SemiBold();
-                column.Item().Text(Party.Name).SemiBold();
-                if (!string.IsNullOrWhiteSpace(Party.Phone)) column.Item().Text($"Tél: {Party.Phone}");
-                if (!string.IsNullOrWhiteSpace(Party.Address)) column.Item().Text($"Adresse: {Party.Address}");
+                column.Spacing(2.5f);
+                column.Item().Text(Title.ToUpperInvariant()).FontSize(8).Bold().FontColor("#64748B");
+
+                var partyName = string.IsNullOrWhiteSpace(Party.Name) ? "Tiers N/A" : Party.Name.Trim();
+                column.Item().Text(t =>
+                {
+                    var span = t.Span(partyName).FontSize(11).Bold().FontColor("#0F172A");
+                    if (ContainsArabicStatic(partyName)) span.DirectionFromRightToLeft();
+                });
+
+                if (!string.IsNullOrWhiteSpace(Party.Phone))
+                    column.Item().Text($"Tél : {Party.Phone.Trim()}").FontSize(9).FontColor("#334155");
+
+                if (!string.IsNullOrWhiteSpace(Party.Address))
+                {
+                    var addr = Party.Address.Trim();
+                    column.Item().Text(t =>
+                    {
+                        var span = t.Span($"Adresse : {addr}").FontSize(9).FontColor("#475569");
+                        if (ContainsArabicStatic(addr)) span.DirectionFromRightToLeft();
+                    });
+                }
+
+                if (!string.IsNullOrWhiteSpace(Party.WilayaName))
+                    column.Item().Text($"Wilaya : {Party.WilayaName.Trim()}").FontSize(8.5f).FontColor("#475569");
+
+                var partyLegal = new List<string>();
+                if (!string.IsNullOrWhiteSpace(Party.RC)) partyLegal.Add($"RC : {Party.RC.Trim()}");
+                if (!string.IsNullOrWhiteSpace(Party.NIF)) partyLegal.Add($"NIF : {Party.NIF.Trim()}");
+                if (partyLegal.Count > 0)
+                    column.Item().Text(string.Join("  |  ", partyLegal)).FontSize(8.5f).SemiBold().FontColor("#334155");
             });
+        }
+
+        private static bool ContainsArabicStatic(string value)
+        {
+            foreach (char ch in value)
+            {
+                if ((ch >= '\u0600' && ch <= '\u06FF') || (ch >= '\u0750' && ch <= '\u077F') || (ch >= '\uFE70' && ch <= '\uFEFF'))
+                    return true;
+            }
+            return false;
         }
     }
 
     public class TransactionAddressComponent : IComponent
     {
-        private string Title { get; }
-        private string? Name { get; }
-        private string? Phone { get; }
+        private readonly AddressComponent _inner;
 
         public TransactionAddressComponent(string title, string? name, string? phone)
         {
-            Title = title;
-            Name = name;
-            Phone = phone;
+            var profile = (string.IsNullOrWhiteSpace(name) || string.Equals(name.Trim(), "Aucun", StringComparison.OrdinalIgnoreCase))
+                ? null
+                : new Profile { Name = name, Phone = phone };
+            _inner = new AddressComponent(title, profile);
         }
 
-        public void Compose(IContainer container)
-        {
-            if (string.IsNullOrWhiteSpace(Name) || Name == "Aucun") return;
-            
-            container.Column(column =>
-            {
-                column.Spacing(2);
-                column.Item().BorderBottom(1).PaddingBottom(5).Text(Title).SemiBold();
-                column.Item().Text(Name).SemiBold();
-                if (!string.IsNullOrWhiteSpace(Phone)) column.Item().Text($"Tél: {Phone}");
-            });
-        }
+        public void Compose(IContainer container) => _inner.Compose(container);
     }
 }

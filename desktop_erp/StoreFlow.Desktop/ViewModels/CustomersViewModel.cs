@@ -1,11 +1,19 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Input;
+using ClosedXML.Excel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Win32;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
 
@@ -31,13 +39,57 @@ namespace StoreFlow.Desktop.ViewModels
         private ObservableCollection<TransactionWithParty> _customerFactures = new();
 
         [ObservableProperty]
-        private ObservableCollection<PreOrder> _customerDevis = new();
+        private string _searchQuery = string.Empty;
 
         [ObservableProperty]
-        private ObservableCollection<Order> _customerInvoices = new();
+        private bool _showOnlyWithDebt;
 
         [ObservableProperty]
-        private string _searchQuery;
+        private string _historySearchQuery = string.Empty;
+
+        [ObservableProperty]
+        private string _historyTypeFilter = "Tout";
+
+        [ObservableProperty]
+        private bool _showCancelledTransactions;
+
+        partial void OnSearchQueryChanged(string value)
+        {
+            _searchDebounceCts?.Cancel();
+            _searchDebounceCts?.Dispose();
+            _searchDebounceCts = new CancellationTokenSource();
+            var ct = _searchDebounceCts.Token;
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(180, ct);
+                    if (!ct.IsCancellationRequested)
+                    {
+                        Application.Current?.Dispatcher.Invoke(ApplyFiltersAndSort);
+                    }
+                }
+                catch (TaskCanceledException) { }
+            });
+        }
+
+        partial void OnShowOnlyWithDebtChanged(bool value)
+        {
+            ApplyFiltersAndSort();
+        }
+
+        [ObservableProperty]
+        private int _sortOption = 0;
+
+        partial void OnSortOptionChanged(int value)
+        {
+            ApplyFiltersAndSort();
+        }
+
+        partial void OnHistorySearchQueryChanged(string value) => ApplyHistoryFilters();
+        partial void OnHistoryTypeFilterChanged(string value) => ApplyHistoryFilters();
+        partial void OnShowCancelledTransactionsChanged(bool value) => ApplyHistoryFilters();
 
         [ObservableProperty]
         private bool _isLoading;
@@ -116,40 +168,59 @@ namespace StoreFlow.Desktop.ViewModels
         private decimal _totalBalance;
 
         [ObservableProperty]
-        private decimal _totalChecks;
-
-        [ObservableProperty]
         private decimal _netExposure;
 
         private readonly SupabaseService _supabaseService;
         private readonly IPreOrderService _preOrderService;
+        private readonly ILocationService _locationService;
+        private readonly IDebtService _debtService;
+        private readonly IPdfGenerationService _pdfGenerationService;
+
+        public bool IsAdmin => _supabaseService.IsAdmin;
+
+        private List<Profile> _allCustomersCache = new();
+        private List<TransactionWithParty> _allCustomerTransactionsCache = new();
+        private DateTime _lastLoadedUtc = DateTime.MinValue;
+        private CancellationTokenSource? _searchDebounceCts;
+        private CancellationTokenSource? _statsCts;
+        private int _statsSeq;
 
         public CustomersViewModel(
             ICustomerService customerService, 
             SupabaseService supabaseService, 
             IPreOrderService preOrderService,
+            ILocationService locationService,
+            IDebtService debtService,
+            IPdfGenerationService pdfGenerationService,
             CreatePreOrderViewModel createPreOrderVM,
             QuickAddClientViewModel quickAddClientVM)
         {
             _customerService = customerService;
             _supabaseService = supabaseService;
             _preOrderService = preOrderService;
+            _locationService = locationService;
+            _debtService = debtService;
+            _pdfGenerationService = pdfGenerationService;
             
             QuickAddClientVM = quickAddClientVM;
             QuickAddClientVM.OnClientAdded = async (newClient) =>
             {
-                await LoadCustomers();
+                await LoadCustomersAsync(forceRefresh: true);
             };
             QuickAddClientVM.OnClientUpdated = async (updatedClient) =>
             {
-                await LoadCustomers();
+                await LoadCustomersAsync(forceRefresh: true);
             };
 
-            CollectionRemindersVM = new CollectionRemindersViewModel(customerService, supabaseService);
-            CollectionRemindersVM.CloseRequested += (s, e) => 
+            CollectionRemindersVM = new CollectionRemindersViewModel(customerService, supabaseService, debtService);
+            CollectionRemindersVM.CloseRequested += async (s, e) => 
             {
                 IsCollectionRemindersVisible = false;
-                _ = LoadPendingRemindersCountAsync(); // Refresh count on close
+                _ = LoadPendingRemindersCountAsync();
+                if (CollectionRemindersVM.AnyPaymentCollected)
+                {
+                    await LoadCustomersAsync(forceRefresh: true);
+                }
             };
 
             CreatePreOrderVM = createPreOrderVM;
@@ -158,11 +229,11 @@ namespace StoreFlow.Desktop.ViewModels
                 IsCreatePreOrderVisible = false;
                 if (SelectedCustomer != null)
                 {
-                    _ = LoadCustomerStatsAsync(SelectedCustomer); // Refresh devis list
+                    _ = LoadCustomerStatsAsync(SelectedCustomer);
                 }
             };
 
-            LoadCustomersCommand.Execute(null);
+            _ = LoadCustomersAsync(forceRefresh: true);
             _ = LoadPendingRemindersCountAsync();
         }
 
@@ -170,11 +241,10 @@ namespace StoreFlow.Desktop.ViewModels
         {
             try
             {
-                var response = await _supabaseService.Client
+                PendingRemindersCount = await _supabaseService.Client
                     .From<CollectionReminder>()
-                    .Where(x => x.Status == "pending")
-                    .Get();
-                PendingRemindersCount = response.Models.Count;
+                    .Where(x => x.Status == StoreFlow.Desktop.Models.TransactionStatus.Pending)
+                    .Count(Postgrest.Constants.CountType.Exact);
             }
             catch
             {
@@ -209,155 +279,175 @@ namespace StoreFlow.Desktop.ViewModels
 
         private async Task LoadCustomerStatsAsync(Profile customer)
         {
+            if (customer == null || string.IsNullOrWhiteSpace(customer.Id)) return;
+
+            _statsCts?.Cancel();
+            _statsCts?.Dispose();
+            _statsCts = new CancellationTokenSource();
+            var ct = _statsCts.Token;
+            var seq = Interlocked.Increment(ref _statsSeq);
+
             try
             {
-                if (Guid.TryParse(customer.Id, out Guid customerGuid))
+                var response = await _supabaseService.Client.From<TransactionWithParty>()
+                    .Filter("party_id", Postgrest.Constants.Operator.Equals, customer.Id)
+                    .Get();
+
+                if (ct.IsCancellationRequested || seq != _statsSeq) return;
+
+                var allModels = response.Models ?? new List<TransactionWithParty>();
+                _allCustomerTransactionsCache = allModels
+                    .Where(t => t.Category == StoreFlow.Desktop.Models.TransactionCategory.Sale
+                             || t.Category == StoreFlow.Desktop.Models.TransactionCategory.SaleReturn
+                             || t.Category == StoreFlow.Desktop.Models.TransactionCategory.CustomerPayment)
+                    .OrderByDescending(t => t.CreatedAt)
+                    .ToList();
+
+                // Strictly exclude cancelled transactions from all customer stats, payments & active invoices
+                var activeSales = allModels
+                    .Where(t => !t.IsCancelled && t.Category == StoreFlow.Desktop.Models.TransactionCategory.Sale)
+                    .ToList();
+                var activeReturns = allModels
+                    .Where(t => !t.IsCancelled && t.Category == StoreFlow.Desktop.Models.TransactionCategory.SaleReturn)
+                    .ToList();
+                var activeSalesAndReturns = allModels
+                    .Where(t => !t.IsCancelled && (t.Category == StoreFlow.Desktop.Models.TransactionCategory.Sale
+                                                 || t.Category == StoreFlow.Desktop.Models.TransactionCategory.SaleReturn))
+                    .OrderByDescending(t => t.CreatedAt)
+                    .ToList();
+
+                if (activeSalesAndReturns.Any())
                 {
-                    var response = await _supabaseService.Client.From<TransactionWithParty>()
-                        .Where(x => x.PartyId == customerGuid)
-                        .Get();
-
-                    // Only consider sales or purchases (depending on role) for "Total purchases"
-                    // If we want all transactions, we can just use response.Models.
-                    // But typically "achats" means "sales" to this customer from the store's perspective.
-                    var sales = response.Models.Where(t => t.Category == "sale" || t.Category == "sale_return").ToList();
-                    var actualSales = response.Models.Where(t => t.Category == "sale").ToList();
-                    var returns = response.Models.Where(t => t.Category == "sale_return").ToList();
-
-                    if (sales.Any())
-                    {
-                        customer.PurchaseCount = actualSales.Count;
-                        customer.TotalPurchasesAmount = actualSales.Sum(x => x.TotalAmount) - returns.Sum(x => x.TotalAmount);
-                        customer.FirstPurchase = sales.Min(x => x.CreatedAt);
-                        customer.LastPurchase = sales.Max(x => x.CreatedAt);
-                    }
-                    else
-                    {
-                        customer.PurchaseCount = 0;
-                        customer.TotalPurchasesAmount = 0;
-                        customer.FirstPurchase = null;
-                        customer.LastPurchase = null;
-                    }
-
-                    var payments = response.Models
-                        .Where(t => t.Category == "customer_payment")
-                        .OrderByDescending(t => t.CreatedAt)
-                        .ToList();
-                    CustomerPayments = new ObservableCollection<TransactionWithParty>(payments);
-                    
-                    var allTransactions = response.Models
-                        .Where(t => t.Category == "sale" || t.Category == "sale_return" || t.Category == "customer_payment")
-                        .OrderByDescending(t => t.CreatedAt)
-                        .ToList();
-                    CustomerSales = new ObservableCollection<TransactionWithParty>(allTransactions);
-
-                    var factures = response.Models
-                        .Where(t => t.Category == "sale" || t.Category == "sale_return")
-                        .OrderByDescending(t => t.CreatedAt)
-                        .ToList();
-                    ApplyFifoInvoiceCalculations(customer, factures);
-                    CustomerFactures = new ObservableCollection<TransactionWithParty>(factures);
-
-                    // Load Orders (Factures)
-                    var ordersResponse = await _supabaseService.Client.From<Order>()
-                        .Where(x => x.CustomerId == customer.Id)
-                        .Get();
-                    CustomerInvoices = new ObservableCollection<Order>(ordersResponse.Models.OrderByDescending(o => o.CreatedAt));
+                    customer.PurchaseCount = activeSales.Count;
+                    customer.TotalPurchasesAmount = Math.Max(0m, activeSales.Sum(x => x.TotalAmount) - activeReturns.Sum(x => x.TotalAmount));
+                    customer.FirstPurchase = activeSalesAndReturns.Min(x => x.CreatedAt);
+                    customer.LastPurchase = activeSalesAndReturns.Max(x => x.CreatedAt);
                 }
                 else
                 {
-                    // Fallback if ID is not a Guid
-                    var response = await _supabaseService.Client.From<TransactionWithParty>()
-                        .Filter("party_id", Postgrest.Constants.Operator.Equals, customer.Id)
-                        .Get();
-                    
-                    var sales = response.Models.Where(t => t.Category == "sale" || t.Category == "sale_return").ToList();
-                    var actualSales = response.Models.Where(t => t.Category == "sale").ToList();
-                    var returns = response.Models.Where(t => t.Category == "sale_return").ToList();
-
-                    if (sales.Any())
-                    {
-                        customer.PurchaseCount = actualSales.Count;
-                        customer.TotalPurchasesAmount = actualSales.Sum(x => x.TotalAmount) - returns.Sum(x => x.TotalAmount);
-                        customer.FirstPurchase = sales.Min(x => x.CreatedAt);
-                        customer.LastPurchase = sales.Max(x => x.CreatedAt);
-                    }
-                    else
-                    {
-                        customer.PurchaseCount = 0;
-                        customer.TotalPurchasesAmount = 0;
-                        customer.FirstPurchase = null;
-                        customer.LastPurchase = null;
-                    }
-
-                    var payments = response.Models
-                        .Where(t => t.Category == "customer_payment")
-                        .OrderByDescending(t => t.CreatedAt)
-                        .ToList();
-                    CustomerPayments = new ObservableCollection<TransactionWithParty>(payments);
-                    
-                    var allTransactions = response.Models
-                        .Where(t => t.Category == "sale" || t.Category == "sale_return" || t.Category == "customer_payment")
-                        .OrderByDescending(t => t.CreatedAt)
-                        .ToList();
-                    CustomerSales = new ObservableCollection<TransactionWithParty>(allTransactions);
-
-                    var factures = response.Models
-                        .Where(t => t.Category == "sale" || t.Category == "sale_return")
-                        .OrderByDescending(t => t.CreatedAt)
-                        .ToList();
-                    ApplyFifoInvoiceCalculations(customer, factures);
-                    CustomerFactures = new ObservableCollection<TransactionWithParty>(factures);
-
-                    // Load Orders (Factures)
-                    var ordersResponse = await _supabaseService.Client.From<Order>()
-                        .Filter("customer_id", Postgrest.Constants.Operator.Equals, customer.Id)
-                        .Get();
-                    CustomerInvoices = new ObservableCollection<Order>(ordersResponse.Models.OrderByDescending(o => o.CreatedAt));
+                    customer.PurchaseCount = 0;
+                    customer.TotalPurchasesAmount = 0m;
+                    customer.FirstPurchase = null;
+                    customer.LastPurchase = null;
                 }
 
-                // Load Devis
-                var devis = await _preOrderService.GetPreOrdersAsync("devis", customer.Id);
-                CustomerDevis = new ObservableCollection<PreOrder>(devis);
+                var payments = allModels
+                    .Where(t => !t.IsCancelled && t.Category == StoreFlow.Desktop.Models.TransactionCategory.CustomerPayment)
+                    .OrderByDescending(t => t.CreatedAt)
+                    .ToList();
+                CustomerPayments = new ObservableCollection<TransactionWithParty>(payments);
 
-                // Force UI update for the selected customer by raising PropertyChanged on SelectedCustomer
+                ApplyFifoInvoiceCalculations(customer, activeSalesAndReturns);
+                CustomerFactures = new ObservableCollection<TransactionWithParty>(activeSalesAndReturns);
+
+                ApplyHistoryFilters();
                 OnPropertyChanged(nameof(SelectedCustomer));
             }
+            catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                ErrorMessage = $"Erreur lors du chargement des statistiques : {ex.Message}";
+                if (seq == _statsSeq)
+                {
+                    ErrorMessage = $"Erreur lors du chargement des statistiques : {ex.Message}";
+                }
             }
         }
 
+        private void ApplyHistoryFilters()
+        {
+            IEnumerable<TransactionWithParty> query = _allCustomerTransactionsCache;
+
+            if (!ShowCancelledTransactions)
+            {
+                query = query.Where(t => !t.IsCancelled);
+            }
+
+            query = HistoryTypeFilter switch
+            {
+                "Ventes" => query.Where(t => t.Category == StoreFlow.Desktop.Models.TransactionCategory.Sale),
+                "Paiements" => query.Where(t => t.Category == StoreFlow.Desktop.Models.TransactionCategory.CustomerPayment),
+                "Retours" => query.Where(t => t.Category == StoreFlow.Desktop.Models.TransactionCategory.SaleReturn),
+                _ => query
+            };
+
+            if (!string.IsNullOrWhiteSpace(HistorySearchQuery))
+            {
+                var q = HistorySearchQuery.Trim();
+                query = query.Where(t =>
+                    t.ShortInvoiceCode.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || (t.DriverName?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (t.PaymentMethod?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (t.Notes?.Contains(q, StringComparison.OrdinalIgnoreCase) == true));
+            }
+
+            CustomerSales = new ObservableCollection<TransactionWithParty>(query.ToList());
+        }
+
         [RelayCommand]
-        private async Task LoadCustomers()
+        private void SetHistoryTypeFilter(string filter)
+        {
+            HistoryTypeFilter = string.IsNullOrWhiteSpace(filter) ? "Tout" : filter;
+        }
+
+        [RelayCommand]
+        private void ClearSearch()
+        {
+            SearchQuery = string.Empty;
+        }
+
+        [RelayCommand]
+        private Task LoadCustomers() => LoadCustomersAsync(forceRefresh: false);
+
+        public async Task LoadCustomersAsync(bool forceRefresh = true)
         {
             if (IsLoading) return;
+
+            if (!forceRefresh && _allCustomersCache.Count > 0 && (DateTime.UtcNow - _lastLoadedUtc) < TimeSpan.FromSeconds(20))
+            {
+                ApplyFiltersAndSort();
+                return;
+            }
 
             try
             {
                 IsLoading = true;
                 ErrorMessage = string.Empty;
 
-                var data = await _customerService.GetCustomersAsync(SearchQuery);
-                
-                // Preserve selection if possible
-                var oldSelectedId = SelectedCustomer?.Id;
+                var dataTask = _customerService.GetCustomersAsync();
+                var initLocTask = _locationService.InitializeCacheAsync();
+                await Task.WhenAll(dataTask, initLocTask);
 
-                Customers = new ObservableCollection<Profile>(data);
-                
-                if (oldSelectedId != null)
+                var data = await dataTask;
+                var wilayas = await _locationService.GetWilayasAsync();
+                var wilayaMap = wilayas.ToDictionary(w => w.WilayaId, w => w.WilayaNameLatin);
+                var communesByWilaya = new Dictionary<int, Dictionary<int, string?>>();
+
+                foreach (var customer in data)
                 {
-                    SelectedCustomer = Customers.FirstOrDefault(x => x.Id == oldSelectedId) ?? Customers.FirstOrDefault();
-                }
-                else if (Customers.Any())
-                {
-                    SelectedCustomer = Customers.First();
+                    if (customer.WilayaId.HasValue && wilayaMap.TryGetValue(customer.WilayaId.Value, out var wName))
+                    {
+                        customer.WilayaName = wName;
+                        if (customer.CommuneId.HasValue)
+                        {
+                            if (!communesByWilaya.TryGetValue(customer.WilayaId.Value, out var cMap))
+                            {
+                                var wCommunes = await _locationService.GetCommunesAsync(customer.WilayaId.Value);
+                                cMap = wCommunes.ToDictionary(c => c.CommuneId, c => c.CommuneNameLatin);
+                                communesByWilaya[customer.WilayaId.Value] = cMap;
+                            }
+                            if (cMap.TryGetValue(customer.CommuneId.Value, out var cName))
+                            {
+                                customer.CommuneName = cName;
+                            }
+                        }
+                    }
                 }
 
-                UpdateFinancialSummaries();
+                _allCustomersCache = data;
+                _lastLoadedUtc = DateTime.UtcNow;
+                ApplyFiltersAndSort();
             }
-            catch (Exception ex)
+            catch (Exception)
             {
                 ErrorMessage = "Erreur lors du chargement des clients. Vérifiez votre connexion.";
             }
@@ -367,19 +457,77 @@ namespace StoreFlow.Desktop.ViewModels
             }
         }
 
-        [RelayCommand]
-        private async Task Search()
+        private void ApplyFiltersAndSort()
         {
-            await LoadCustomers();
+            IEnumerable<Profile> filtered = _allCustomersCache;
+
+            if (!string.IsNullOrWhiteSpace(SearchQuery))
+            {
+                var q = SearchQuery.Trim();
+                filtered = filtered.Where(c =>
+                    (c.Name?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (c.Phone?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (c.Address?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (c.WilayaName?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (c.CommuneName?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (c.HasRealEmail && c.Email!.Contains(q, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            if (ShowOnlyWithDebt)
+            {
+                filtered = filtered.Where(c => c.TotalDebt.HasValue && Math.Abs(c.TotalDebt.Value) > 0m);
+            }
+
+            filtered = SortOption switch
+            {
+                1 => filtered.OrderBy(c => c.TotalDebt ?? 0m).ThenBy(c => c.Name),
+                2 => filtered.OrderByDescending(c => c.TotalDebt ?? 0m).ThenBy(c => c.Name),
+                _ => filtered.OrderBy(c => c.Name)
+            };
+
+            var list = filtered.ToList();
+            var oldSelectedId = SelectedCustomer?.Id;
+
+            Customers = new ObservableCollection<Profile>(list);
+
+            if (oldSelectedId != null)
+            {
+                var matched = Customers.FirstOrDefault(x => x.Id == oldSelectedId) ?? Customers.FirstOrDefault();
+                if (matched != null)
+                {
+                    bool sameRef = ReferenceEquals(SelectedCustomer, matched);
+                    SelectedCustomer = matched;
+                    if (sameRef) _ = LoadCustomerStatsAsync(matched);
+                }
+                else
+                {
+                    SelectedCustomer = null;
+                }
+            }
+            else if (Customers.Any())
+            {
+                SelectedCustomer = Customers.First();
+            }
+            else
+            {
+                SelectedCustomer = null;
+            }
+
+            UpdateFinancialSummaries();
+        }
+
+        [RelayCommand]
+        private void Search()
+        {
+            ApplyFiltersAndSort();
         }
 
         [RelayCommand]
         private async Task RefreshData()
         {
-            await LoadCustomers();
-            StatusMessage = "Données actualisées";
-            await Task.Delay(3000); // Show message for 3 seconds
-            StatusMessage = string.Empty;
+            await LoadCustomersAsync(forceRefresh: true);
+            await LoadPendingRemindersCountAsync();
+            await ShowStatusTemporaryAsync("Données actualisées");
         }
 
         [RelayCommand]
@@ -430,26 +578,44 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task DeleteCustomer(Profile customer)
         {
-            if (customer == null) return;
-            // In a real app, show confirmation dialog first
+            if (!IsAdmin || customer == null) return;
+
+            if (Math.Abs(customer.TotalDebt ?? 0m) > 0.009m)
+            {
+                ErrorMessage = $"Impossible de supprimer « {customer.Name} » car son solde est de {customer.TotalDebt ?? 0m:N2} DA.";
+                MessageBox.Show(ErrorMessage, "Suppression impossible", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var confirm = MessageBox.Show(
+                $"Voulez-vous vraiment supprimer le client « {customer.Name} » ?\nCette action est irréversible.",
+                "Confirmation de suppression",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+
+            if (confirm != MessageBoxResult.Yes) return;
+
             try
             {
                 IsLoading = true;
                 ErrorMessage = string.Empty;
                 await _customerService.DeleteCustomerAsync(customer.Id);
-                await LoadCustomers();
+                IsLoading = false;
+                await LoadCustomersAsync(forceRefresh: true);
+                await ShowStatusTemporaryAsync($"Client « {customer.Name} » supprimé.");
             }
             catch (Exception ex)
             {
-                // Specifically handle Foreign Key violations which contain "23503" or "foreign key" in Postgres
-                if (ex.Message.Contains("23503") || ex.Message.ToLower().Contains("foreign key") || ex.Message.ToLower().Contains("violates foreign key"))
+                var msg = Utils.TabularImportHelper.ExtractReadableError(ex);
+                if (msg.Contains("23503") || msg.Contains("foreign key", StringComparison.OrdinalIgnoreCase))
                 {
-                    ErrorMessage = "Impossible de supprimer ce client car il possède des transactions liées.";
+                    ErrorMessage = "Impossible de supprimer ce client car il possède des transactions ou bons liés.";
                 }
                 else
                 {
-                    ErrorMessage = $"Erreur lors de la suppression : {ex.Message}";
+                    ErrorMessage = msg;
                 }
+                MessageBox.Show(ErrorMessage, "Suppression impossible", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
@@ -460,8 +626,7 @@ namespace StoreFlow.Desktop.ViewModels
         private void UpdateFinancialSummaries()
         {
             if (Customers == null) return;
-            TotalBalance = Customers.Sum(c => c.TotalDebt ?? 0);
-            TotalChecks = 0;
+            TotalBalance = Customers.Sum(c => c.TotalDebt ?? 0m);
             NetExposure = TotalBalance;
         }
 
@@ -505,63 +670,49 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-
-
             if (string.IsNullOrWhiteSpace(PaymentMethod))
             {
                 PaymentErrorMessage = "Veuillez sélectionner un mode de paiement.";
                 return;
             }
 
+            var currentUserId = _supabaseService.Client.Auth.CurrentUser?.Id;
+            if (string.IsNullOrWhiteSpace(currentUserId))
+            {
+                PaymentErrorMessage = "Utilisateur non authentifié. Reconnectez-vous avant d'enregistrer un paiement.";
+                return;
+            }
+
             try
             {
                 IsLoading = true;
+                var amount = Math.Round(PaymentAmount, 2);
+                var customerId = SelectedCustomer.Id;
 
-                var transaction = new Transaction
+                var (success, message) = await _debtService.ProcessPaymentAllocationAsync(
+                    customerId,
+                    "customer",
+                    amount,
+                    PaymentMethod,
+                    PaymentNotes ?? string.Empty,
+                    currentUserId);
+
+                if (!success)
                 {
-                    Id = Guid.NewGuid().ToString(),
-                    Category = "customer_payment",
-                    PartyId = SelectedCustomer.Id,
-                    PartyType = "customer",
-                    TotalAmount = PaymentAmount, // Positive amount to reduce debt correctly
-                    AmountPaid = PaymentAmount,
-                    DebtBefore = SelectedCustomer.TotalDebt ?? 0,
-                    DebtAfter = (SelectedCustomer.TotalDebt ?? 0) - PaymentAmount,
-                    PaymentMethod = PaymentMethod,
-                    CreatedAt = PaymentDate.Date == DateTime.Today 
-                        ? DateTime.UtcNow 
-                        : DateTime.SpecifyKind(PaymentDate.Date, DateTimeKind.Local).Add(DateTime.Now.TimeOfDay).ToUniversalTime(),
-                    Notes = PaymentNotes,
-                    CreatedBy = _supabaseService.Client.Auth.CurrentUser?.Id // Satisfies RLS policy
-                };
-
-                var response = await _supabaseService.Client.From<Transaction>().Insert(transaction);
-
-                // Success
-                IsPaymentOverlayVisible = false;
-                
-                // Fetch fresh profile to fix the caching bug
-                var freshCustomer = await _supabaseService.Client.From<Profile>().Filter("id", Postgrest.Constants.Operator.Equals, SelectedCustomer.Id).Single();
-                if (freshCustomer != null)
-                {
-                    SelectedCustomer.TotalDebt = freshCustomer.TotalDebt;
+                    PaymentErrorMessage = message;
+                    return;
                 }
 
-                StatusMessage = $"Paiement de {PaymentAmount:N2} DA enregistré. Nouveau solde: {((SelectedCustomer.TotalDebt ?? 0)):N2} DA";
-                
-                // Refresh customer stats to update UI
-                await LoadCustomerStatsAsync(SelectedCustomer);
-                
-                // Clear message after delay
-                _ = Task.Run(async () => 
-                {
-                    await Task.Delay(5000);
-                    StatusMessage = string.Empty;
-                });
+                IsPaymentOverlayVisible = false;
+                IsLoading = false;
+                await LoadCustomersAsync(forceRefresh: true);
+
+                var updatedDebt = SelectedCustomer?.TotalDebt ?? 0m;
+                await ShowStatusTemporaryAsync($"Paiement de {amount:N2} DA enregistré. Nouveau solde : {updatedDebt:N2} DA");
             }
             catch (Exception ex)
             {
-                PaymentErrorMessage = $"Erreur: Impossible d'enregistrer le paiement. Veuillez réessayer. Détails: {ex.Message}";
+                PaymentErrorMessage = $"Erreur : Impossible d'enregistrer le paiement. Détails : {ex.Message}";
             }
             finally
             {
@@ -570,23 +721,373 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
+        private async Task ExportCustomerStatementPdfAsync()
+        {
+            if (SelectedCustomer == null) return;
+            ErrorMessage = string.Empty;
+
+            try
+            {
+                IsLoading = true;
+                var activeTx = _allCustomerTransactionsCache.Where(t => !t.IsCancelled).ToList();
+                var activeInv = CustomerFactures.Where(t => !t.IsCancelled).ToList();
+                var path = await _pdfGenerationService.GenerateCustomerStatementPdfAsync(SelectedCustomer, activeTx, activeInv);
+                await ShowStatusTemporaryAsync($"Relevé PDF généré : {Path.GetFileName(path)}");
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de la génération du relevé PDF : {ex.Message}";
+                MessageBox.Show(ErrorMessage, "Erreur PDF", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsLoading = false;
+            }
+        }
+
+        [RelayCommand]
+        private async Task ExportCustomerStatementExcelAsync()
+        {
+            if (SelectedCustomer == null) return;
+            ErrorMessage = string.Empty;
+
+            try
+            {
+                var safeName = string.Join("_", (SelectedCustomer.Name ?? "Client").Split(Path.GetInvalidFileNameChars()));
+                var dialog = new SaveFileDialog
+                {
+                    Filter = "Fichier Excel (*.xlsx)|*.xlsx",
+                    DefaultExt = ".xlsx",
+                    FileName = $"Releve_{safeName}_{DateTime.Now:yyyyMMdd_HHmm}.xlsx",
+                    Title = "Exporter le relevé de compte client (Excel)"
+                };
+
+                if (dialog.ShowDialog() != true) return;
+
+                Utils.TabularImportHelper.ExportPartyStatementToExcel(dialog.FileName, isSupplier: false, SelectedCustomer, _allCustomerTransactionsCache);
+
+                await ShowStatusTemporaryAsync($"Relevé Excel enregistré : {Path.GetFileName(dialog.FileName)}");
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de l'export du relevé Excel : {ex.Message}";
+                MessageBox.Show(ErrorMessage, "Erreur Excel", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+
+        [RelayCommand]
         private async Task ImportCustomers()
         {
-            StatusMessage = "Fonction d'import à venir.";
-            await Task.Delay(3000);
+            ErrorMessage = string.Empty;
             StatusMessage = string.Empty;
+
+            var dialog = new OpenFileDialog
+            {
+                Filter = "Fichiers Excel (*.xlsx;*.xlsm)|*.xlsx;*.xlsm|Fichiers CSV (*.csv)|*.csv|Tous les fichiers (*.*)|*.*",
+                Title = "Importer des clients (Excel)"
+            };
+
+            if (dialog.ShowDialog() != true) return;
+
+            try
+            {
+                IsLoading = true;
+                var rows = Utils.TabularImportHelper.ReadTabularRows(dialog.FileName);
+
+                if (rows.Count < 2)
+                {
+                    ErrorMessage = "Le fichier est vide ou ne contient aucune ligne client.";
+                    MessageBox.Show(ErrorMessage, "Import Clients", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                // Locate the header row within the first few rows (handles Excel files with an optional title row)
+                int headerRowIndex = -1;
+                Dictionary<string, int> colMap = new(StringComparer.OrdinalIgnoreCase);
+                for (int r = 0; r < Math.Min(5, rows.Count); r++)
+                {
+                    var candidate = MapCustomerCsvColumns(rows[r]);
+                    if (candidate.ContainsKey("name"))
+                    {
+                        headerRowIndex = r;
+                        colMap = candidate;
+                        break;
+                    }
+                }
+
+                if (headerRowIndex < 0)
+                {
+                    ErrorMessage = "Colonne 'Nom' introuvable. En-têtes attendus : Nom | Téléphone | Email | Adresse | Wilaya | Commune | Solde (DZD)";
+                    MessageBox.Show(ErrorMessage, "Format Excel invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+
+                var existingCustomers = await _customerService.GetCustomersAsync();
+                var wilayas = await _locationService.GetWilayasAsync();
+                var communesByWilaya = new Dictionary<int, List<Commune>>();
+
+                var existingNames = new HashSet<string>(
+                    existingCustomers.Where(c => !string.IsNullOrWhiteSpace(c.Name))
+                        .Select(c => c.Name!.Trim().ToLowerInvariant()));
+                var existingPhones = new HashSet<string>(
+                    existingCustomers.Select(c => NormalizePhone(c.Phone))
+                        .Where(p => !string.IsNullOrEmpty(p)));
+
+                var toInsert = new List<Profile>();
+                int skippedDuplicates = 0;
+                int invalidRows = 0;
+
+                for (int i = headerRowIndex + 1; i < rows.Count; i++)
+                {
+                    var cols = rows[i];
+                    if (cols.All(string.IsNullOrWhiteSpace)) continue;
+
+                    string name = GetCsvCell(cols, colMap["name"]);
+                    if (string.IsNullOrWhiteSpace(name))
+                    {
+                        invalidRows++;
+                        continue;
+                    }
+
+                    string phone = colMap.TryGetValue("phone", out int phoneIdx) ? GetCsvCell(cols, phoneIdx) : string.Empty;
+                    string normName = name.Trim().ToLowerInvariant();
+                    string normPhone = NormalizePhone(phone);
+
+                    if (existingNames.Contains(normName) || (!string.IsNullOrEmpty(normPhone) && existingPhones.Contains(normPhone)))
+                    {
+                        skippedDuplicates++;
+                        continue;
+                    }
+
+                    string email = colMap.TryGetValue("email", out int emailIdx) ? GetCsvCell(cols, emailIdx) : string.Empty;
+                    string address = colMap.TryGetValue("address", out int addrIdx) ? GetCsvCell(cols, addrIdx) : string.Empty;
+                    string wilayaRaw = colMap.TryGetValue("wilaya", out int wilayaIdx) ? GetCsvCell(cols, wilayaIdx) : string.Empty;
+                    string communeRaw = colMap.TryGetValue("commune", out int communeIdx) ? GetCsvCell(cols, communeIdx) : string.Empty;
+                    string debtRaw = colMap.TryGetValue("debt", out int debtIdx) ? GetCsvCell(cols, debtIdx) : string.Empty;
+
+                    int? wilayaId = ResolveWilayaId(wilayaRaw, wilayas);
+                    int? communeId = null;
+                    if (wilayaId.HasValue && !string.IsNullOrWhiteSpace(communeRaw))
+                    {
+                        if (!communesByWilaya.TryGetValue(wilayaId.Value, out var wCommunes))
+                        {
+                            wCommunes = await _locationService.GetCommunesAsync(wilayaId.Value);
+                            communesByWilaya[wilayaId.Value] = wCommunes;
+                        }
+                        communeId = ResolveCommuneId(communeRaw, wCommunes);
+                    }
+
+                    decimal totalDebt = ParseFlexibleDecimal(debtRaw);
+                    string safeEmail = string.IsNullOrWhiteSpace(email)
+                        ? $"customer_{Guid.NewGuid():N}"[..21] + "@storeflow.int"
+                        : email.Trim();
+
+                    toInsert.Add(new Profile
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Name = name.Trim(),
+                        Phone = string.IsNullOrWhiteSpace(phone) ? null : phone.Trim(),
+                        Email = safeEmail,
+                        Address = string.IsNullOrWhiteSpace(address) ? null : address.Trim(),
+                        WilayaId = wilayaId,
+                        CommuneId = communeId,
+                        TotalDebt = totalDebt,
+                        Role = "customer",
+                        CreatedAt = DateTime.UtcNow
+                    });
+
+                    existingNames.Add(normName);
+                    if (!string.IsNullOrEmpty(normPhone)) existingPhones.Add(normPhone);
+                }
+
+                if (toInsert.Count == 0)
+                {
+                    MessageBox.Show(
+                        $"Aucun nouveau client à importer.\n• Doublons ignorés : {skippedDuplicates}\n• Lignes invalides (sans nom) : {invalidRows}",
+                        "Import Clients",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information);
+                    return;
+                }
+
+                var confirm = MessageBox.Show(
+                    $"Prêt à importer {toInsert.Count} nouveau(x) client(s) :\n" +
+                    $"• Nouveaux clients : {toInsert.Count}\n" +
+                    $"• Doublons ignorés : {skippedDuplicates}\n" +
+                    $"• Lignes invalides ignorées : {invalidRows}\n\nConfirmer l'import ?",
+                    "Confirmation Import Clients",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+
+                if (confirm != MessageBoxResult.Yes) return;
+
+                int inserted = await _customerService.BulkAddCustomersAsync(toInsert);
+                IsLoading = false; // Allow LoadCustomers to run cleanly
+                await LoadCustomersAsync(forceRefresh: true);
+
+                await ShowStatusTemporaryAsync(
+                    $"Import Excel terminé : {inserted} client(s) ajouté(s)" +
+                    (skippedDuplicates > 0 ? $", {skippedDuplicates} doublon(s) ignoré(s)." : "."));
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de l'import : {ex.Message}";
+                MessageBox.Show(ErrorMessage, "Erreur Import", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsLoading = false;
+            }
         }
 
         [RelayCommand]
         private async Task ExportCustomers()
         {
-            StatusMessage = "Fonction d'export à venir.";
-            await Task.Delay(3000);
-            StatusMessage = string.Empty;
+            ErrorMessage = string.Empty;
+
+            if (Customers == null || Customers.Count == 0)
+            {
+                ErrorMessage = "Aucun client à exporter.";
+                return;
+            }
+
+            try
+            {
+                var dialog = new SaveFileDialog
+                {
+                    Filter = "Fichier Excel (*.xlsx)|*.xlsx",
+                    DefaultExt = ".xlsx",
+                    FileName = $"Clients_StoreFlow_{DateTime.Now:yyyyMMdd_HHmm}.xlsx",
+                    Title = "Exporter la liste des clients (Excel)"
+                };
+
+                if (dialog.ShowDialog() != true) return;
+
+                ExportCustomersToExcel(dialog.FileName, Customers);
+                await ShowStatusTemporaryAsync($"Export Excel ({Customers.Count} client(s)) réussi : {Path.GetFileName(dialog.FileName)}");
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de l'export : {ex.Message}";
+                MessageBox.Show(ErrorMessage, "Erreur Export", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
+
+        public static void ExportCustomersToExcel(string filePath, IEnumerable<Profile> customers)
+        {
+            using var workbook = new XLWorkbook();
+            var ws = workbook.Worksheets.Add("Clients");
+
+            string[] headers = { "Nom", "Téléphone", "Email", "Adresse", "Wilaya", "Commune", "Solde (DZD)" };
+            for (int col = 1; col <= headers.Length; col++)
+            {
+                var cell = ws.Cell(1, col);
+                cell.Value = headers[col - 1];
+                cell.Style.Font.Bold = true;
+                cell.Style.Font.FontColor = XLColor.White;
+                cell.Style.Fill.BackgroundColor = XLColor.FromHtml("#1E293B");
+                cell.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+            }
+            ws.Row(1).Height = 24;
+
+            int row = 2;
+            foreach (var c in customers)
+            {
+                ws.Cell(row, 1).Value = c.Name ?? string.Empty;
+
+                // Explicitly format Phone as text so leading zeros (0550...) are preserved in Excel
+                var phoneCell = ws.Cell(row, 2);
+                phoneCell.Style.NumberFormat.Format = "@";
+                phoneCell.Value = c.Phone ?? string.Empty;
+
+                ws.Cell(row, 3).Value = c.Email ?? string.Empty;
+                ws.Cell(row, 4).Value = c.Address ?? string.Empty;
+                ws.Cell(row, 5).Value = c.WilayaName ?? (c.WilayaId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+                ws.Cell(row, 6).Value = c.CommuneName ?? (c.CommuneId?.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+
+                decimal debt = c.TotalDebt ?? 0m;
+                var debtCell = ws.Cell(row, 7);
+                debtCell.Value = debt;
+                debtCell.Style.NumberFormat.Format = "#,##0.00";
+                debtCell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Right;
+                if (debt > 0m)
+                {
+                    debtCell.Style.Font.Bold = true;
+                    debtCell.Style.Font.FontColor = XLColor.FromHtml("#DC2626");
+                }
+                row++;
+            }
+
+            ws.SheetView.FreezeRows(1);
+            if (row > 2)
+            {
+                ws.Range(1, 1, row - 1, headers.Length).SetAutoFilter();
+            }
+
+            try
+            {
+                ws.Columns(1, headers.Length).AdjustToContents(1, 55);
+                for (int col = 1; col <= headers.Length; col++)
+                {
+                    if (ws.Column(col).Width < 14) ws.Column(col).Width = 14;
+                }
+            }
+            catch
+            {
+                ws.Column(1).Width = 28;
+                ws.Column(2).Width = 18;
+                ws.Column(3).Width = 30;
+                ws.Column(4).Width = 32;
+                ws.Column(5).Width = 18;
+                ws.Column(6).Width = 20;
+                ws.Column(7).Width = 16;
+            }
+
+            workbook.SaveAs(filePath);
+        }
+
+        public static List<List<string>> ReadTabularRows(string filePath)
+            => Utils.TabularImportHelper.ReadTabularRows(filePath);
+
+        private async Task ShowStatusTemporaryAsync(string message)
+        {
+            StatusMessage = message;
+            await Task.Delay(4500);
+            if (StatusMessage == message)
+            {
+                StatusMessage = string.Empty;
+            }
+        }
+
+        public static string EscapeCsv(string value)
+            => Utils.TabularImportHelper.EscapeCsv(value);
+
+        public static char DetectCsvDelimiter(string headerLine)
+            => Utils.TabularImportHelper.DetectCsvDelimiter(headerLine);
+
+        public static List<string> ParseCsvLine(string line, char delimiter)
+            => Utils.TabularImportHelper.ParseCsvLine(line, delimiter);
+
+        public static Dictionary<string, int> MapCustomerCsvColumns(List<string> headers)
+            => Utils.TabularImportHelper.MapPartyCsvColumns(headers);
+
+        private static string GetCsvCell(List<string> cols, int index)
+            => Utils.TabularImportHelper.GetCell(cols, index);
+
+        private static string NormalizePhone(string? phone)
+            => Utils.TabularImportHelper.NormalizePhone(phone);
+
+        private static int? ResolveWilayaId(string raw, List<Wilaya> wilayas)
+            => Utils.TabularImportHelper.ResolveWilayaId(raw, wilayas);
+
+        private static int? ResolveCommuneId(string raw, List<Commune> communes)
+            => Utils.TabularImportHelper.ResolveCommuneId(raw, communes);
+
+        public static decimal ParseFlexibleDecimal(string raw)
+            => Utils.TabularImportHelper.ParseFlexibleDecimal(raw);
         private void ApplyFifoInvoiceCalculations(Profile customer, List<TransactionWithParty> salesList)
         {
-            foreach (var invoice in salesList.Where(t => t.Category == "sale"))
+            foreach (var invoice in salesList.Where(t => t.Category == StoreFlow.Desktop.Models.TransactionCategory.Sale))
             {
                 invoice.CalculatedPaidAmount = invoice.AmountPaid;
                 
@@ -604,7 +1105,7 @@ namespace StoreFlow.Desktop.ViewModels
                 }
             }
 
-            foreach (var ret in salesList.Where(t => t.Category == "sale_return"))
+            foreach (var ret in salesList.Where(t => t.Category == StoreFlow.Desktop.Models.TransactionCategory.SaleReturn))
             {
                 ret.CalculatedPaidAmount = 0;
                 ret.CalculatedStatus = "Retour";
@@ -649,55 +1150,36 @@ namespace StoreFlow.Desktop.ViewModels
         private async Task ConvertDevis(PreOrder devis)
         {
             if (devis == null) return;
-            
-            if (devis.Status != "Confirmé")
+
+            if (devis.IsConverted)
             {
-                ErrorMessage = "Seul un devis Confirmé peut être converti en facture.";
+                ErrorMessage = "Cette facture proforma a déjà été convertie.";
                 return;
-            }
-
-            // Verify stock (Warning only as requested)
-            var items = await _preOrderService.GetPreOrderItemsAsync(devis.Id);
-            bool stockWarning = false;
-            foreach (var item in items)
-            {
-                if (Guid.TryParse(item.ProductId, out Guid productIdGuid))
-                {
-                    var productResp = await _supabaseService.Client.From<Product>().Where(p => p.Id == productIdGuid).Get();
-                    var product = productResp.Models.FirstOrDefault();
-                    if (product != null && (product.StockActuel ?? 0) < item.Quantity)
-                    {
-                        stockWarning = true;
-                        break;
-                    }
-                }
-            }
-
-            if (stockWarning)
-            {
-                // In a real UI we would show a Yes/No dialog. WPF MessageBox is used here for simplicity.
-                var result = System.Windows.MessageBox.Show(
-                    "Attention : Le stock est insuffisant pour un ou plusieurs produits de ce devis.\nVoulez-vous quand même procéder à la conversion ?", 
-                    "Stock Insuffisant", 
-                    System.Windows.MessageBoxButton.YesNo, 
-                    System.Windows.MessageBoxImage.Warning);
-                    
-                if (result == System.Windows.MessageBoxResult.No)
-                    return;
             }
 
             IsLoading = true;
             try
             {
-                var result = await _preOrderService.ConvertToTransactionAsync(devis.Id, _supabaseService.Client.Auth.CurrentUser?.Id);
-                if (result.Success)
+                var items = devis.Items != null && devis.Items.Count > 0
+                    ? devis.Items
+                    : await _preOrderService.GetPreOrderItemsAsync(devis.Id!);
+                var ws = await _preOrderService.GetPreOrdersWorkspaceAsync("devis", "Tous", null, null, null, null, 1, 1);
+
+                devis.PartyName ??= SelectedCustomer?.Name;
+                devis.PartyDebt = SelectedCustomer?.TotalDebt ?? devis.PartyDebt;
+
+                IsLoading = false;
+                var dlgVm = new ViewModels.ConvertPreOrderViewModel(_preOrderService, devis, items, ws.Products, ws.OpenRegisters);
+                var win = new Views.ConvertPreOrderWindow(dlgVm);
+                if (System.Windows.Application.Current?.MainWindow != null && System.Windows.Application.Current.MainWindow.IsVisible)
+                    win.Owner = System.Windows.Application.Current.MainWindow;
+
+                if (win.ShowDialog() == true && win.ConversionResult != null)
                 {
-                    System.Windows.MessageBox.Show(result.Message, "Succès", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
-                    await LoadCustomerStatsAsync(SelectedCustomer);
-                }
-                else
-                {
-                    ErrorMessage = result.Message;
+                    System.Windows.MessageBox.Show(
+                        $"Facture Proforma {win.ConversionResult.DocRef} convertie en facture {win.ConversionResult.TxDocRef} avec succès.",
+                        "Conversion réussie", System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
+                    await LoadCustomersAsync(forceRefresh: true);
                 }
             }
             catch (Exception ex)

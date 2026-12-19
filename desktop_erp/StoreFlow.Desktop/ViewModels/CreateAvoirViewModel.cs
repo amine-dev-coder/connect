@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Data;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
@@ -20,31 +24,50 @@ namespace StoreFlow.Desktop.ViewModels
         public string? OriginalTransactionId { get; set; }
         public string? OriginalTransactionNumber { get; set; }
         public DateTime? OriginalTransactionDate { get; set; }
-        
-        [ObservableProperty]
-        private decimal _quantityFacturee;
 
-        [ObservableProperty]
-        private decimal _quantityRetournee;
-
-        [ObservableProperty]
-        private decimal _quantityARetourner;
-
-        [ObservableProperty]
-        private decimal _unitPrice;
+        [ObservableProperty] private decimal _quantityFacturee;
+        [ObservableProperty] private decimal _quantityRetournee;
+        [ObservableProperty] private decimal _quantityARetourner;
+        [ObservableProperty] private decimal _unitPrice;
 
         public decimal MaxUnitPrice { get; set; }
+        public decimal AvailableQty => Math.Max(0, QuantityFacturee - QuantityRetournee);
+        public decimal TotalLigne => Math.Round(QuantityARetourner * UnitPrice, 2);
 
-        public decimal TotalLigne => QuantityARetourner * UnitPrice;
+        public string DisplaySubtitle
+        {
+            get
+            {
+                var parts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(ProductBrand)) parts.Add(ProductBrand);
+                if (!string.IsNullOrWhiteSpace(ProductReference)) parts.Add($"Réf: {ProductReference}");
+                if (!string.IsNullOrWhiteSpace(OriginalTransactionNumber))
+                    parts.Add($"Origine: {OriginalTransactionNumber}");
+                return string.Join(" • ", parts);
+            }
+        }
 
         public Action? OnQuantityOrPriceChanged { get; set; }
 
         partial void OnQuantityARetournerChanged(decimal value)
         {
-            // Validation
-            if (value < 0) QuantityARetourner = 0;
-            if (value > (QuantityFacturee - QuantityRetournee))
-                QuantityARetourner = QuantityFacturee - QuantityRetournee;
+            var maxAvail = Math.Max(0, QuantityFacturee - QuantityRetournee);
+            var floored = Math.Floor(value);
+            if (floored != value)
+            {
+                QuantityARetourner = floored;
+                return;
+            }
+            if (value < 0)
+            {
+                QuantityARetourner = 0;
+                return;
+            }
+            if (maxAvail > 0 && value > maxAvail)
+            {
+                QuantityARetourner = maxAvail;
+                return;
+            }
 
             OnPropertyChanged(nameof(TotalLigne));
             OnQuantityOrPriceChanged?.Invoke();
@@ -52,8 +75,16 @@ namespace StoreFlow.Desktop.ViewModels
 
         partial void OnUnitPriceChanged(decimal value)
         {
-            if (value < 0) UnitPrice = 0;
-            if (value > MaxUnitPrice) UnitPrice = MaxUnitPrice;
+            if (value < 0)
+            {
+                UnitPrice = 0;
+                return;
+            }
+            if (MaxUnitPrice > 0 && value > MaxUnitPrice)
+            {
+                UnitPrice = MaxUnitPrice;
+                return;
+            }
 
             OnPropertyChanged(nameof(TotalLigne));
             OnQuantityOrPriceChanged?.Invoke();
@@ -62,29 +93,38 @@ namespace StoreFlow.Desktop.ViewModels
 
     public partial class LifoDistributionItem : ObservableObject
     {
-        public Transaction? Facture { get; set; }
-        public TransactionItem? OriginalItem { get; set; }
+        public ReturnableInvoiceDto? Facture { get; set; }
+        public ReturnableItemDto? OriginalItem { get; set; }
 
-        public string NumeroFacture => Facture?.Id?.Substring(0, 8) ?? "";
-        public DateTime DateFacture => Facture?.CreatedAt ?? DateTime.MinValue;
-        public decimal PrixUnitaire => OriginalItem?.UnitPrice ?? 0;
-        public decimal QuantiteFacturee => OriginalItem?.Quantity ?? 0;
-        public decimal QuantiteDejaRetournee => OriginalItem?.ReturnedQuantity ?? 0;
-        
-        public decimal QuantiteDisponible => QuantiteFacturee - QuantiteDejaRetournee;
-
-        [ObservableProperty]
-        private decimal _quantiteDistribuee;
-
-        public decimal TotalLigne => QuantiteDistribuee * PrixUnitaire;
-
-        partial void OnQuantiteDistribueeChanged(decimal value)
+        public string DisplayProduct
         {
-            OnPropertyChanged(nameof(TotalLigne));
+            get
+            {
+                var name = OriginalItem?.ProductName ?? "";
+                var refPart = string.IsNullOrWhiteSpace(OriginalItem?.ProductReference) ? "" : $" ({OriginalItem.ProductReference})";
+                var brandPart = string.IsNullOrWhiteSpace(OriginalItem?.ProductBrand) ? "" : $" - {OriginalItem.ProductBrand}";
+                return $"{name}{refPart}{brandPart}".Trim();
+            }
+        }
+
+        public string NumeroFacture => OriginalItem?.DocRef ?? Facture?.DocRef ?? "";
+        public DateTime DateFacture => (OriginalItem?.TransactionDate ?? Facture?.CreatedAt ?? DateTime.MinValue).ToLocalTime();
+        public decimal PrixUnitaire => OriginalItem?.NetUnitPrice ?? 0m;
+        public decimal QuantiteFacturee => OriginalItem?.Quantity ?? 0m;
+        public decimal QuantiteDejaRetournee => OriginalItem?.ReturnedQuantity ?? 0m;
+        public decimal QuantiteDisponible => OriginalItem?.AvailableQty ?? 0m;
+
+        [ObservableProperty] private decimal _quantiteARetourner;
+
+        public decimal MontantLigne => Math.Round(QuantiteARetourner * PrixUnitaire, 2);
+
+        partial void OnQuantiteARetournerChanged(decimal value)
+        {
+            OnPropertyChanged(nameof(MontantLigne));
         }
     }
 
-    public partial class CreateAvoirViewModel : ObservableObject
+    public partial class CreateAvoirViewModel : ObservableObject, IDisposable
     {
         private readonly IPreOrderService _preOrderService;
         private readonly SupabaseService _supabaseService;
@@ -92,47 +132,65 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ISupplierService _supplierService;
         private readonly ITransactionService _transactionService;
         private readonly IPdfGenerationService _pdfGenerationService;
-        // Assuming CashRegisterService exists, otherwise we just check DB or prompt
-        // I will use SupabaseService to check active registers if needed.
 
         public event EventHandler? CloseRequested;
         public event EventHandler? ReloadRequested;
 
-        [ObservableProperty]
-        private bool _isClientContext = true;
+        private bool _isLoadingDraft;
+        private bool _isUpdatingTiersText;
+        private CancellationTokenSource? _historyCts;
+        private PreOrder? _currentPreOrder;
+        private readonly System.Windows.Threading.DispatcherTimer _searchTimer;
 
-        [ObservableProperty]
-        private string _title = "Nouvel Avoir";
+        [ObservableProperty] private bool _isClientContext = true;
+        [ObservableProperty] private string _title = "Nouvel Avoir Client";
+        [ObservableProperty] private string _numeroAvoir = "Auto-généré";
+        [ObservableProperty] private DateTime _dateAvoir = DateTime.Today;
 
-        [ObservableProperty]
-        private ObservableCollection<Profile> _tiersList = new();
+        // Parties & Search
+        [ObservableProperty] private ObservableCollection<Profile> _tiersList = new();
+        public ICollectionView TiersView { get; private set; }
+        [ObservableProperty] private Profile? _selectedTiers;
+        [ObservableProperty] private string _tiersSearchText = string.Empty;
+        [ObservableProperty] private bool _isTiersDropdownOpen;
 
-        [ObservableProperty]
-        private Profile? _selectedTiers;
+        // Returnable Invoices (#FAC- / #ACH-)
+        [ObservableProperty] private ObservableCollection<ReturnableInvoiceDto> _facturesList = new();
+        [ObservableProperty] private ReturnableInvoiceDto? _selectedFacture;
 
-        [ObservableProperty]
-        private ObservableCollection<Transaction> _facturesList = new();
+        // Lines & Totals
+        [ObservableProperty] private ObservableCollection<AvoirItem> _avoirItems = new();
+        [ObservableProperty] private decimal _totalAvoir;
 
-        [ObservableProperty]
-        private Transaction? _selectedFacture;
+        // Settlement & Cash Register
+        [ObservableProperty] private string _modeDeReglement = "Dette";
+        [ObservableProperty] private ObservableCollection<ExpenseRegisterOptionDto> _openRegisters = new();
+        [ObservableProperty] private ExpenseRegisterOptionDto? _selectedRegister;
+        [ObservableProperty] private string _motifRetour = string.Empty;
 
-        [ObservableProperty]
-        private ObservableCollection<AvoirItem> _avoirItems = new();
+        // UI State & Warnings
+        [ObservableProperty] private bool _isLoading;
+        [ObservableProperty] private string _statusMessage = string.Empty;
+        [ObservableProperty] private string _lifoWarningMessage = string.Empty;
 
-        [ObservableProperty]
-        private DateTime _dateAvoir = DateTime.Today;
+        // LIFO Product Search
+        [ObservableProperty] private ObservableCollection<Product> _productsList = new();
+        public ICollectionView ProductsView { get; private set; }
+        [ObservableProperty] private bool _isProductDropdownOpen;
+        [ObservableProperty] private string _searchProductQuery = string.Empty;
+        [ObservableProperty] private string _emptyStateMessage = "Sélectionnez un tiers puis saisissez le nom ou la référence d'un produit...";
+        [ObservableProperty] private decimal _totalQuantityToReturn;
+        [ObservableProperty] private ObservableCollection<LifoDistributionItem> _lifoDistributions = new();
+        [ObservableProperty] private decimal _lifoTotalAmount;
 
-        [ObservableProperty]
-        private string _numeroAvoir = "Auto-généré";
-
-        [ObservableProperty]
-        private string _modeDeReglement = "Dette"; // Dette or Especes
-
-        partial void OnModeDeReglementChanged(string value)
-        {
-            OnPropertyChanged(nameof(IsModeDette));
-            OnPropertyChanged(nameof(IsModeEspeces));
-        }
+        public string PartyFieldLabel => IsClientContext ? "Client *" : "Fournisseur *";
+        public string InvoiceFieldLabel => IsClientContext ? "Facture d'Origine (#FAC) :" : "Achat d'Origine (#ACH) :";
+        public string ModeDetteLabel => IsClientContext
+            ? "Imputation sur Dette Client (réduit la créance / facture)"
+            : "Imputation sur Dette Fournisseur (réduit la dette / achat)";
+        public string ModeEspecesLabel => IsClientContext
+            ? "Remboursement en Espèces (sortie de caisse)"
+            : "Encaissement en Espèces (entrée en caisse)";
 
         public bool IsModeDette
         {
@@ -146,67 +204,24 @@ namespace StoreFlow.Desktop.ViewModels
             set { if (value) ModeDeReglement = "Especes"; }
         }
 
-        [ObservableProperty]
-        private string _motifRetour = string.Empty;
+        public decimal SelectedTiersDebt => SelectedTiers?.TotalDebt ?? 0m;
+        public string SelectedTiersSubInfo => SelectedTiers == null
+            ? "Aucun tiers sélectionné"
+            : $"{SelectedTiers.Phone ?? "Sans tél."} • {SelectedTiers.WilayaName ?? ""}".Trim(' ', '•');
 
-        [ObservableProperty]
-        private decimal _totalAvoir;
-
-        [ObservableProperty]
-        private bool _isLoading;
-
-        [ObservableProperty]
-        private string _statusMessage = string.Empty;
-
-        [ObservableProperty]
-        private string _searchProductQuery = string.Empty;
-
-        [ObservableProperty]
-        private string _emptyStateMessage = "Saisissez le nom ou la référence d'un produit pour rechercher...";
-
-        private System.Windows.Threading.DispatcherTimer _searchTimer;
-
-        partial void OnSearchProductQueryChanged(string value)
+        partial void OnIsClientContextChanged(bool value)
         {
-            if (SelectedTiers == null)
-            {
-                EmptyStateMessage = "Veuillez d'abord sélectionner un client/fournisseur.";
-                return;
-            }
-
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                LifoDistributions.Clear();
-                LifoTotalAmount = 0;
-                EmptyStateMessage = "Saisissez le nom ou la référence d'un produit pour rechercher...";
-                return;
-            }
-            
-            _searchTimer?.Stop();
-            _searchTimer?.Start();
+            OnPropertyChanged(nameof(PartyFieldLabel));
+            OnPropertyChanged(nameof(InvoiceFieldLabel));
+            OnPropertyChanged(nameof(ModeDetteLabel));
+            OnPropertyChanged(nameof(ModeEspecesLabel));
         }
 
-        [ObservableProperty]
-        private decimal _totalQuantityToReturn;
-
-        partial void OnTotalQuantityToReturnChanged(decimal value)
+        partial void OnModeDeReglementChanged(string value)
         {
-            CalculerDistributionLIFO();
+            OnPropertyChanged(nameof(IsModeDette));
+            OnPropertyChanged(nameof(IsModeEspeces));
         }
-
-        [ObservableProperty]
-        private ObservableCollection<LifoDistributionItem> _lifoDistributions = new();
-
-        [ObservableProperty]
-        private decimal _lifoTotalAmount;
-
-        [ObservableProperty]
-        private bool _isPreviewMode;
-
-        // ------------------------------------
-
-        // Current PreOrder being edited, null if creating new
-        private PreOrder? _currentPreOrder;
 
         public CreateAvoirViewModel(
             IPreOrderService preOrderService,
@@ -223,481 +238,651 @@ namespace StoreFlow.Desktop.ViewModels
             _transactionService = transactionService;
             _pdfGenerationService = pdfGenerationService;
 
+            TiersView = CollectionViewSource.GetDefaultView(TiersList);
+            ProductsView = CollectionViewSource.GetDefaultView(ProductsList);
+
             _searchTimer = new System.Windows.Threading.DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(400)
+                Interval = TimeSpan.FromMilliseconds(220)
             };
-            _searchTimer.Tick += async (s, e) =>
-            {
-                _searchTimer.Stop();
-                await RechercherHistoriqueProduitAsync();
-            };
+            _searchTimer.Tick += SearchTimer_Tick;
         }
 
-        public async Task InitializeAsync(bool isClientContext)
+        private void SearchTimer_Tick(object? sender, EventArgs e)
         {
-            IsClientContext = isClientContext;
-            Title = IsClientContext ? "Nouvel Avoir Client" : "Nouvel Avoir Fournisseur";
-            _currentPreOrder = null;
-            NumeroAvoir = "Auto-généré";
-            DateAvoir = DateTime.Today;
-            SelectedTiers = null;
-            SelectedFacture = null;
-            FacturesList.Clear();
-            AvoirItems.Clear();
-            ModeDeReglement = "Dette";
-            MotifRetour = string.Empty;
-            TotalAvoir = 0;
-            StatusMessage = string.Empty;
-
-            await LoadTiersAsync();
+            _searchTimer.Stop();
+            ComputeLifoCandidates();
         }
 
-        public async Task InitializeForEditAsync(PreOrder preOrder, bool isClientContext)
+        public async Task InitializeAsync(
+            bool isClientContext,
+            List<Profile>? preloadedParties = null,
+            List<ExpenseRegisterOptionDto>? openRegisters = null)
         {
-            IsClientContext = isClientContext;
-            Title = IsClientContext ? "Modifier Avoir Client" : "Modifier Avoir Fournisseur";
-            _currentPreOrder = preOrder;
-            NumeroAvoir = preOrder.Id ?? "Auto-généré";
-            DateAvoir = preOrder.CreatedAt;
-            MotifRetour = preOrder.Notes ?? "";
-            // Extract PaymentMethod from preOrder or default to Dette
-            ModeDeReglement = "Dette"; // Default, could be extracted if stored
-
-            await LoadTiersAsync();
-            
-            if (!string.IsNullOrEmpty(preOrder.PartyId))
-            {
-                SelectedTiers = TiersList.FirstOrDefault(t => t.Id == preOrder.PartyId);
-                if (SelectedTiers != null)
-                {
-                    await LoadFacturesAsync();
-                    if (!string.IsNullOrEmpty(preOrder.ConvertedTransactionId))
-                    {
-                        SelectedFacture = FacturesList.FirstOrDefault(f => f.Id == preOrder.ConvertedTransactionId);
-                        // If we are editing, we also need to load the saved PreOrderItems and map them.
-                        // We will call LoadFactureItemsAsync, then overwrite QuantityARetourner with what was saved in PreOrderItems.
-                        if (SelectedFacture != null)
-                        {
-                            await LoadFactureItemsAsync();
-                            var savedItems = await _preOrderService.GetPreOrderItemsAsync(preOrder.Id);
-                            foreach (var ai in AvoirItems)
-                            {
-                                var savedItem = savedItems.FirstOrDefault(si => si.ProductId == ai.ProductId);
-                                if (savedItem != null)
-                                {
-                                    ai.QuantityARetourner = savedItem.Quantity;
-                                    ai.UnitPrice = savedItem.UnitPrice;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            CalculerTotal();
-        }
-
-        private async Task LoadTiersAsync()
-        {
-            IsLoading = true;
+            _isLoadingDraft = true;
             try
             {
-                if (IsClientContext)
-                {
-                    var clients = await _customerService.GetCustomersAsync();
-                    TiersList = new ObservableCollection<Profile>(clients);
-                }
-                else
-                {
-                    var fournisseurs = await _supplierService.GetSuppliersAsync();
-                    TiersList = new ObservableCollection<Profile>(fournisseurs);
-                }
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = $"Erreur chargement Tiers: {ex.Message}";
+                IsClientContext = isClientContext;
+                Title = IsClientContext ? "Nouvel Avoir Client (#AVR)" : "Nouvel Avoir Fournisseur (#AVF)";
+                _currentPreOrder = null;
+                NumeroAvoir = "Auto-généré";
+                DateAvoir = DateTime.Today;
+                SelectedTiers = null;
+                _isUpdatingTiersText = true;
+                TiersSearchText = string.Empty;
+                _isUpdatingTiersText = false;
+                IsTiersDropdownOpen = false;
+
+                FacturesList.Clear();
+                SelectedFacture = null;
+                AvoirItems.Clear();
+                LifoDistributions.Clear();
+                SearchProductQuery = string.Empty;
+                TotalQuantityToReturn = 0;
+                LifoTotalAmount = 0;
+                LifoWarningMessage = string.Empty;
+                EmptyStateMessage = "Sélectionnez un tiers puis recherchez un article ou choisissez une facture d'origine.";
+                ModeDeReglement = "Dette";
+                MotifRetour = string.Empty;
+                TotalAvoir = 0;
+                StatusMessage = string.Empty;
+
+                await LoadPartiesAndRegistersAsync(preloadedParties, openRegisters);
             }
             finally
             {
-                IsLoading = false;
+                _isLoadingDraft = false;
             }
+        }
+
+        public async Task InitializeForEditAsync(
+            PreOrder preOrder,
+            bool isClientContext,
+            List<Profile>? preloadedParties = null,
+            List<ExpenseRegisterOptionDto>? openRegisters = null)
+        {
+            _isLoadingDraft = true;
+            try
+            {
+                IsClientContext = isClientContext;
+                Title = IsClientContext ? $"Modifier Avoir Client {preOrder.ShortId}" : $"Modifier Avoir Fournisseur {preOrder.ShortId}";
+                _currentPreOrder = preOrder;
+                NumeroAvoir = preOrder.ShortId;
+                DateAvoir = preOrder.LocalCreatedAt.Date;
+                MotifRetour = preOrder.Notes ?? string.Empty;
+                ModeDeReglement = string.Equals(preOrder.SettlementMode, "cash", StringComparison.OrdinalIgnoreCase)
+                    ? "Especes"
+                    : "Dette";
+                StatusMessage = string.Empty;
+                LifoWarningMessage = string.Empty;
+
+                await LoadPartiesAndRegistersAsync(preloadedParties, openRegisters);
+
+                if (!string.IsNullOrWhiteSpace(preOrder.CashRegisterId))
+                {
+                    SelectedRegister = OpenRegisters.FirstOrDefault(r =>
+                        string.Equals(r.Id.ToString(), preOrder.CashRegisterId, StringComparison.OrdinalIgnoreCase))
+                        ?? OpenRegisters.FirstOrDefault();
+                }
+
+                SelectedTiers = TiersList.FirstOrDefault(t => t.Id == preOrder.PartyId);
+                if (SelectedTiers != null)
+                {
+                    _isUpdatingTiersText = true;
+                    TiersSearchText = SelectedTiers.Name ?? string.Empty;
+                    _isUpdatingTiersText = false;
+                    OnPropertyChanged(nameof(SelectedTiersDebt));
+                    OnPropertyChanged(nameof(SelectedTiersSubInfo));
+                }
+
+                await LoadReturnableInvoicesForSelectedPartyAsync();
+
+                if (!string.IsNullOrEmpty(preOrder.ConvertedTransactionId) &&
+                    Guid.TryParse(preOrder.ConvertedTransactionId, out var txGuid))
+                {
+                    SelectedFacture = FacturesList.FirstOrDefault(f => f.Id == txGuid);
+                }
+
+                // Always hydrate saved draft items (supports both single-invoice and LIFO multi-invoice drafts!)
+                var savedItems = await _preOrderService.GetPreOrderItemsAsync(preOrder.Id ?? string.Empty);
+                var allHistoryItems = FacturesList.SelectMany(f => f.Items).ToList();
+
+                AvoirItems.Clear();
+                foreach (var pi in savedItems)
+                {
+                    ReturnableItemDto? match = null;
+                    if (!string.IsNullOrWhiteSpace(pi.OriginalTransactionItemId) &&
+                        Guid.TryParse(pi.OriginalTransactionItemId, out var origItemGuid))
+                    {
+                        match = allHistoryItems.FirstOrDefault(h => h.Id == origItemGuid);
+                    }
+                    if (match == null && !string.IsNullOrWhiteSpace(pi.OriginalTransactionId) &&
+                        Guid.TryParse(pi.OriginalTransactionId, out var origTxGuid) &&
+                        Guid.TryParse(pi.ProductId, out var prodGuid))
+                    {
+                        match = allHistoryItems.FirstOrDefault(h => h.TransactionId == origTxGuid && h.ProductId == prodGuid);
+                    }
+
+                    var item = new AvoirItem
+                    {
+                        OriginalItemId = match?.Id.ToString() ?? pi.OriginalTransactionItemId,
+                        ProductId = pi.ProductId,
+                        ProductName = match?.ProductName ?? pi.ProductName,
+                        ProductBrand = match?.ProductBrand ?? pi.ProductBrand,
+                        ProductReference = match?.ProductReference ?? pi.ProductReference,
+                        OriginalTransactionId = match?.TransactionId.ToString() ?? pi.OriginalTransactionId ?? preOrder.ConvertedTransactionId,
+                        OriginalTransactionNumber = match?.DocRef ?? pi.OriginalTransactionNumber,
+                        OriginalTransactionDate = match?.TransactionDate ?? pi.OriginalTransactionDate,
+                        QuantityFacturee = match?.Quantity ?? pi.Quantity,
+                        QuantityRetournee = match?.ReturnedQuantity ?? 0m,
+                        MaxUnitPrice = match?.NetUnitPrice ?? pi.UnitPrice,
+                        UnitPrice = pi.UnitPrice,
+                        QuantityARetourner = pi.Quantity
+                    };
+                    item.OnQuantityOrPriceChanged = RecalculateTotal;
+                    AvoirItems.Add(item);
+                }
+
+                RecalculateTotal();
+            }
+            finally
+            {
+                _isLoadingDraft = false;
+            }
+        }
+
+        private async Task LoadPartiesAndRegistersAsync(
+            List<Profile>? preloadedParties,
+            List<ExpenseRegisterOptionDto>? openRegisters)
+        {
+            List<Profile> parties;
+            if (preloadedParties != null && preloadedParties.Count > 0)
+            {
+                parties = preloadedParties;
+            }
+            else
+            {
+                parties = IsClientContext
+                    ? await _customerService.GetCustomersAsync()
+                    : await _supplierService.GetSuppliersAsync();
+            }
+
+            TiersList.Clear();
+            foreach (var p in parties.OrderBy(x => x.Name))
+            {
+                TiersList.Add(p);
+            }
+
+            TiersView = CollectionViewSource.GetDefaultView(TiersList);
+            TiersView.Filter = obj =>
+            {
+                if (obj is not Profile p) return false;
+                if (string.IsNullOrWhiteSpace(TiersSearchText)) return true;
+                return (p.Name?.Contains(TiersSearchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                       (p.Phone?.Contains(TiersSearchText, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                       (p.WilayaName?.Contains(TiersSearchText, StringComparison.OrdinalIgnoreCase) ?? false);
+            };
+            OnPropertyChanged(nameof(TiersView));
+
+            OpenRegisters.Clear();
+            if (openRegisters != null && openRegisters.Count > 0)
+            {
+                foreach (var r in openRegisters) OpenRegisters.Add(r);
+            }
+            else
+            {
+                var ws = await _preOrderService.GetAvoirsWorkspaceAsync(
+                    IsClientContext ? "avoir_client" : "avoir_fournisseur",
+                    page: 1,
+                    pageSize: 1);
+                foreach (var r in ws.OpenRegisters) OpenRegisters.Add(r);
+            }
+
+            SelectedRegister ??= OpenRegisters.FirstOrDefault();
+        }
+
+        partial void OnTiersSearchTextChanged(string value)
+        {
+            if (_isUpdatingTiersText) return;
+            TiersView?.Refresh();
+            IsTiersDropdownOpen = !string.IsNullOrWhiteSpace(value) && TiersView != null && !TiersView.IsEmpty;
         }
 
         partial void OnSelectedTiersChanged(Profile? value)
         {
-            SelectedFacture = null;
-            FacturesList.Clear();
-            AvoirItems.Clear();
-            TotalAvoir = 0;
+            OnPropertyChanged(nameof(SelectedTiersDebt));
+            OnPropertyChanged(nameof(SelectedTiersSubInfo));
+
+            if (_isLoadingDraft) return;
+
             if (value != null)
             {
-                _ = LoadFacturesAsync();
+                _isUpdatingTiersText = true;
+                TiersSearchText = value.Name ?? string.Empty;
+                _isUpdatingTiersText = false;
+                IsTiersDropdownOpen = false;
+                _ = LoadReturnableInvoicesForSelectedPartyAsync();
             }
-        }
-
-        private async Task LoadFacturesAsync()
-        {
-            if (SelectedTiers == null) return;
-            IsLoading = true;
-            try
+            else
             {
-                var category = IsClientContext ? "sale" : "purchase";
-                var res = await _supabaseService.Client.From<Transaction>()
-                    .Where(t => t.PartyId == SelectedTiers.Id && t.Category == category)
-                    .Get();
-                
-                var validTxs = res.Models.OrderByDescending(t => t.CreatedAt).ToList();
-                FacturesList = new ObservableCollection<Transaction>(validTxs);
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = $"Erreur chargement Factures: {ex.Message}";
-            }
-            finally
-            {
-                IsLoading = false;
-            }
-        }
-
-        partial void OnSelectedFactureChanged(Transaction? value)
-        {
-            if (value != null && _currentPreOrder == null) // Only auto-load if creating new
-            {
-                _ = LoadFactureItemsAsync();
-            }
-        }
-
-        private async Task LoadFactureItemsAsync()
-        {
-            if (SelectedFacture == null) return;
-            IsLoading = true;
-            try
-            {
-                // We fetch the items of the selected transaction
-                var response = await _supabaseService.Client.From<TransactionItem>()
-                    .Where(ti => ti.TransactionId == SelectedFacture.Id).Get();
-                    
-                var items = response.Models;
+                FacturesList.Clear();
+                SelectedFacture = null;
                 AvoirItems.Clear();
-
-                foreach (var item in items)
-                {
-                    var ai = new AvoirItem
-                    {
-                        OriginalItemId = item.Id,
-                        ProductId = item.ProductId,
-                        ProductName = item.ProductName,
-                        ProductBrand = item.ProductBrand,
-                        ProductReference = item.ProductReference,
-                        QuantityFacturee = item.Quantity,
-                        QuantityRetournee = item.ReturnedQuantity,
-                        QuantityARetourner = 0,
-                        MaxUnitPrice = item.UnitPrice,
-                        UnitPrice = item.UnitPrice,
-                        OnQuantityOrPriceChanged = CalculerTotal
-                    };
-                    AvoirItems.Add(ai);
-                }
-                CalculerTotal();
-            }
-            catch (Exception ex)
-            {
-                StatusMessage = $"Erreur chargement articles: {ex.Message}";
-            }
-            finally
-            {
-                IsLoading = false;
+                ProductsList.Clear();
+                LifoDistributions.Clear();
+                TotalAvoir = 0;
             }
         }
 
-        // --- SMART AVOIR LIFO LOGIC ---
-        [RelayCommand]
-        private async Task RechercherHistoriqueProduitAsync()
+        private async Task LoadReturnableInvoicesForSelectedPartyAsync()
+        {
+            _historyCts?.Cancel();
+            _historyCts?.Dispose();
+            _historyCts = new CancellationTokenSource();
+            var ct = _historyCts.Token;
+
+            FacturesList.Clear();
+            ProductsList.Clear();
+
+            if (SelectedTiers == null || !Guid.TryParse(SelectedTiers.Id, out var partyGuid))
+                return;
+
+            IsLoading = true;
+            try
+            {
+                var cat = IsClientContext ? "sale" : "purchase";
+                var res = await _preOrderService.GetPartyReturnableHistoryAsync(partyGuid, cat, cancellationToken: ct);
+                if (ct.IsCancellationRequested) return;
+
+                foreach (var inv in res.Invoices)
+                {
+                    FacturesList.Add(inv);
+                }
+
+                // Populate searchable ProductsList from the party's actual returnable SKUs!
+                var distinctProducts = res.Invoices
+                    .SelectMany(f => f.Items)
+                    .GroupBy(i => i.ProductId)
+                    .Select(g =>
+                    {
+                        var first = g.First();
+                        var totalAvail = g.Sum(x => x.AvailableQty);
+                        return new Product
+                        {
+                            Id = first.ProductId,
+                            Name = first.ProductName,
+                            Brand = first.ProductBrand,
+                            Reference = first.ProductReference,
+                            StockActuel = totalAvail,
+                            PricePerUnit = first.NetUnitPrice
+                        };
+                    })
+                    .OrderBy(p => p.Name)
+                    .ToList();
+
+                foreach (var prod in distinctProducts)
+                {
+                    ProductsList.Add(prod);
+                }
+
+                ProductsView = CollectionViewSource.GetDefaultView(ProductsList);
+                ProductsView.Filter = obj =>
+                {
+                    if (obj is not Product p) return false;
+                    if (string.IsNullOrWhiteSpace(SearchProductQuery)) return true;
+                    return (p.Name?.Contains(SearchProductQuery, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                           (p.Reference?.Contains(SearchProductQuery, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                           (p.Brand?.Contains(SearchProductQuery, StringComparison.OrdinalIgnoreCase) ?? false);
+                };
+                OnPropertyChanged(nameof(ProductsView));
+
+                EmptyStateMessage = res.Invoices.Count == 0
+                    ? "Aucune facture non annulée avec articles retournables pour ce tiers."
+                    : "Saisissez le nom ou la référence d'un produit, ou sélectionnez une facture ci-dessus.";
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex)
+            {
+                StatusMessage = $"Erreur lors du chargement de l'historique : {ex.Message}";
+            }
+            finally
+            {
+                if (!ct.IsCancellationRequested) IsLoading = false;
+            }
+        }
+
+        partial void OnSelectedFactureChanged(ReturnableInvoiceDto? value)
+        {
+            if (_isLoadingDraft) return;
+            if (value == null) return;
+
+            AvoirItems.Clear();
+            foreach (var orig in value.Items)
+            {
+                var line = new AvoirItem
+                {
+                    OriginalItemId = orig.Id.ToString(),
+                    ProductId = orig.ProductId.ToString(),
+                    ProductName = orig.ProductName,
+                    ProductBrand = orig.ProductBrand,
+                    ProductReference = orig.ProductReference,
+                    OriginalTransactionId = value.Id.ToString(),
+                    OriginalTransactionNumber = value.DocRef,
+                    OriginalTransactionDate = value.CreatedAt,
+                    QuantityFacturee = orig.Quantity,
+                    QuantityRetournee = orig.ReturnedQuantity,
+                    MaxUnitPrice = orig.NetUnitPrice,
+                    UnitPrice = orig.NetUnitPrice,
+                    QuantityARetourner = 0
+                };
+                line.OnQuantityOrPriceChanged = RecalculateTotal;
+                AvoirItems.Add(line);
+            }
+
+            RecalculateTotal();
+        }
+
+        partial void OnSearchProductQueryChanged(string value)
         {
             if (SelectedTiers == null)
             {
-                EmptyStateMessage = "Veuillez d'abord sélectionner un client/fournisseur.";
+                EmptyStateMessage = "Veuillez d'abord sélectionner un tiers.";
+                IsProductDropdownOpen = false;
                 return;
             }
-            if (string.IsNullOrWhiteSpace(SearchProductQuery)) return;
 
-            IsLoading = true;
-            try
+            if (string.IsNullOrWhiteSpace(value))
             {
-                var category = IsClientContext ? "sale" : "purchase";
-                var history = await _transactionService.GetHistoriqueProduitParTiersAsync(SelectedTiers.Id, category, SearchProductQuery);
-                
                 LifoDistributions.Clear();
-                foreach (var tuple in history)
-                {
-                    // Calculate available quantity
-                    var available = tuple.Item.Quantity - tuple.Item.ReturnedQuantity;
-                    if (available > 0)
-                    {
-                        LifoDistributions.Add(new LifoDistributionItem
-                        {
-                            Facture = tuple.Transaction,
-                            OriginalItem = tuple.Item,
-                            QuantiteDistribuee = 0
-                        });
-                    }
-                }
+                LifoTotalAmount = 0;
+                LifoWarningMessage = string.Empty;
+                EmptyStateMessage = "Saisissez le nom ou la référence d'un produit pour rechercher...";
+                IsProductDropdownOpen = false;
+                ProductsView?.Refresh();
+                return;
+            }
 
-                if (LifoDistributions.Count == 0)
+            ProductsView?.Refresh();
+            IsProductDropdownOpen = ProductsView != null && !ProductsView.IsEmpty;
+
+            _searchTimer.Stop();
+            _searchTimer.Start();
+        }
+
+        partial void OnTotalQuantityToReturnChanged(decimal value)
+        {
+            CalculerDistributionLIFO();
+        }
+
+        [RelayCommand]
+        private Task RechercherHistoriqueProduitAsync()
+        {
+            ComputeLifoCandidates();
+            return Task.CompletedTask;
+        }
+
+        private void ComputeLifoCandidates()
+        {
+            LifoDistributions.Clear();
+            LifoTotalAmount = 0;
+            LifoWarningMessage = string.Empty;
+
+            if (SelectedTiers == null)
+            {
+                EmptyStateMessage = "Veuillez d'abord sélectionner un tiers.";
+                return;
+            }
+
+            var q = SearchProductQuery?.Trim() ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(q))
+            {
+                EmptyStateMessage = "Saisissez le nom ou la référence d'un produit pour rechercher...";
+                return;
+            }
+
+            // Already cached in FacturesList ordered newest-first (LIFO)!
+            var matches = FacturesList
+                .SelectMany(f => f.Items.Select(it => (Facture: f, Item: it)))
+                .Where(pair =>
+                    (pair.Item.ProductName?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (pair.Item.ProductReference?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false) ||
+                    (pair.Item.ProductBrand?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false))
+                .OrderByDescending(pair => pair.Item.TransactionDate)
+                .ToList();
+
+            if (matches.Count == 0)
+            {
+                EmptyStateMessage = $"Aucune ligne retournable trouvée pour « {q} ».";
+                return;
+            }
+
+            foreach (var pair in matches)
+            {
+                LifoDistributions.Add(new LifoDistributionItem
                 {
-                    EmptyStateMessage = "Aucun produit trouvé.";
-                }
-                
-                CalculerDistributionLIFO();
-                IsPreviewMode = false;
+                    Facture = pair.Facture,
+                    OriginalItem = pair.Item
+                });
             }
-            catch (Exception ex)
-            {
-                StatusMessage = $"Erreur recherche: {ex.Message}";
-            }
-            finally
-            {
-                IsLoading = false;
-            }
+
+            CalculerDistributionLIFO();
         }
 
         private void CalculerDistributionLIFO()
         {
-            decimal remainingToReturn = TotalQuantityToReturn;
-            LifoTotalAmount = 0;
+            LifoWarningMessage = string.Empty;
+            if (LifoDistributions.Count == 0)
+            {
+                LifoTotalAmount = 0;
+                return;
+            }
 
+            decimal totalDisponible = LifoDistributions.Sum(x => x.QuantiteDisponible);
+            decimal remaining = Math.Max(0, Math.Floor(TotalQuantityToReturn));
+
+            if (remaining > totalDisponible)
+            {
+                LifoWarningMessage = $"Quantité demandée ({remaining:N0}) supérieure au solde retournable total ({totalDisponible:N0}). Plafonnée à {totalDisponible:N0}.";
+                remaining = totalDisponible;
+            }
+
+            decimal totalAmt = 0m;
             foreach (var item in LifoDistributions)
             {
-                if (remainingToReturn > 0)
+                if (remaining <= 0)
                 {
-                    decimal toTake = Math.Min(remainingToReturn, item.QuantiteDisponible);
-                    item.QuantiteDistribuee = toTake;
-                    remainingToReturn -= toTake;
+                    item.QuantiteARetourner = 0;
                 }
                 else
                 {
-                    item.QuantiteDistribuee = 0;
+                    decimal take = Math.Min(remaining, item.QuantiteDisponible);
+                    item.QuantiteARetourner = take;
+                    remaining -= take;
+                    totalAmt += Math.Round(take * item.PrixUnitaire, 2);
                 }
-
-                LifoTotalAmount += item.TotalLigne;
             }
 
-            // Warning if quantity is too high
-            if (remainingToReturn > 0 && TotalQuantityToReturn > 0)
-            {
-                MessageBox.Show($"La quantité demandée ({TotalQuantityToReturn}) dépasse la quantité totale disponible dans l'historique ({TotalQuantityToReturn - remainingToReturn}).", "Quantité excessive", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
+            LifoTotalAmount = Math.Round(totalAmt, 2);
         }
 
         [RelayCommand]
         private void AjouterLignesAvoir()
         {
-            if (SelectedTiers == null) return;
-            var itemsToReturn = LifoDistributions.Where(x => x.QuantiteDistribuee > 0).ToList();
-            if (itemsToReturn.Count == 0)
+            var itemsToAdd = LifoDistributions.Where(x => x.QuantiteARetourner > 0).ToList();
+            if (itemsToAdd.Count == 0)
             {
-                MessageBox.Show("Aucune quantité distribuée.", "Avertissement", MessageBoxButton.OK, MessageBoxImage.Warning);
+                StatusMessage = "Veuillez saisir une quantité à retourner supérieure à 0.";
                 return;
             }
 
-            foreach (var item in itemsToReturn)
+            foreach (var dist in itemsToAdd)
             {
-                var ai = new AvoirItem
+                if (dist.OriginalItem == null) continue;
+                var origIdStr = dist.OriginalItem.Id.ToString();
+                var existing = AvoirItems.FirstOrDefault(a => string.Equals(a.OriginalItemId, origIdStr, StringComparison.OrdinalIgnoreCase));
+
+                if (existing != null)
                 {
-                    OriginalItemId = item.OriginalItem!.Id,
-                    OriginalTransactionId = item.Facture!.Id,
-                    OriginalTransactionNumber = item.NumeroFacture,
-                    OriginalTransactionDate = item.DateFacture,
-                    ProductId = item.OriginalItem.ProductId,
-                    ProductName = item.OriginalItem.ProductName,
-                    ProductBrand = item.OriginalItem.ProductBrand,
-                    ProductReference = item.OriginalItem.ProductReference,
-                    QuantityFacturee = item.OriginalItem.Quantity,
-                    QuantityRetournee = item.OriginalItem.ReturnedQuantity,
-                    QuantityARetourner = item.QuantiteDistribuee,
-                    MaxUnitPrice = item.OriginalItem.UnitPrice,
-                    UnitPrice = item.OriginalItem.UnitPrice,
-                    OnQuantityOrPriceChanged = CalculerTotal
-                };
-                AvoirItems.Add(ai);
-            }
-
-            CalculerTotal();
-            LifoDistributions.Clear();
-            SearchProductQuery = string.Empty;
-            SelectedFacture = null; // Clear facture so user knows it's multiple
-            IsPreviewMode = false;
-        }
-
-        private void GestionErreur(string errorMessage)
-        {
-            MessageBox.Show(errorMessage, "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
-        }
-        // ------------------------------
-
-        private void CalculerTotal()
-        {
-            TotalAvoir = AvoirItems.Sum(ai => ai.TotalLigne);
-        }
-
-        [RelayCommand]
-        private async Task SaveBrouillonAsync()
-        {
-            if (!ValidateAvoir()) return;
-
-            IsLoading = true;
-            try
-            {
-                var preOrder = _currentPreOrder ?? new PreOrder();
-                preOrder.Type = IsClientContext ? "avoir_client" : "avoir_fournisseur";
-                preOrder.PartyId = SelectedTiers!.Id;
-                preOrder.PartyType = IsClientContext ? "customer" : "supplier";
-                preOrder.Status = "Brouillon";
-                preOrder.TotalAmount = TotalAvoir;
-                preOrder.ConvertedTransactionId = SelectedFacture?.Id; // Null if multi-invoice
-                preOrder.Notes = MotifRetour;
-                
-                if (_currentPreOrder == null)
-                {
-                    preOrder.CreatedAt = DateAvoir;
-                }
-                
-                var items = AvoirItems.Where(ai => ai.QuantityARetourner > 0).Select(ai => new PreOrderItem
-                {
-                    OriginalTransactionId = ai.OriginalTransactionId,
-                    OriginalTransactionNumber = ai.OriginalTransactionNumber,
-                    OriginalTransactionDate = ai.OriginalTransactionDate,
-                    ProductId = ai.ProductId,
-                    ProductName = ai.ProductName,
-                    ProductBrand = ai.ProductBrand,
-                    ProductReference = ai.ProductReference,
-                    Quantity = (int)ai.QuantityARetourner, // Assuming int for simplicity, though we use decimal in UI
-                    UnitPrice = ai.UnitPrice,
-                    TotalPrice = ai.TotalLigne
-                }).ToList();
-
-                if (_currentPreOrder == null)
-                {
-                    preOrder.CreatedBy = _supabaseService.Client.Auth.CurrentUser?.Id;
-                    await _preOrderService.CreatePreOrderAsync(preOrder, items);
-                    StatusMessage = "Brouillon sauvegardé.";
+                    existing.QuantityARetourner = Math.Min(
+                        existing.QuantityFacturee - existing.QuantityRetournee,
+                        existing.QuantityARetourner + dist.QuantiteARetourner);
                 }
                 else
                 {
-                    await _preOrderService.UpdatePreOrderAsync(preOrder, items);
-                    StatusMessage = "Brouillon mis à jour.";
-                }
-                
-                ReloadRequested?.Invoke(this, EventArgs.Empty);
-            }
-            catch (Exception ex)
-            {
-                GestionErreur(ex.Message);
-            }
-            finally
-            {
-                IsLoading = false;
-            }
-        }
-
-        [RelayCommand]
-        private async Task ValidateAvoirAsync()
-        {
-            if (!ValidateAvoir()) return;
-
-            var confirm = MessageBox.Show(
-                "Êtes-vous sûr de vouloir valider cet Avoir ? Cette action impactera le stock et les comptes.",
-                "Confirmation de Validation",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
-
-            if (confirm != MessageBoxResult.Yes) return;
-
-            IsLoading = true;
-            try
-            {
-                // First save as brouillon to ensure PreOrder exists
-                var preOrder = _currentPreOrder ?? new PreOrder();
-                preOrder.Type = IsClientContext ? "avoir_client" : "avoir_fournisseur";
-                preOrder.PartyId = SelectedTiers!.Id;
-                preOrder.PartyType = IsClientContext ? "customer" : "supplier";
-                preOrder.Status = "Brouillon";
-                preOrder.TotalAmount = TotalAvoir;
-                preOrder.ConvertedTransactionId = SelectedFacture?.Id;
-                preOrder.Notes = MotifRetour;
-                
-                if (_currentPreOrder == null)
-                {
-                    preOrder.CreatedAt = DateAvoir;
-                }
-                
-                var items = AvoirItems.Where(ai => ai.QuantityARetourner > 0).Select(ai => new PreOrderItem
-                {
-                    OriginalTransactionId = ai.OriginalTransactionId,
-                    OriginalTransactionNumber = ai.OriginalTransactionNumber,
-                    OriginalTransactionDate = ai.OriginalTransactionDate,
-                    ProductId = ai.ProductId,
-                    ProductName = ai.ProductName,
-                    ProductBrand = ai.ProductBrand,
-                    ProductReference = ai.ProductReference,
-                    Quantity = (int)ai.QuantityARetourner,
-                    UnitPrice = ai.UnitPrice,
-                    TotalPrice = ai.TotalLigne
-                }).ToList();
-
-                if (_currentPreOrder == null)
-                {
-                    preOrder.CreatedBy = _supabaseService.Client.Auth.CurrentUser?.Id;
-                    preOrder = await _preOrderService.CreatePreOrderAsync(preOrder, items);
-                }
-                else
-                {
-                    await _preOrderService.UpdatePreOrderAsync(preOrder, items);
-                }
-
-                // Check active register if Cash is selected
-                string? activeRegisterId = null;
-                if (ModeDeReglement == "Especes")
-                {
-                    // Call RPC or fetch active register
-                    var res = await _supabaseService.Client.From<CashRegister>()
-                        .Where(x => x.DriverId == _supabaseService.Client.Auth.CurrentUser.Id && x.IsClosed == false)
-                        .Get();
-                    
-                    var activeReg = res.Models.FirstOrDefault();
-                    if (activeReg == null)
+                    var line = new AvoirItem
                     {
-                        MessageBox.Show("Aucune caisse n'est ouverte pour ce remboursement en espèces.", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
-                        IsLoading = false;
-                        return;
-                    }
-                    activeRegisterId = activeReg.Id;
+                        OriginalItemId = origIdStr,
+                        ProductId = dist.OriginalItem.ProductId.ToString(),
+                        ProductName = dist.OriginalItem.ProductName,
+                        ProductBrand = dist.OriginalItem.ProductBrand,
+                        ProductReference = dist.OriginalItem.ProductReference,
+                        OriginalTransactionId = dist.OriginalItem.TransactionId.ToString(),
+                        OriginalTransactionNumber = dist.NumeroFacture,
+                        OriginalTransactionDate = dist.OriginalItem.TransactionDate,
+                        QuantityFacturee = dist.QuantiteFacturee,
+                        QuantityRetournee = dist.QuantiteDejaRetournee,
+                        MaxUnitPrice = dist.PrixUnitaire,
+                        UnitPrice = dist.PrixUnitaire,
+                        QuantityARetourner = dist.QuantiteARetourner
+                    };
+                    line.OnQuantityOrPriceChanged = RecalculateTotal;
+                    AvoirItems.Add(line);
+                }
+            }
+
+            SearchProductQuery = string.Empty;
+            TotalQuantityToReturn = 0;
+            LifoDistributions.Clear();
+            LifoTotalAmount = 0;
+            LifoWarningMessage = string.Empty;
+            StatusMessage = string.Empty;
+            RecalculateTotal();
+        }
+
+        [RelayCommand]
+        private void RemoveAvoirLine(AvoirItem? line)
+        {
+            if (line == null) return;
+            AvoirItems.Remove(line);
+            RecalculateTotal();
+        }
+
+        private void RecalculateTotal()
+        {
+            TotalAvoir = Math.Round(AvoirItems.Where(i => i.QuantityARetourner > 0).Sum(i => i.TotalLigne), 2);
+        }
+
+        private bool ValidateFormBeforePersist(out List<AvoirItem> validLines, out Guid partyGuid, out string settlementMode, out Guid? registerGuid)
+        {
+            validLines = new List<AvoirItem>();
+            partyGuid = Guid.Empty;
+            settlementMode = IsModeEspeces ? "cash" : "debt";
+            registerGuid = SelectedRegister?.Id;
+
+            if (SelectedTiers == null || !Guid.TryParse(SelectedTiers.Id, out partyGuid))
+            {
+                StatusMessage = "Veuillez sélectionner un tiers (Client ou Fournisseur).";
+                return false;
+            }
+
+            validLines = AvoirItems.Where(i => i.QuantityARetourner > 0).ToList();
+            if (validLines.Count == 0)
+            {
+                StatusMessage = "Veuillez saisir au moins un article avec une quantité à retourner > 0.";
+                return false;
+            }
+
+            if (IsModeEspeces)
+            {
+                if (SelectedRegister == null)
+                {
+                    StatusMessage = "Veuillez sélectionner une caisse ouverte pour un règlement en espèces.";
+                    return false;
                 }
 
-                bool applyToDebt = ModeDeReglement == "Dette";
-                
-                // Now validate
-                var valRes = await _preOrderService.ConvertAvoirToTransactionAsync(
-                    preOrder.Id!, 
-                    _supabaseService.Client.Auth.CurrentUser!.Id,
-                    activeRegisterId,
-                    applyToDebt
-                );
+                if (IsClientContext && SelectedRegister.CurrentBalance < TotalAvoir)
+                {
+                    StatusMessage = $"Solde insuffisant dans « {SelectedRegister.ShortLabel} » ({SelectedRegister.CurrentBalance:N2} DA) pour rembourser {TotalAvoir:N2} DA.";
+                    return false;
+                }
+            }
 
-                if (valRes.Success)
-                {
-                    MessageBox.Show("Avoir validé avec succès.", "Succès", MessageBoxButton.OK, MessageBoxImage.Information);
-                    ReloadRequested?.Invoke(this, EventArgs.Empty);
-                    CloseRequested?.Invoke(this, EventArgs.Empty);
-                }
-                else
-                {
-                    GestionErreur(valRes.Message);
-                }
+            return true;
+        }
+
+        private Guid? ResolveHeaderParentTxId(List<AvoirItem> validLines)
+        {
+            if (SelectedFacture != null) return SelectedFacture.Id;
+            var distinctTx = validLines
+                .Select(l => l.OriginalTransactionId)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            if (distinctTx.Count == 1 && Guid.TryParse(distinctTx[0], out var singleGuid))
+                return singleGuid;
+            return null;
+        }
+
+        private async Task<AvoirSaveResult> PersistDraftInternalAsync(List<AvoirItem> validLines, Guid partyGuid, string settlementMode, Guid? registerGuid)
+        {
+            Guid? existingGuid = _currentPreOrder != null && Guid.TryParse(_currentPreOrder.Id, out var eg) ? eg : null;
+            var reqItems = validLines.Select(i => new AvoirDraftLineRequest
+            {
+                ProductId = Guid.Parse(i.ProductId!),
+                Quantity = (int)Math.Round(i.QuantityARetourner),
+                UnitPrice = Math.Round(i.UnitPrice, 2),
+                DiscountPercent = 0m,
+                OriginalTransactionId = Guid.TryParse(i.OriginalTransactionId, out var otid) ? otid : null,
+                OriginalTransactionItemId = Guid.TryParse(i.OriginalItemId, out var oiid) ? oiid : null,
+                OriginalTransactionNumber = i.OriginalTransactionNumber,
+                OriginalTransactionDate = i.OriginalTransactionDate
+            }).ToList();
+
+            var saveRes = await _preOrderService.SaveAvoirDraftAtomicAsync(
+                avoirId: existingGuid,
+                type: IsClientContext ? "avoir_client" : "avoir_fournisseur",
+                partyId: partyGuid,
+                parentTxId: ResolveHeaderParentTxId(validLines),
+                settlementMode: settlementMode,
+                cashRegisterId: registerGuid,
+                notes: MotifRetour,
+                avoirDate: DateAvoir,
+                items: reqItems);
+
+            _currentPreOrder = new PreOrder
+            {
+                Id = saveRes.Id.ToString(),
+                Type = IsClientContext ? "avoir_client" : "avoir_fournisseur",
+                PartyId = partyGuid.ToString(),
+                PartyType = IsClientContext ? "customer" : "supplier",
+                Status = saveRes.Status,
+                TotalAmount = saveRes.TotalAmount,
+                Notes = MotifRetour,
+                SettlementMode = settlementMode,
+                CashRegisterId = registerGuid?.ToString(),
+                CreatedAt = DateAvoir
+            };
+
+            return saveRes;
+        }
+
+        [RelayCommand]
+        private async Task EnregistrerBrouillonAsync()
+        {
+            if (!ValidateFormBeforePersist(out var validLines, out var partyGuid, out var settlementMode, out var registerGuid))
+                return;
+
+            IsLoading = true;
+            StatusMessage = string.Empty;
+            try
+            {
+                await PersistDraftInternalAsync(validLines, partyGuid, settlementMode, registerGuid);
+                ReloadRequested?.Invoke(this, EventArgs.Empty);
+                CloseRequested?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception ex)
             {
-                GestionErreur(ex.Message);
+                StatusMessage = $"Erreur lors de l'enregistrement : {ex.Message}";
             }
             finally
             {
@@ -706,24 +891,78 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private async Task ImprimerAsync()
+        private async Task ValiderAvoirAsync()
         {
-            if (_currentPreOrder == null || string.IsNullOrEmpty(_currentPreOrder.Id))
-            {
-                MessageBox.Show("Vous devez d'abord enregistrer l'avoir (Brouillon) ou le Valider avant de pouvoir l'imprimer.", "Action impossible", MessageBoxButton.OK, MessageBoxImage.Information);
+            await ExecuteValidateAsync(printPdf: false);
+        }
+
+        [RelayCommand]
+        private async Task ValiderEtImprimerAsync()
+        {
+            await ExecuteValidateAsync(printPdf: true);
+        }
+
+        private async Task ExecuteValidateAsync(bool printPdf)
+        {
+            if (!ValidateFormBeforePersist(out var validLines, out var partyGuid, out var settlementMode, out var registerGuid))
                 return;
-            }
 
             IsLoading = true;
+            StatusMessage = string.Empty;
             try
             {
-                var items = await _preOrderService.GetPreOrderItemsAsync(_currentPreOrder.Id);
-                await _pdfGenerationService.GenerateAvoirPdfAsync(_currentPreOrder, items, SelectedTiers!);
-                StatusMessage = "Impression lancée.";
+                var saveRes = await PersistDraftInternalAsync(validLines, partyGuid, settlementMode, registerGuid);
+                var currentUserId = _supabaseService.Client.Auth.CurrentUser?.Id ?? string.Empty;
+                bool applyToDebt = settlementMode == "debt";
+
+                var valRes = await _preOrderService.ConvertAvoirToTransactionAsync(
+                    saveRes.Id.ToString(),
+                    currentUserId,
+                    registerGuid?.ToString(),
+                    applyToDebt,
+                    MotifRetour);
+
+                if (!valRes.Success)
+                {
+                    StatusMessage = valRes.Message;
+                    return;
+                }
+
+                if (printPdf && SelectedTiers != null)
+                {
+                    var pdfHeader = new PreOrder
+                    {
+                        Id = saveRes.Id.ToString(),
+                        Type = IsClientContext ? "avoir_client" : "avoir_fournisseur",
+                        Status = "Validé",
+                        TotalAmount = saveRes.TotalAmount,
+                        Notes = MotifRetour,
+                        SettlementMode = settlementMode,
+                        RegisterLabel = SelectedRegister?.ShortLabel,
+                        OriginDocRef = validLines.Select(l => l.OriginalTransactionNumber).FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "Multiples",
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    var pdfItems = validLines.Select(v => new PreOrderItem
+                    {
+                        ProductName = v.ProductName,
+                        ProductBrand = v.ProductBrand,
+                        ProductReference = v.ProductReference,
+                        Quantity = v.QuantityARetourner,
+                        UnitPrice = v.UnitPrice,
+                        TotalPrice = v.TotalLigne,
+                        OriginalTransactionNumber = v.OriginalTransactionNumber,
+                        OriginalTransactionDate = v.OriginalTransactionDate
+                    }).ToList();
+
+                    await _pdfGenerationService.GenerateAvoirPdfAsync(pdfHeader, pdfItems, SelectedTiers);
+                }
+
+                ReloadRequested?.Invoke(this, EventArgs.Empty);
+                CloseRequested?.Invoke(this, EventArgs.Empty);
             }
             catch (Exception ex)
             {
-                MessageBox.Show($"Erreur lors de l'impression: {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+                StatusMessage = $"Erreur lors de la validation : {ex.Message}";
             }
             finally
             {
@@ -737,24 +976,12 @@ namespace StoreFlow.Desktop.ViewModels
             CloseRequested?.Invoke(this, EventArgs.Empty);
         }
 
-        private bool ValidateAvoir()
+        public void Dispose()
         {
-            if (SelectedTiers == null)
-            {
-                MessageBox.Show("Veuillez sélectionner un Tiers.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return false;
-            }
-            if (SelectedFacture == null && !AvoirItems.Any(ai => !string.IsNullOrEmpty(ai.OriginalTransactionId)))
-            {
-                MessageBox.Show("Veuillez sélectionner la Facture d'Origine.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return false;
-            }
-            if (!AvoirItems.Any(ai => ai.QuantityARetourner > 0))
-            {
-                MessageBox.Show("Au moins un produit doit avoir une Quantité à Retourner supérieure à zéro.", "Validation", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return false;
-            }
-            return true;
+            _searchTimer.Stop();
+            _searchTimer.Tick -= SearchTimer_Tick;
+            _historyCts?.Cancel();
+            _historyCts?.Dispose();
         }
     }
 }

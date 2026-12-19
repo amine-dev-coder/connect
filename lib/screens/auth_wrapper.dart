@@ -3,11 +3,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/notification_service.dart';
 import 'login_screen.dart';
 import 'dashboard_screen.dart';
-import 'driver_dashboard_screen.dart';
 import 'admin_dashboard_screen.dart';
 import 'driver_home_screen.dart';
 import 'reset_password_screen.dart';
 import '../services/auth_service.dart';
+import '../services/storage_service.dart';
 import '../utils/constants.dart';
 
 class AuthWrapper extends StatefulWidget {
@@ -18,6 +18,9 @@ class AuthWrapper extends StatefulWidget {
 }
 
 class _AuthWrapperState extends State<AuthWrapper> {
+  Stream<String>? _roleStream;
+  String? _lastUserId;
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<AuthState>(
@@ -32,19 +35,30 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
         final session = AuthService().currentSession;
         if (session != null) {
-          return FutureBuilder<String>(
-            future: AuthService().getUserRole(),
+          // Only re-initialize the stream if the user has changed
+          if (_roleStream == null || _lastUserId != session.user.id) {
+            _lastUserId = session.user.id;
+            _roleStream = AuthService().userRoleStream;
+          }
+
+          final cachedRole = StorageService().getUserRoleForUser(session.user.id);
+
+          return StreamBuilder<String>(
+            initialData: cachedRole,
+            stream: _roleStream,
             builder: (context, roleSnapshot) {
-              if (roleSnapshot.connectionState == ConnectionState.waiting) {
+              final role = roleSnapshot.data ?? cachedRole;
+
+              if (roleSnapshot.connectionState == ConnectionState.waiting &&
+                  role == null) {
                 return const Scaffold(
                   body: Center(child: CircularProgressIndicator()),
                 );
               }
 
-              // Determine screen based on role
-              if (roleSnapshot.hasData) {
+              if (role != null) {
+                // Initialize notifications once when role is confirmed
                 NotificationService.initialize();
-                final role = roleSnapshot.data!;
 
                 switch (role) {
                   case AppConstants.roleAdmin:
@@ -61,6 +75,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
             },
           );
         } else {
+          // Clear stream cache on logout
+          _roleStream = null;
+          _lastUserId = null;
           return const LoginScreen();
         }
       },

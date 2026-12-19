@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/constants.dart';
 
 class StorageService {
@@ -9,11 +11,20 @@ class StorageService {
   StorageService._internal();
 
   late SharedPreferences _prefs;
+  late FlutterSecureStorage _securePrefs;
   bool _isInitialized = false;
+  String? _cachedUserRole;
+  String? _cachedUserRoleUid;
 
   Future<void> init() async {
     if (_isInitialized) return;
     _prefs = await SharedPreferences.getInstance();
+    _securePrefs = const FlutterSecureStorage();
+    
+    // Load secure data into memory for synchronous access
+    _cachedUserRole = await _securePrefs.read(key: AppConstants.keyUserRole);
+    _cachedUserRoleUid = await _securePrefs.read(key: AppConstants.keyUserRoleUid);
+    
     _isInitialized = true;
   }
 
@@ -84,15 +95,36 @@ class StorageService {
     return getString(AppConstants.keyCart(userId));
   }
 
-  Future<void> saveUserRole(String role) async {
-    await setString(AppConstants.keyUserRole, role);
+  Future<void> saveUserRole(String role, {String? userId}) async {
+    if (userId == null || userId.isEmpty) {
+      return;
+    }
+    _cachedUserRole = role;
+    _cachedUserRoleUid = userId;
+    await _securePrefs.write(key: AppConstants.keyUserRole, value: role);
+    await _securePrefs.write(key: AppConstants.keyUserRoleUid, value: userId);
   }
 
+  /// Strict UID-bound role lookup (never leaks cached role across accounts or null UIDs).
   String? getUserRole() {
-    return getString(AppConstants.keyUserRole);
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (uid == null || uid.isEmpty) return null;
+    return getUserRoleForUser(uid);
+  }
+
+  String? getUserRoleForUser(String userId) {
+    if (userId.isEmpty) return null;
+    if (_cachedUserRole == null || _cachedUserRoleUid == null) return null;
+    if (_cachedUserRoleUid != userId) {
+      return null;
+    }
+    return _cachedUserRole;
   }
 
   Future<void> clearUserRole() async {
-    await remove(AppConstants.keyUserRole);
+    _cachedUserRole = null;
+    _cachedUserRoleUid = null;
+    await _securePrefs.delete(key: AppConstants.keyUserRole);
+    await _securePrefs.delete(key: AppConstants.keyUserRoleUid);
   }
 }

@@ -1,0 +1,550 @@
+name: Restore Supabase Database from Google Drive
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_filename:
+        description: 'Encrypted backup file in StoreFlow-Backups (e.g. storeflow_backup_2026-12-17_15-18-46.sql.gz.enc)'
+        required: true
+        type: string
+      job_id:
+        description: 'UUID row in public.backup_jobs (leave blank when running manually on GitHub)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: supabase-restore-lock
+  cancel-in-progress: false
+
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Validate secrets and inputs
+        id: init
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+          BACKUP_FILENAME: ${{ inputs.backup_filename }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          set -euo pipefail
+          for var in SUPABASE_DB_URL BACKUP_ENCRYPTION_KEY GDRIVE_CLIENT_ID GDRIVE_CLIENT_SECRET GDRIVE_TOKEN_JSON BACKUP_FILENAME; do
+            if [ -z "${!var}" ]; then
+              echo "ERROR: Missing required variable: $var"
+              exit 1
+            fi
+          done
+          if [ -z "$JOB_ID" ]; then
+            JOB_ID=$(cat /proc/sys/kernel/random/uuid)
+            echo "Generated manual job_id: $JOB_ID"
+          fi
+          if ! [[ "$JOB_ID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            echo "ERROR: Invalid job_id UUID format"
+            exit 1
+          fi
+          if [[ "$BACKUP_FILENAME" == *".."* ]] || [[ "$BACKUP_FILENAME" == /* ]]; then
+            echo "ERROR: Unsafe backup_filename"
+            exit 1
+          fi
+          echo "job_id=$JOB_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Install PostgreSQL 17 client, openssl & rclone
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl gnupg lsb-release openssl python3 gzip
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /usr/share/keyrings/postgresql.gpg
+          echo "deb [signed-by=/usr/share/keyrings/postgresql.gpg] http://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+
+      - name: Configure rclone for Google Drive
+        env:
+          GDRIVE_CLIENT_ID: ${{ secrets.GDRIVE_CLIENT_ID }}
+          GDRIVE_CLIENT_SECRET: ${{ secrets.GDRIVE_CLIENT_SECRET }}
+          GDRIVE_TOKEN_JSON: ${{ secrets.GDRIVE_TOKEN_JSON }}
+          GDRIVE_ROOT_FOLDER_ID: ${{ secrets.GDRIVE_ROOT_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.config/rclone"
+          python3 - <<'PY'
+          import os, configparser
+          cfg = configparser.RawConfigParser()
+          cfg['gdrive'] = {
+              'type': 'drive',
+              'scope': 'drive',
+              'client_id': os.environ['GDRIVE_CLIENT_ID'].strip(),
+              'client_secret': os.environ['GDRIVE_CLIENT_SECRET'].strip(),
+              'token': os.environ['GDRIVE_TOKEN_JSON'].strip(),
+          }
+          root_id = os.environ.get('GDRIVE_ROOT_FOLDER_ID', '').strip()
+          if root_id:
+              cfg['gdrive']['root_folder_id'] = root_id
+          with open(os.path.expanduser('~/.config/rclone/rclone.conf'), 'w', encoding='utf-8') as f:
+              cfg.write(f)
+          PY
+
+      - name: Step 1 - Mark job as running & capture job metadata
+        id: job_meta
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          JOB_ID: ${{ steps.init.outputs.job_id }}
+          BACKUP_FILENAME: ${{ inputs.backup_filename }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p restore_work
+
+          psql "$SUPABASE_DB_URL" -q -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE IF NOT EXISTS public.backup_jobs (
+              id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+              action                TEXT NOT NULL CHECK (action IN ('list', 'backup', 'restore')),
+              status                TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'completed', 'failed')),
+              backup_filename       TEXT,
+              pre_restore_filename  TEXT,
+              requested_by          UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+              requested_by_name     TEXT,
+              github_run_id         BIGINT,
+              error_message         TEXT,
+              details               JSONB,
+              created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              started_at            TIMESTAMPTZ,
+              completed_at          TIMESTAMPTZ
+          );
+          SQL
+
+          psql "$SUPABASE_DB_URL" -q -v ON_ERROR_STOP=1 -v job_id="$JOB_ID" -v run_id="$RUN_ID" -At -F $'\t' <<'SQL' > restore_work/job_meta.tsv
+          UPDATE public.backup_jobs
+          SET status = 'running',
+              started_at = NOW(),
+              github_run_id = :'run_id'::bigint,
+              error_message = NULL
+          WHERE id = :'job_id'::uuid
+          RETURNING COALESCE(requested_by::text, ''),
+                    COALESCE(REPLACE(REPLACE(requested_by_name, E'\t', ' '), E'\n', ' '), ''),
+                    created_at::text,
+                    started_at::text;
+          SQL
+
+          if [ ! -s restore_work/job_meta.tsv ]; then
+            echo "No existing job row; inserting running record."
+            psql "$SUPABASE_DB_URL" -q -v ON_ERROR_STOP=1 -v job_id="$JOB_ID" -v fname="$BACKUP_FILENAME" -v run_id="$RUN_ID" <<'SQL'
+            INSERT INTO public.backup_jobs (id, action, status, backup_filename, github_run_id, started_at)
+            VALUES (:'job_id'::uuid, 'restore', 'running', :'fname', :'run_id'::bigint, NOW())
+            ON CONFLICT (id) DO UPDATE SET status = 'running', started_at = NOW(), github_run_id = :'run_id'::bigint;
+          SQL
+            echo "req_by=" >> "$GITHUB_OUTPUT"
+            echo "req_name=" >> "$GITHUB_OUTPUT"
+            echo "created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+            echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          else
+            IFS=$'\t' read -r REQ_BY REQ_NAME CREATED_AT STARTED_AT < restore_work/job_meta.tsv || true
+            if ! [[ "${REQ_BY:-}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+              REQ_BY=""
+            fi
+            echo "req_by=${REQ_BY:-}" >> "$GITHUB_OUTPUT"
+            echo "req_name=${REQ_NAME:-}" >> "$GITHUB_OUTPUT"
+            echo "created_at=${CREATED_AT:-}" >> "$GITHUB_OUTPUT"
+            echo "started_at=${STARTED_AT:-}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Step 2 - Take mandatory pre-restore safety snapshot
+        id: safety_snapshot
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          JOB_ID: ${{ steps.init.outputs.job_id }}
+        run: |
+          set -euo pipefail
+          HAS_PROFILES=$(psql "$SUPABASE_DB_URL" -Atc "SELECT CASE WHEN to_regclass('public.profiles') IS NOT NULL THEN 'true' ELSE 'false' END;")
+          echo "pre-restore public.profiles present: $HAS_PROFILES"
+          if [ "$HAS_PROFILES" != "true" ]; then
+            echo "WARNING: public.profiles is absent (empty/partial public schema); skipping pre-restore snapshot upload."
+            echo "pre_restore_filename=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          TS=$(TZ=Africa/Algiers date +%Y-%m-%d_%H-%M-%S)
+          PRE_NAME="pre_restore_${TS}.sql.gz.enc"
+          PRE_GZ="restore_work/pre_restore.sql.gz"
+          PRE_ENC="restore_work/${PRE_NAME}"
+
+          pg_dump \
+            --no-owner \
+            --no-acl \
+            --schema=public \
+            "$SUPABASE_DB_URL" | gzip -9 > "$PRE_GZ"
+
+          gzip -t "$PRE_GZ"
+
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 \
+            -in "$PRE_GZ" \
+            -out "$PRE_ENC" \
+            -pass env:BACKUP_ENCRYPTION_KEY
+
+          rm -f "$PRE_GZ"
+          test -s "$PRE_ENC"
+
+          rclone copy "$PRE_ENC" "gdrive:StoreFlow-Backups/" --verbose
+          rm -f "$PRE_ENC"
+
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -v job_id="$JOB_ID" -v pre_name="$PRE_NAME" <<'SQL'
+          UPDATE public.backup_jobs
+          SET pre_restore_filename = :'pre_name'
+          WHERE id = :'job_id'::uuid;
+          SQL
+          echo "pre_restore_filename=$PRE_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Step 3 - Download, decrypt & validate selected backup
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+          BACKUP_FILENAME: ${{ inputs.backup_filename }}
+        run: |
+          set -euo pipefail
+          REMOTE_PATH="gdrive:StoreFlow-Backups/${BACKUP_FILENAME}"
+          LOCAL_ENC="restore_work/target.sql.gz.enc"
+          LOCAL_GZ="restore_work/target.sql.gz"
+          LOCAL_SQL="restore_work/raw_dump.sql"
+
+          rclone copyto "$REMOTE_PATH" "$LOCAL_ENC" --verbose
+          test -s "$LOCAL_ENC"
+
+          # Support standard pbkdf2-100k, default pbkdf2, or legacy openssl encryption cleanly
+          DECRYPTED=false
+          for flags in "-pbkdf2 -iter 100000" "-pbkdf2" ""; do
+            if openssl enc -d -aes-256-cbc $flags -in "$LOCAL_ENC" -out "$LOCAL_GZ" -pass env:BACKUP_ENCRYPTION_KEY 2>/dev/null; then
+              if gzip -t "$LOCAL_GZ" 2>/dev/null; then
+                DECRYPTED=true
+                break
+              fi
+            fi
+          done
+
+          if [ "$DECRYPTED" != "true" ]; then
+            echo "ERROR: Decryption or gzip integrity check failed for ${BACKUP_FILENAME}."
+            exit 1
+          fi
+
+          gunzip -c "$LOCAL_GZ" > "$LOCAL_SQL"
+          test -s "$LOCAL_SQL"
+          rm -f "$LOCAL_ENC" "$LOCAL_GZ"
+
+      - name: Step 4 & 5 - Filter public schema safely, restore with triggers disabled, reload PostgREST
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re, sys
+
+          raw_path = "restore_work/raw_dump.sql"
+          out_path = "restore_work/safe_restore.sql"
+
+          with open(raw_path, "r", encoding="utf-8", errors="replace") as f:
+              lines = f.readlines()
+
+          has_sql_content = any(
+              l.startswith(("CREATE TABLE ", "COPY ", "INSERT INTO "))
+              for l in lines
+          )
+          if not has_sql_content:
+              print("ERROR: Extracted SQL dump contains no table or data statements.", file=sys.stderr)
+              sys.exit(1)
+
+          toc_re = re.compile(r"^-- (?:Data for )?Name: .*?; Type: ([^;]+); Schema: ([^;]+);")
+          skip_types = {
+              "SCHEMA", "ACL", "DEFAULT ACL", "EXTENSION",
+              "PUBLICATION", "PUBLICATION TABLE", "PUBLICATION TABLES IN SCHEMA",
+              "EVENT TRIGGER", "FOREIGN DATA WRAPPER", "SERVER", "USER MAPPING",
+          }
+          skip_prefixes = (
+              "CREATE SCHEMA ", "DROP SCHEMA ", "ALTER SCHEMA ",
+              "CREATE EXTENSION ", "DROP EXTENSION ", "COMMENT ON EXTENSION ",
+              "REVOKE ALL ON SCHEMA public", "GRANT ALL ON SCHEMA public", "GRANT USAGE ON SCHEMA public",
+              "ALTER DEFAULT PRIVILEGES ", "ALTER PUBLICATION ",
+              "CREATE EVENT TRIGGER ", "DROP EVENT TRIGGER ",
+              "\\restrict ", "\\unrestrict ",
+          )
+
+          filtered = []
+          in_copy = False
+          in_function_block = False
+          skip_until_semicolon = False
+          keep_block = True  # Preamble before first TOC header
+          toc_count = 0
+
+          for line in lines:
+              stripped = line.strip()
+
+              if in_copy:
+                  if keep_block:
+                      filtered.append(line)
+                  if stripped == r"\.":
+                      in_copy = False
+                  continue
+
+              m = toc_re.match(stripped)
+              if m:
+                  toc_count += 1
+                  skip_until_semicolon = False
+                  obj_type = m.group(1).strip()
+                  obj_schema = m.group(2).strip()
+                  in_function_block = obj_type in {"FUNCTION", "PROCEDURE", "AGGREGATE"}
+                  keep_block = (obj_schema == "public" and obj_type not in skip_types)
+                  if keep_block:
+                      filtered.append(line)
+                  continue
+
+              if stripped.startswith("-- PostgreSQL database dump complete"):
+                  keep_block = True
+                  in_function_block = False
+                  skip_until_semicolon = False
+                  filtered.append(line)
+                  continue
+
+              if not keep_block:
+                  continue
+
+              if skip_until_semicolon:
+                  if stripped.endswith(";"):
+                      skip_until_semicolon = False
+                  continue
+
+              # Preamble before first TOC header: keep ONLY comments and SET / set_config; strip all pg_dump --clean DROPs
+              if toc_count == 0:
+                  if not stripped or stripped.startswith("--"):
+                      filtered.append(line)
+                      continue
+                  if stripped.startswith(("SET ", "SELECT pg_catalog.set_config(")):
+                      filtered.append(line)
+                      continue
+                  if not stripped.endswith(";"):
+                      skip_until_semicolon = True
+                  continue
+
+              if stripped.startswith(skip_prefixes):
+                  if not stripped.endswith(";"):
+                      skip_until_semicolon = True
+                  continue
+
+              if not in_function_block:
+                  if stripped.startswith("DROP ") or (stripped.startswith("ALTER TABLE ") and " DROP CONSTRAINT " in stripped):
+                      if not stripped.endswith(";"):
+                          skip_until_semicolon = True
+                      continue
+
+              if stripped.startswith("ALTER ") and " OWNER TO " in stripped:
+                  continue
+              if ("supabase_admin" in stripped or "supabase_auth_admin" in stripped or "supabase_storage_admin" in stripped) and stripped.startswith(("GRANT ", "REVOKE ")):
+                  continue
+
+              if stripped.startswith("COPY "):
+                  in_copy = True
+
+              filtered.append(line)
+
+          if not any(l.lstrip().startswith(("CREATE TABLE ", "COPY ", "INSERT INTO ")) for l in filtered):
+              print("ERROR: No public schema objects remained after filtering dump.", file=sys.stderr)
+              sys.exit(1)
+
+          if not any("CREATE TABLE public.profiles" in l or "CREATE TABLE profiles" in l for l in filtered):
+              print("ERROR: Refusing restore — selected backup does not contain public.profiles (incomplete/empty snapshot).", file=sys.stderr)
+              sys.exit(1)
+
+          with open(out_path, "w", encoding="utf-8") as out:
+              out.write("-- Safe StoreFlow Atomic Restore Wrapper (public schema only)\n")
+              out.write("SET session_replication_role = 'replica';\n\n")
+              out.write("DROP SCHEMA IF EXISTS public CASCADE;\n")
+              out.write("CREATE SCHEMA public;\n")
+              out.write("GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;\n")
+              out.write("GRANT ALL ON SCHEMA public TO postgres, service_role;\n\n")
+              out.writelines(filtered)
+              out.write("\n-- Restore defaults, API grants, Storage policies & schema reload\n")
+              out.write("SET session_replication_role = 'origin';\n")
+              out.write("GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role;\n")
+              out.write("GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, anon, authenticated, service_role;\n")
+              out.write("GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, anon, authenticated, service_role;\n")
+              out.write("GRANT ALL ON ALL ROUTINES IN SCHEMA public TO postgres, anon, authenticated, service_role;\n")
+              out.write("""
+          -- Re-ensure storage.objects policies for company-assets (dropped if DROP SCHEMA public CASCADE cascaded)
+          DROP POLICY IF EXISTS "Public read company assets" ON storage.objects;
+          CREATE POLICY "Public read company assets" ON storage.objects FOR SELECT TO public USING (bucket_id = 'company-assets');
+
+          DROP POLICY IF EXISTS "Admins manage company assets insert" ON storage.objects;
+          CREATE POLICY "Admins manage company assets insert" ON storage.objects FOR INSERT TO authenticated
+          WITH CHECK (bucket_id = 'company-assets' AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'));
+
+          DROP POLICY IF EXISTS "Admins manage company assets update" ON storage.objects;
+          CREATE POLICY "Admins manage company assets update" ON storage.objects FOR UPDATE TO authenticated
+          USING (bucket_id = 'company-assets' AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'))
+          WITH CHECK (bucket_id = 'company-assets' AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'));
+
+          DROP POLICY IF EXISTS "Admins manage company assets delete" ON storage.objects;
+          CREATE POLICY "Admins manage company assets delete" ON storage.objects FOR DELETE TO authenticated
+          USING (bucket_id = 'company-assets' AND EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'));
+
+          NOTIFY pgrst, 'reload schema';
+          """)
+          PY
+
+          echo "Executing atomic restore inside single PostgreSQL transaction..."
+          if ! psql "$SUPABASE_DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f restore_work/safe_restore.sql 2>&1 | tee restore_work/psql.log; then
+            ERR_LINE=$(grep 'ERROR:' restore_work/psql.log | grep -oE 'safe_restore\.sql:[0-9]+' | head -n1 | cut -d: -f2 || true)
+            if [ -n "$ERR_LINE" ]; then
+              START=$(( ERR_LINE > 15 ? ERR_LINE - 15 : 1 ))
+              END=$(( ERR_LINE + 15 ))
+              echo "=== Context around safe_restore.sql line $ERR_LINE ==="
+              nl -ba restore_work/safe_restore.sql | sed -n "${START},${END}p"
+            fi
+            exit 1
+          fi
+
+      - name: Step 6a - Mark job completed (re-ensuring backup_jobs table if dump predates it)
+        if: success()
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          JOB_ID: ${{ steps.init.outputs.job_id }}
+          BACKUP_FILENAME: ${{ inputs.backup_filename }}
+          PRE_NAME: ${{ steps.safety_snapshot.outputs.pre_restore_filename }}
+          REQ_BY: ${{ steps.job_meta.outputs.req_by }}
+          REQ_NAME: ${{ steps.job_meta.outputs.req_name }}
+          CREATED_AT: ${{ steps.job_meta.outputs.created_at }}
+          STARTED_AT: ${{ steps.job_meta.outputs.started_at }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+            -v job_id="$JOB_ID" \
+            -v fname="$BACKUP_FILENAME" \
+            -v pre_name="$PRE_NAME" \
+            -v req_by="$REQ_BY" \
+            -v req_name="$REQ_NAME" \
+            -v created_at="$CREATED_AT" \
+            -v started_at="$STARTED_AT" \
+            -v run_id="$RUN_ID" <<'SQL'
+          CREATE TABLE IF NOT EXISTS public.backup_jobs (
+              id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+              action                TEXT NOT NULL CHECK (action IN ('list', 'backup', 'restore')),
+              status                TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'completed', 'failed')),
+              backup_filename       TEXT,
+              pre_restore_filename  TEXT,
+              requested_by          UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+              requested_by_name     TEXT,
+              github_run_id         BIGINT,
+              error_message         TEXT,
+              details               JSONB,
+              created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              started_at            TIMESTAMPTZ,
+              completed_at          TIMESTAMPTZ
+          );
+          CREATE INDEX IF NOT EXISTS idx_backup_jobs_created_at ON public.backup_jobs (created_at DESC);
+          ALTER TABLE public.backup_jobs ENABLE ROW LEVEL SECURITY;
+          DROP POLICY IF EXISTS "Admins can view backup jobs" ON public.backup_jobs;
+          CREATE POLICY "Admins can view backup jobs" ON public.backup_jobs FOR SELECT TO authenticated
+          USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'));
+          REVOKE ALL ON public.backup_jobs FROM anon, authenticated;
+          GRANT SELECT ON public.backup_jobs TO authenticated;
+          GRANT ALL ON public.backup_jobs TO service_role;
+
+          INSERT INTO public.backup_jobs (
+              id, action, status, backup_filename, pre_restore_filename,
+              requested_by, requested_by_name, github_run_id, created_at, started_at, completed_at
+          ) VALUES (
+              :'job_id'::uuid,
+              'restore',
+              'completed',
+              :'fname',
+              NULLIF(:'pre_name', ''),
+              NULLIF(:'req_by', '')::uuid,
+              NULLIF(:'req_name', ''),
+              :'run_id'::bigint,
+              COALESCE(NULLIF(:'created_at', '')::timestamptz, NOW()),
+              COALESCE(NULLIF(:'started_at', '')::timestamptz, NOW()),
+              NOW()
+          )
+          ON CONFLICT (id) DO UPDATE SET
+              status = 'completed',
+              pre_restore_filename = COALESCE(EXCLUDED.pre_restore_filename, public.backup_jobs.pre_restore_filename),
+              requested_by = COALESCE(public.backup_jobs.requested_by, EXCLUDED.requested_by),
+              requested_by_name = COALESCE(public.backup_jobs.requested_by_name, EXCLUDED.requested_by_name),
+              github_run_id = EXCLUDED.github_run_id,
+              completed_at = NOW(),
+              error_message = NULL;
+
+          NOTIFY pgrst, 'reload schema';
+          SQL
+
+      - name: Step 6b - Mark job failed on error
+        if: failure()
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          JOB_ID: ${{ steps.init.outputs.job_id }}
+          BACKUP_FILENAME: ${{ inputs.backup_filename }}
+          PRE_NAME: ${{ steps.safety_snapshot.outputs.pre_restore_filename }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          psql "$SUPABASE_DB_URL" \
+            -v job_id="$JOB_ID" \
+            -v fname="$BACKUP_FILENAME" \
+            -v pre_name="$PRE_NAME" \
+            -v run_id="$RUN_ID" <<'SQL' || true
+          CREATE TABLE IF NOT EXISTS public.backup_jobs (
+              id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+              action                TEXT NOT NULL CHECK (action IN ('list', 'backup', 'restore')),
+              status                TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'completed', 'failed')),
+              backup_filename       TEXT,
+              pre_restore_filename  TEXT,
+              requested_by          UUID REFERENCES auth.users(id) ON DELETE SET NULL,
+              requested_by_name     TEXT,
+              github_run_id         BIGINT,
+              error_message         TEXT,
+              details               JSONB,
+              created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+              started_at            TIMESTAMPTZ,
+              completed_at          TIMESTAMPTZ
+          );
+          ALTER TABLE public.backup_jobs ENABLE ROW LEVEL SECURITY;
+          DO $$
+          BEGIN
+              IF to_regclass('public.profiles') IS NOT NULL THEN
+                  DROP POLICY IF EXISTS "Admins can view backup jobs" ON public.backup_jobs;
+                  CREATE POLICY "Admins can view backup jobs" ON public.backup_jobs FOR SELECT TO authenticated
+                  USING (EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'admin'));
+              END IF;
+          END $$;
+          REVOKE ALL ON public.backup_jobs FROM anon, authenticated;
+          GRANT SELECT ON public.backup_jobs TO authenticated;
+          GRANT ALL ON public.backup_jobs TO service_role;
+
+          INSERT INTO public.backup_jobs (id, action, status, backup_filename, pre_restore_filename, github_run_id, error_message, completed_at)
+          VALUES (
+              :'job_id'::uuid,
+              'restore',
+              'failed',
+              :'fname',
+              NULLIF(:'pre_name', ''),
+              :'run_id'::bigint,
+              'La restauration a échoué. Consultez le journal GitHub Actions (Run ' || :'run_id' || ').',
+              NOW()
+          )
+          ON CONFLICT (id) DO UPDATE SET
+              status = 'failed',
+              pre_restore_filename = COALESCE(EXCLUDED.pre_restore_filename, public.backup_jobs.pre_restore_filename),
+              error_message = 'La restauration a échoué. Consultez le journal GitHub Actions (Run ' || :'run_id' || ').',
+              completed_at = NOW();
+
+          NOTIFY pgrst, 'reload schema';
+          SQL
+
+      - name: Cleanup local temp files and rclone secrets
+        if: always()
+        run: |
+          rm -rf restore_work "$HOME/.config/rclone"

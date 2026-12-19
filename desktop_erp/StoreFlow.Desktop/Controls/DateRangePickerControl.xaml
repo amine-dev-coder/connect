@@ -1,0 +1,195 @@
+<UserControl x:Class="StoreFlow.Desktop.Controls.DateRangePickerControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
+             xmlns:local="clr-namespace:StoreFlow.Desktop.Controls"
+             xmlns:conv="clr-namespace:StoreFlow.Desktop.Converters"
+             mc:Ignorable="d" 
+             d:DesignHeight="600" d:DesignWidth="800">
+             
+    <UserControl.Resources>
+        <conv:CalendarDayToBackgroundConverter x:Key="DayToBgConverter"/>
+        <conv:CalendarDayToForegroundConverter x:Key="DayToFgConverter"/>
+        
+        <Style x:Key="CustomCalendarDayButton" TargetType="CalendarDayButton">
+            <Setter Property="MinWidth" Value="36" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CalendarDayButton">
+                        <Grid>
+                            <Border x:Name="BgBorder" CornerRadius="8">
+                                <Border.Background>
+                                    <MultiBinding Converter="{StaticResource DayToBgConverter}">
+                                        <Binding Path="DataContext" RelativeSource="{RelativeSource TemplatedParent}"/>
+                                        <Binding Path="TempStartDate" RelativeSource="{RelativeSource AncestorType=local:DateRangePickerControl}"/>
+                                        <Binding Path="TempEndDate" RelativeSource="{RelativeSource AncestorType=local:DateRangePickerControl}"/>
+                                    </MultiBinding>
+                                </Border.Background>
+                            </Border>
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="5"/>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BgBorder" Property="Background" Value="#1A6D28D9" />
+                            </Trigger>
+                            <Trigger Property="IsInactive" Value="True">
+                                <Setter Property="Opacity" Value="0.4" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Setter Property="Foreground">
+                <Setter.Value>
+                    <MultiBinding Converter="{StaticResource DayToFgConverter}">
+                        <Binding Path="DataContext" RelativeSource="{RelativeSource Self}"/>
+                        <Binding Path="TempStartDate" RelativeSource="{RelativeSource AncestorType=local:DateRangePickerControl}"/>
+                        <Binding Path="TempEndDate" RelativeSource="{RelativeSource AncestorType=local:DateRangePickerControl}"/>
+                    </MultiBinding>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CustomCalendar" TargetType="Calendar">
+            <Setter Property="CalendarDayButtonStyle" Value="{StaticResource CustomCalendarDayButton}"/>
+            <Setter Property="Background" Value="White"/>
+            <Setter Property="BorderThickness" Value="0"/>
+        </Style>
+        
+        <Style x:Key="PresetButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#475569"/>
+            <Setter Property="Padding" Value="16,12"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}" CornerRadius="6">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Background" Value="#F1F5F9"/>
+                                <Setter Property="Foreground" Value="#1E293B"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <Grid>
+        <!-- The Main Toggle Field -->
+        <ToggleButton x:Name="MainButton" Click="MainButton_Click" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" Padding="16,8" Cursor="Hand" Height="44">
+            <ToggleButton.Template>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="12">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="📅" FontSize="16" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <TextBlock Grid.Column="1" Text="{Binding DisplayString}" FontSize="15" Foreground="#1E293B" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="⌄" FontSize="16" Foreground="#64748B" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter Property="BorderBrush" Value="#6D28D9"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter Property="BorderBrush" Value="#6D28D9"/>
+                            <Setter Property="BorderThickness" Value="2"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </ToggleButton.Template>
+        </ToggleButton>
+
+        <!-- The Popup -->
+        <Popup x:Name="PopupPicker" StaysOpen="False" PlacementTarget="{Binding ElementName=MainButton}" Placement="Bottom" VerticalOffset="8" AllowsTransparency="True">
+            <Border Background="White" CornerRadius="16" BorderBrush="#E2E8F0" BorderThickness="1" Margin="10">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.1" Direction="270" Color="Black"/>
+                </Border.Effect>
+                
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    
+                    <!-- Main Body -->
+                    <Grid Grid.Row="0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="220"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <!-- Left Presets -->
+                        <StackPanel Grid.Column="0" Margin="8,16,8,16">
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Période personnalisée" Foreground="#6D28D9" FontWeight="SemiBold"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Aujourd'hui" Click="PresetToday_Click"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Hier" Click="PresetYesterday_Click"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Cette semaine" Click="PresetThisWeek_Click"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="La semaine dernière" Click="PresetLastWeek_Click"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Ce mois" Click="PresetThisMonth_Click"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Le mois dernier" Click="PresetLastMonth_Click"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Cette année" Click="PresetThisYear_Click"/>
+                            <Button Style="{StaticResource PresetButtonStyle}" Content="Année dernière" Click="PresetLastYear_Click"/>
+                        </StackPanel>
+                        
+                        <Rectangle Grid.Column="1" Width="1" Fill="#F1F5F9" Margin="0,16,0,16"/>
+                        
+                        <!-- Right Calendar -->
+                        <Grid Grid.Column="2" Margin="24">
+                            <!-- We use the standard Calendar but heavily restyled -->
+                            <Calendar x:Name="MainCalendar" Language="fr-FR" Style="{StaticResource CustomCalendar}" SelectedDatesChanged="Calendar_SelectedDatesChanged" PreviewMouseUp="Calendar_PreviewMouseUp" SelectionMode="SingleDate"/>
+                        </Grid>
+                    </Grid>
+                    
+                    <Rectangle Grid.Row="0" VerticalAlignment="Bottom" Height="1" Fill="#F1F5F9"/>
+                    
+                    <!-- Footer Actions -->
+                    <Grid Grid.Row="1" Margin="24,16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        
+                        <Button Grid.Column="0" Content="↻ Réinitialiser" Click="BtnReset_Click" Background="Transparent" BorderThickness="0" Foreground="#64748B" Cursor="Hand" FontSize="14" FontWeight="Medium"/>
+                        
+                        <Button Grid.Column="2" Content="Annuler" Click="BtnCancel_Click" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" Padding="20,10" Margin="0,0,12,0" Foreground="#475569" Cursor="Hand" FontSize="14" FontWeight="Medium">
+                            <Button.Resources>
+                                <Style TargetType="{x:Type Border}">
+                                    <Setter Property="CornerRadius" Value="8"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+                        <Button Grid.Column="3" Content="Appliquer" Click="BtnApply_Click" Background="#6D28D9" BorderThickness="0" Padding="20,10" Foreground="White" Cursor="Hand" FontSize="14" FontWeight="SemiBold">
+                            <Button.Resources>
+                                <Style TargetType="{x:Type Border}">
+                                    <Setter Property="CornerRadius" Value="8"/>
+                                </Style>
+                            </Button.Resources>
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Popup>
+    </Grid>
+</UserControl>

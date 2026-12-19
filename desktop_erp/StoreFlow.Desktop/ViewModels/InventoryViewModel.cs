@@ -51,10 +51,10 @@ namespace StoreFlow.Desktop.ViewModels
                 
                 await Task.WhenAll(valueTask, breakdownTask);
 
-                TotalInventoryValue = valueTask.Result;
+                TotalInventoryValue = await valueTask;
                 
                 BreakdownItems.Clear();
-                foreach (var item in breakdownTask.Result)
+                foreach (var item in await breakdownTask)
                 {
                     BreakdownItems.Add(item);
                 }

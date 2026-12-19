@@ -1,24 +1,46 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/product.dart';
 import '../providers/cart_provider.dart';
-import '../utils/formatters.dart';
 import 'cart_screen.dart';
 import '../l10n/app_localizations.dart';
-import '../providers/locale_provider.dart';
 import '../widgets/branded_app_bar.dart';
 import '../services/connectivity_service.dart';
 import '../services/persistent_cache_service.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import '../services/product_service.dart';
+import '../widgets/cart_total_bar.dart';
+import '../widgets/product_item.dart';
 
 class ProductListScreen extends StatefulWidget {
   final int? categoryId;
   final bool isDriverSale;
+  final bool isPreOrder;
+  final String? preOrderType;
+  final String? existingPreOrderId;
+  final DateTime? existingPreOrderValidUntil;
+  final String? initialCustomerId;
+  final String? initialCustomerName;
+  final String? initialCustomerPhone;
+  final double? existingPreOrderDiscount;
+  final String? existingPreOrderNotes;
+  final String? existingPreOrderStatus;
 
-  const ProductListScreen(
-      {super.key, this.categoryId, this.isDriverSale = false});
+  const ProductListScreen({
+    super.key, 
+    this.categoryId, 
+    this.isDriverSale = false,
+    this.isPreOrder = false,
+    this.preOrderType,
+    this.existingPreOrderId,
+    this.existingPreOrderValidUntil,
+    this.initialCustomerId,
+    this.initialCustomerName,
+    this.initialCustomerPhone,
+    this.existingPreOrderDiscount,
+    this.existingPreOrderNotes,
+    this.existingPreOrderStatus,
+  });
 
   @override
   State<ProductListScreen> createState() => _ProductListScreenState();
@@ -33,11 +55,33 @@ class _ProductListScreenState extends State<ProductListScreen> {
   bool _loading = true;
   bool _isOffline = false;
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
+  
+  int _offset = 0;
+  final int _limit = 20;
+  bool _hasMore = true;
+  bool _isFetchingMore = false;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     _loadFromCacheAndFetch();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >= _scrollController.position.maxScrollExtent - 200) {
+      if (!_loading && !_isFetchingMore && _hasMore) {
+        _fetchMoreProducts();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _scrollController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadFromCacheAndFetch() async {
@@ -89,22 +133,17 @@ class _ProductListScreenState extends State<ProductListScreen> {
         setState(() {
           _loading = true;
           _isOffline = false;
+          _offset = 0;
         });
       }
-      var query = Supabase.instance.client.from('products').select();
+      
+      final fetchedProducts = await ProductService().getProducts(
+        categoryId: widget.categoryId,
+        limit: _limit,
+        offset: _offset,
+      );
 
-      if (widget.categoryId != null) {
-        query = query.eq('category_id', widget.categoryId!);
-      }
-
-      final data = await query.order('created_at', ascending: false);
-
-      final List<Product> fetchedProducts =
-          List<Map<String, dynamic>>.from(data)
-              .map((item) => Product.fromJson(item))
-              .toList();
-
-      // Save to cache
+      // Save to cache (only first page usually)
       await _cacheService.setCache(
           _cacheKey, fetchedProducts.map((e) => e.toJson()).toList());
 
@@ -112,6 +151,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
         setState(() {
           _products = fetchedProducts;
           _filteredProducts = _products;
+          _offset += fetchedProducts.length;
+          _hasMore = fetchedProducts.length == _limit;
           _loading = false;
         });
       }
@@ -130,8 +171,34 @@ class _ProductListScreenState extends State<ProductListScreen> {
     }
   }
 
-  Future<void> _signOut() async {
-    await Supabase.instance.client.auth.signOut();
+  Future<void> _fetchMoreProducts() async {
+    if (!mounted) return;
+    setState(() => _isFetchingMore = true);
+    try {
+      final fetchedProducts = await ProductService().getProducts(
+        categoryId: widget.categoryId,
+        limit: _limit,
+        offset: _offset,
+      );
+
+      if (mounted) {
+        setState(() {
+          _products.addAll(fetchedProducts);
+          // If search is active, we should re-filter, but for simplicity, we just assign.
+          _filteredProducts = _products;
+          _offset += fetchedProducts.length;
+          _hasMore = fetchedProducts.length == _limit;
+          _isFetchingMore = false;
+        });
+        
+        // Re-apply search filter
+        if (_searchController.text.isNotEmpty) {
+          _filterProducts(_searchController.text);
+        }
+      }
+    } catch (e) {
+      if (mounted) setState(() => _isFetchingMore = false);
+    }
   }
 
   @override
@@ -161,10 +228,22 @@ class _ProductListScreenState extends State<ProductListScreen> {
                 onPressed: () {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                        builder: (ctx) =>
-                            CartScreen(isDriverSale: widget.isDriverSale)),
-                  );
-                },
+                        builder: (ctx) => CartScreen(
+                          isDriverSale: widget.isDriverSale,
+                          isPreOrder: widget.isPreOrder,
+                          preOrderType: widget.preOrderType,
+                          existingPreOrderId: widget.existingPreOrderId,
+                          existingPreOrderValidUntil: widget.existingPreOrderValidUntil,
+                          initialCustomerId: widget.initialCustomerId,
+                          initialCustomerName: widget.initialCustomerName,
+                          initialCustomerPhone: widget.initialCustomerPhone,
+                          existingPreOrderDiscount: widget.existingPreOrderDiscount,
+                          existingPreOrderNotes: widget.existingPreOrderNotes,
+                          existingPreOrderStatus: widget.existingPreOrderStatus,
+                        ),
+                      ),
+                    );
+                  },
               ),
             ),
           ),
@@ -184,15 +263,34 @@ class _ProductListScreenState extends State<ProductListScreen> {
                               child: Text(
                                   AppLocalizations.of(context)!.noProducts))
                           : ListView.builder(
-                              itemCount: _filteredProducts.length,
+                              controller: _scrollController,
+                              itemCount: _filteredProducts.length + (_isFetchingMore ? 1 : 0),
                               itemBuilder: (context, index) {
+                                if (index == _filteredProducts.length) {
+                                  return const Padding(
+                                    padding: EdgeInsets.all(16.0),
+                                    child: Center(child: CircularProgressIndicator()),
+                                  );
+                                }
                                 return ProductItem(
                                     product: _filteredProducts[index]);
                               },
                             ),
             ),
           ),
-          CartTotalBar(isDriverSale: widget.isDriverSale),
+          CartTotalBar(
+            isDriverSale: widget.isDriverSale,
+            isPreOrder: widget.isPreOrder,
+            preOrderType: widget.preOrderType,
+            existingPreOrderId: widget.existingPreOrderId,
+            existingPreOrderValidUntil: widget.existingPreOrderValidUntil,
+            initialCustomerId: widget.initialCustomerId,
+            initialCustomerName: widget.initialCustomerName,
+            initialCustomerPhone: widget.initialCustomerPhone,
+            existingPreOrderDiscount: widget.existingPreOrderDiscount,
+            existingPreOrderNotes: widget.existingPreOrderNotes,
+            existingPreOrderStatus: widget.existingPreOrderStatus,
+          ),
         ],
       ),
     );
@@ -220,316 +318,3 @@ class _ProductListScreenState extends State<ProductListScreen> {
   }
 }
 
-class ProductItem extends StatefulWidget {
-  final Product product;
-
-  const ProductItem({super.key, required this.product});
-
-  @override
-  State<ProductItem> createState() => _ProductItemState();
-}
-
-class _ProductItemState extends State<ProductItem> {
-  final _quantityController = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final cart = Provider.of<CartProvider>(context, listen: false);
-      if (cart.items.containsKey(widget.product.id)) {
-        _quantityController.text =
-            cart.items[widget.product.id]!.quantity.toString();
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _quantityController.dispose();
-    super.dispose();
-  }
-
-  void _updateQuantity(String value) {
-    if (value.isEmpty) return;
-    final qty = int.tryParse(value);
-    if (qty != null && qty >= 0) {
-      Provider.of<CartProvider>(context, listen: false)
-          .addItem(widget.product, qty);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cart = Provider.of<CartProvider>(context);
-    final inCart = cart.items.containsKey(widget.product.id);
-    if (inCart &&
-        _quantityController.text !=
-            cart.items[widget.product.id]!.quantity.toString()) {
-      _quantityController.text =
-          cart.items[widget.product.id]!.quantity.toString();
-    } else if (!inCart &&
-        _quantityController.text.isNotEmpty &&
-        _quantityController.text != "0") {
-      _quantityController.clear();
-    }
-
-    return Card(
-      elevation: 0,
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: BorderSide(
-          color: Theme.of(context).colorScheme.outlineVariant.withOpacity(0.5),
-        ),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 60,
-                  height: 60,
-                  clipBehavior: Clip.antiAlias,
-                  decoration: BoxDecoration(
-                    color:
-                        Theme.of(context).colorScheme.primary.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: widget.product.imageUrl != null &&
-                          widget.product.imageUrl!.isNotEmpty
-                      ? CachedNetworkImage(
-                          imageUrl: widget.product.imageUrl!,
-                          fit: BoxFit.cover,
-                          placeholder: (context, url) => const Center(
-                              child: CircularProgressIndicator(strokeWidth: 2)),
-                          errorWidget: (context, url, error) => const Icon(
-                              Icons.inventory_2_outlined,
-                              color: Colors.grey),
-                        )
-                      : Icon(
-                          Icons.inventory_2_outlined,
-                          color: Theme.of(context).colorScheme.primary,
-                          size: 32,
-                        ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.product.name,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        AppLocalizations.of(context)!
-                            .coulissage(widget.product.piecesPerCarton),
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        AppLocalizations.of(context)!.retailPrice(
-                          formatCurrency(widget.product.pricePerUnit),
-                        ),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        AppLocalizations.of(context)!.wholesalePrice(
-                          formatCurrency(widget.product.pricePerCarton),
-                        ),
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 18,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 120,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: Theme.of(context)
-                        .colorScheme
-                        .surfaceVariant
-                        .withOpacity(0.3),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: TextField(
-                    controller: _quantityController,
-                    keyboardType: TextInputType.number,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: '0',
-                      border: InputBorder.none,
-                      contentPadding:
-                          const EdgeInsets.symmetric(horizontal: 12),
-                    ),
-                    onChanged: _updateQuantity,
-                  ),
-                ),
-              ],
-            ),
-            if (widget.product.piecesPerCarton > 0 &&
-                widget.product.pricePerCarton <
-                    (widget.product.pricePerUnit *
-                        widget.product.piecesPerCarton))
-              Padding(
-                padding: const EdgeInsets.only(top: 12.0),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.stars, color: Colors.orange, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          AppLocalizations.of(context)!
-                              .bestPriceAlert(widget.product.piecesPerCarton),
-                          style: const TextStyle(
-                            color: Colors.orange,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class CartTotalBar extends StatelessWidget {
-  final bool isDriverSale;
-
-  const CartTotalBar({super.key, this.isDriverSale = false});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(30)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 20,
-            offset: const Offset(0, -10),
-          ),
-        ],
-      ),
-      child: SafeArea(
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    AppLocalizations.of(context)!.total,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  Consumer<CartProvider>(
-                    builder: (ctx, cart, _) => Text(
-                      formatCurrency(cart.totalAmount),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.primary,
-                        fontSize: 24,
-                        fontWeight: FontWeight.w900,
-                      ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            ElevatedButton(
-              onPressed: () {
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                      builder: (ctx) => CartScreen(isDriverSale: isDriverSale)),
-                );
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.primary,
-                foregroundColor: Colors.white,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                elevation: 0,
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.shopping_cart_outlined),
-                  const SizedBox(width: 8),
-                  Text(
-                    AppLocalizations.of(context)!.cart,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}

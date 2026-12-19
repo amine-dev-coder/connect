@@ -3,7 +3,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
 import '../providers/theme_provider.dart';
 import '../providers/locale_provider.dart';
-import '../screens/auth_wrapper.dart';
+import '../l10n/app_localizations.dart';
 
 class BrandedAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? title;
@@ -44,18 +44,9 @@ class BrandedAppBar extends StatelessWidget implements PreferredSizeWidget {
         localeProvider.setLocale(Locale(code));
       },
       itemBuilder: (BuildContext context) => <PopupMenuEntry<String>>[
-        const PopupMenuItem<String>(
-          value: 'en',
-          child: Text('English'),
-        ),
-        const PopupMenuItem<String>(
-          value: 'ar',
-          child: Text('العربية'),
-        ),
-        const PopupMenuItem<String>(
-          value: 'fr',
-          child: Text('Français'),
-        ),
+        const PopupMenuItem<String>(value: 'en', child: Text('English')),
+        const PopupMenuItem<String>(value: 'ar', child: Text('العربية')),
+        const PopupMenuItem<String>(value: 'fr', child: Text('Français')),
       ],
     );
 
@@ -63,7 +54,8 @@ class BrandedAppBar extends StatelessWidget implements PreferredSizeWidget {
       centerTitle: centerTitle ?? false,
       leadingWidth: leadingWidth ?? 100,
       bottom: bottom,
-      leading: leading ??
+      leading:
+          leading ??
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -80,15 +72,14 @@ class BrandedAppBar extends StatelessWidget implements PreferredSizeWidget {
               IconButton(
                 icon: const Icon(Icons.home_outlined),
                 onPressed: () {
-                  // Use pushAndRemoveUntil to reset navigation stack to the AuthWrapper
-                  // This will automatically route to the correct home screen based on role.
-                  Navigator.of(context).pushAndRemoveUntil(
-                    MaterialPageRoute(
-                        builder: (context) => const AuthWrapper()),
-                    (route) => false,
-                  );
+                  // Pop cleanly back to the already-mounted root role screen instead
+                  // of pushing a fresh AuthWrapper and resetting session state offline.
+                  final nav = Navigator.of(context);
+                  if (nav.canPop()) {
+                    nav.popUntil((route) => route.isFirst);
+                  }
                 },
-                tooltip: 'Home',
+                tooltip: AppLocalizations.of(context)!.home,
               ),
             ],
           ),
@@ -96,18 +87,22 @@ class BrandedAppBar extends StatelessWidget implements PreferredSizeWidget {
         if (actions != null) ...actions!,
         if (showToggles) ...[
           IconButton(
-            icon: Icon(themeProvider.themeMode == ThemeMode.dark
-                ? Icons.light_mode
-                : Icons.dark_mode),
+            icon: Icon(
+              themeProvider.themeMode == ThemeMode.dark
+                  ? Icons.light_mode
+                  : Icons.dark_mode,
+            ),
             onPressed: () {
-              themeProvider
-                  .toggleTheme(themeProvider.themeMode != ThemeMode.dark);
+              themeProvider.toggleTheme(
+                themeProvider.themeMode != ThemeMode.dark,
+              );
             },
           ),
           languageToggle,
         ],
       ],
-      title: title ??
+      title:
+          title ??
           (leading != null
               ? const SizedBox.shrink()
               : Row(

@@ -1,7 +1,11 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/constants.dart';
+import 'database_service.dart';
 import 'storage_service.dart';
+import 'connectivity_service.dart';
 
 class AuthService {
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -18,22 +22,46 @@ class AuthService {
   // --- Auth Actions ---
 
   Future<AuthResponse> signIn(String email, String password) async {
-    return await _supabase.auth.signInWithPassword(
+    final res = await _supabase.auth.signInWithPassword(
       email: email,
       password: password,
     );
+    final uid = res.user?.id;
+    if (uid != null) {
+      try {
+        final profile = await getUserProfileStrict(uid);
+        if (profile != null && profile['is_active'] == false) {
+          await signOut();
+          throw Exception(
+            'Ce compte a été désactivé par l\'administrateur.',
+          );
+        }
+      } catch (e) {
+        if (e.toString().contains('désactivé')) rethrow;
+      }
+    }
+    return res;
   }
 
-  Future<AuthResponse> signUp(String email, String password) async {
+  Future<AuthResponse> signUp(
+    String email,
+    String password, {
+    Map<String, dynamic>? data,
+  }) async {
     return await _supabase.auth.signUp(
       email: email,
       password: password,
+      data: data,
     );
   }
 
   Future<void> signOut() async {
     await _supabase.auth.signOut();
     await StorageService().clearUserRole();
+    try {
+      final db = await DatabaseService().database;
+      await db.rawUpdate('UPDATE products SET buying_price = 0');
+    } catch (_) {}
   }
 
   Future<void> resetPassword(String email) async {
@@ -41,10 +69,7 @@ class AuthService {
   }
 
   Future<void> signInWithOtp(String phone) async {
-    await _supabase.auth.signInWithOtp(
-      phone: phone,
-      shouldCreateUser: true,
-    );
+    await _supabase.auth.signInWithOtp(phone: phone, shouldCreateUser: true);
   }
 
   Future<AuthResponse> verifyOTP(String phone, String token) async {
@@ -57,23 +82,179 @@ class AuthService {
 
   // --- Profile / Role Logic ---
 
-  Future<Map<String, dynamic>?> getUserProfile(String userId) async {
+  /// Strict profile fetch that distinguishes missing rows (`null`) from
+  /// network/timeout/server errors (rethrows) so callers never downgrade
+  /// cached roles offline.
+  Future<Map<String, dynamic>?> getUserProfileStrict(String userId) async {
     try {
       final data = await _supabase
           .from(AppConstants.tableProfiles)
-          .select()
+          .select('id, name, email, phone, address, wilaya_id, commune_id, role, is_active, created_at, total_debt')
           .eq('id', userId)
-          .single();
+          .single()
+          .timeout(const Duration(seconds: 8));
       return data;
+    } on PostgrestException catch (e) {
+      if (e.code == 'PGRST116') {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>?> getUserProfile(String userId) async {
+    try {
+      return await getUserProfileStrict(userId);
     } catch (e) {
-      // Return null or rethrow depending on strictness.
-      // For now, logging and returning null allows handling "profile not found".
+      debugPrint("AuthService: Error in getUserProfile for userId $userId: $e");
       return null;
     }
   }
 
+  Future<void> _saveVerifiedRole(
+    String role,
+    String userId, {
+    required bool verifiedFromServer,
+  }) async {
+    final existing = StorageService().getUserRoleForUser(userId);
+    if (!verifiedFromServer &&
+        role == AppConstants.roleCustomer &&
+        (existing == AppConstants.roleAdmin || existing == AppConstants.roleDriver)) {
+      return;
+    }
+    await StorageService().saveUserRole(role, userId: userId);
+  }
+
+  /// Emits the current user's role safely offline-first:
+  /// 1. Immediately emits cached role matching [user.id] (if any).
+  /// 2. Silently refreshes from Supabase only when online, never overwriting
+  ///    a cached `'admin'`/`'driver'` role with `'customer'` on network error.
+  /// 3. Refreshes on reconnect and subscribes to live profile role changes.
+  Stream<String> get userRoleStream {
+    final user = currentUser;
+    if (user == null) {
+      return Stream.value(AppConstants.roleCustomer);
+    }
+
+    final controller = StreamController<String>.broadcast();
+
+    void setupListener() async {
+      String? lastEmittedRole = StorageService().getUserRoleForUser(user.id);
+      if (lastEmittedRole != null && !controller.isClosed) {
+        controller.add(lastEmittedRole);
+      }
+
+      Future<void> refreshRoleFromServer() async {
+        final isConnected = await ConnectivityService().isConnected();
+        if (!isConnected) {
+          if (lastEmittedRole == null && !controller.isClosed) {
+            lastEmittedRole = AppConstants.roleCustomer;
+            controller.add(lastEmittedRole!);
+          }
+          return;
+        }
+
+        try {
+          final profile = await getUserProfileStrict(user.id);
+          if (profile != null) {
+            if (profile['is_active'] == false) {
+              await signOut();
+              return;
+            }
+            final serverRole =
+                profile['role']?.toString().trim().toLowerCase() ?? '';
+            final resolvedRole = serverRole.isNotEmpty
+                ? serverRole
+                : AppConstants.roleCustomer;
+            await _saveVerifiedRole(
+              resolvedRole,
+              user.id,
+              verifiedFromServer: true,
+            );
+            if (!controller.isClosed && resolvedRole != lastEmittedRole) {
+              lastEmittedRole = resolvedRole;
+              controller.add(resolvedRole);
+            }
+          } else if (lastEmittedRole == null && !controller.isClosed) {
+            // Truly missing profile row on server with no local cache
+            lastEmittedRole = AppConstants.roleCustomer;
+            controller.add(lastEmittedRole!);
+          }
+        } catch (e) {
+          debugPrint("AuthService: Preserving role '$lastEmittedRole' on offline/fetch error: $e");
+          if (lastEmittedRole == null && !controller.isClosed) {
+            lastEmittedRole = AppConstants.roleCustomer;
+            controller.add(lastEmittedRole!);
+          }
+        }
+      }
+
+      bool receivedStreamEvent = false;
+
+      final connSub = ConnectivityService().connectivityStream.listen((results) {
+        final online = results.any((res) => res != ConnectivityResult.none);
+        if (online && !receivedStreamEvent) {
+          refreshRoleFromServer();
+        }
+      });
+
+      final subscription = _supabase
+          .from(AppConstants.tableProfiles)
+          .stream(primaryKey: ['id'])
+          .eq('id', user.id)
+          .listen(
+            (data) {
+              receivedStreamEvent = true;
+              // Ignore stale events if active user changed
+              if (_supabase.auth.currentUser?.id != user.id) return;
+              if (data.isNotEmpty) {
+                if (data.first['is_active'] == false) {
+                  signOut();
+                  return;
+                }
+                final rawRole = data.first['role']?.toString().trim().toLowerCase();
+                if (rawRole != null && rawRole.isNotEmpty) {
+                  _saveVerifiedRole(rawRole, user.id, verifiedFromServer: true);
+                  if (!controller.isClosed && rawRole != lastEmittedRole) {
+                    lastEmittedRole = rawRole;
+                    controller.add(rawRole);
+                  }
+                }
+              } else if (lastEmittedRole == null && !controller.isClosed) {
+                lastEmittedRole = AppConstants.roleCustomer;
+                controller.add(lastEmittedRole!);
+              }
+            },
+            onError: (error) {
+              debugPrint("AuthService: Real-time role subscription warning: $error");
+              if (!receivedStreamEvent) {
+                refreshRoleFromServer();
+              }
+            },
+          );
+
+      // If offline and no cached role exists, emit customer fallback cleanly;
+      // if online without cached role, stream delivers the initial snapshot.
+      if (lastEmittedRole == null && !await ConnectivityService().isConnected()) {
+        if (!controller.isClosed) {
+          lastEmittedRole = AppConstants.roleCustomer;
+          controller.add(lastEmittedRole!);
+        }
+      }
+
+      controller.onCancel = () {
+        connSub.cancel();
+        subscription.cancel();
+        controller.close();
+      };
+    }
+
+    setupListener();
+    return controller.stream;
+  }
+
   /// Returns the role string (e.g. 'admin', 'driver', 'customer')
-  /// Defaults to 'customer' if profile missing or no role specified.
+  /// Preserves cached role on offline/network errors and defaults to 'customer' only if uncached.
   Future<String> getUserRole() async {
     final user = currentUser;
     if (user == null) {
@@ -81,19 +262,30 @@ class AuthService {
       return AppConstants.roleCustomer;
     }
 
-    // 1. Check local storage first (for offline support)
-    final localRole = StorageService().getUserRole();
-    if (localRole != null) {
-      return localRole;
+    final isConnected = await ConnectivityService().isConnected();
+    final localRole = StorageService().getUserRoleForUser(user.id);
+
+    if (isConnected) {
+      try {
+        final profile = await getUserProfileStrict(user.id);
+        if (profile != null) {
+          if (profile['is_active'] == false) {
+            await signOut();
+            return AppConstants.roleCustomer;
+          }
+          final serverRole = profile['role']?.toString().trim().toLowerCase() ?? '';
+          final role = serverRole.isNotEmpty ? serverRole : AppConstants.roleCustomer;
+
+          if (role != localRole) {
+            await _saveVerifiedRole(role, user.id, verifiedFromServer: true);
+          }
+          return role;
+        }
+      } catch (e) {
+        debugPrint("AuthService: Preserving cached role '$localRole' on error: $e");
+      }
     }
 
-    // 2. Fallback to Supabase if online
-    final profile = await getUserProfile(user.id);
-    final role = profile?['role'] ?? AppConstants.roleCustomer;
-
-    // 3. Persist fetched role locally
-    await StorageService().saveUserRole(role);
-
-    return role;
+    return localRole ?? AppConstants.roleCustomer;
   }
 }

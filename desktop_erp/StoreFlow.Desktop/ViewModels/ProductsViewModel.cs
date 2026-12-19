@@ -1,52 +1,89 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using ClosedXML.Excel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Microsoft.Win32;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
+using StoreFlow.Desktop.Views;
 
 namespace StoreFlow.Desktop.ViewModels
 {
-    public partial class ProductsViewModel : ObservableObject
+    public partial class ProductsViewModel : ObservableObject, IDisposable
     {
+        private readonly IProductService _productService;
+        private readonly IInventoryService _inventoryService;
+        private readonly IPdfGenerationService _pdfGenerationService;
+        private readonly ITransactionService _transactionService;
+        private readonly IAnalyticsService _analyticsService;
+        private readonly SupabaseService _supabaseService;
+        private CancellationTokenSource? _loadCts;
+        private bool _suppressFilter;
+        private List<Product> _allProductsCache = new();
 
-        
-        [ObservableProperty]
-        private System.Collections.Generic.List<Category> _categories = new System.Collections.Generic.List<Category>();
-
-        [ObservableProperty]
-        private ObservableCollection<Product> _productsList = new ObservableCollection<Product>();
-
-        [ObservableProperty]
-        private Product _selectedProduct;
-
-
-
-        [ObservableProperty]
-        private string _searchQuery = string.Empty;
-
-        [ObservableProperty]
-        private bool _isBusy;
-
-        [ObservableProperty]
-        private string _errorMessage;
+        public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool IsDriver => !_supabaseService.IsAdmin;
 
         public QuickAddProductViewModel QuickAddProductVM { get; }
 
-        // Pagination Properties
-        [ObservableProperty]
-        private int _currentPage = 1;
+        public ProductsViewModel(
+            IProductService productService,
+            IInventoryService inventoryService,
+            IPdfGenerationService pdfGenerationService,
+            ITransactionService transactionService,
+            IAnalyticsService analyticsService,
+            SupabaseService supabaseService,
+            QuickAddProductViewModel quickAddProductVM)
+        {
+            _productService = productService;
+            _inventoryService = inventoryService;
+            _pdfGenerationService = pdfGenerationService;
+            _transactionService = transactionService;
+            _analyticsService = analyticsService;
+            _supabaseService = supabaseService;
+            QuickAddProductVM = quickAddProductVM;
+
+            if (!IsAdmin)
+            {
+                SearchColumns.Remove("Prix d'achat");
+            }
+
+            QuickAddProductVM.OnProductAdded = async (_) => await LoadAsync();
+            QuickAddProductVM.OnProductUpdated = async (_) => await LoadAsync();
+
+            CategoryOptions.Add(new Category { Id = 0, Name = "Toutes les catégories" });
+            _selectedCategory = CategoryOptions[0];
+
+            BrandOptions.Add("Toutes les marques");
+            BrandOptions.Add("Sans marque");
+            _selectedBrand = "Toutes les marques";
+
+            _ = LoadAsync();
+        }
+
+        public void Dispose()
+        {
+            _loadCts?.Cancel();
+            _loadCts?.Dispose();
+        }
+
+        // ============================================================
+        // Collections & Persistent Bulk Selection
+        // ============================================================
 
         [ObservableProperty]
-        private int _pageSize = 10000; // Load all products
+        private ObservableCollection<Product> _productsList = new();
 
         [ObservableProperty]
-        private int _totalItems;
-
-        public int TotalPages => (int)Math.Ceiling((double)TotalItems / PageSize);
+        private Product? _selectedProduct;
 
         [ObservableProperty]
         private bool _isAllSelected;
@@ -54,7 +91,10 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty]
         private bool _hasSelectedProducts;
 
-        private bool _isUpdatingAllSelected = false;
+        [ObservableProperty]
+        private int _selectedCount;
+
+        private bool _isUpdatingAllSelected;
 
         partial void OnIsAllSelectedChanged(bool value)
         {
@@ -64,148 +104,397 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 p.IsSelected = value;
             }
-            
-            // Force the DataGrid to refresh rows to update the visual state of the checkboxes
-            var view = System.Windows.Data.CollectionViewSource.GetDefaultView(ProductsList);
-            view?.Refresh();
-
             UpdateHasSelectedProducts();
         }
 
         [RelayCommand]
         private void UpdateHasSelectedProducts()
         {
-            HasSelectedProducts = ProductsList.Any(p => p.IsSelected);
-            
+            int totalChecked = _allProductsCache.Count(p => p.IsSelected);
+            SelectedCount = totalChecked;
+            HasSelectedProducts = totalChecked > 0;
+
             _isUpdatingAllSelected = true;
             IsAllSelected = ProductsList.Count > 0 && ProductsList.All(p => p.IsSelected);
             _isUpdatingAllSelected = false;
         }
 
-        // Debounce timer
-        private System.Windows.Threading.DispatcherTimer _searchTimer;
-
-        private readonly SupabaseService _supabaseService;
-
-        public ProductsViewModel(SupabaseService supabaseService, QuickAddProductViewModel quickAddProductVM)
+        [RelayCommand]
+        private void ClearSelection()
         {
-            _supabaseService = supabaseService;
-            QuickAddProductVM = quickAddProductVM;
-            QuickAddProductVM.OnProductAdded = async (newProduct) =>
-            {
-                await LoadProductsAsync();
-            };
-            QuickAddProductVM.OnProductUpdated = async (updatedProduct) =>
-            {
-                await LoadProductsAsync();
-            };
-
-            _searchTimer = new System.Windows.Threading.DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(300)
-            };
-            _searchTimer.Tick += (s, e) =>
-            {
-                _searchTimer.Stop();
-                CurrentPage = 1;
-                FilterProducts();
-            };
-
-            LoadProductsCommand.Execute(null);
+            _isUpdatingAllSelected = true;
+            foreach (var p in _allProductsCache) p.IsSelected = false;
+            IsAllSelected = false;
+            _isUpdatingAllSelected = false;
+            SelectedCount = 0;
+            HasSelectedProducts = false;
         }
 
-        // State Persistence
-        public Models.DataGridState GridState { get; set; } = new Models.DataGridState();
-
-        // Smart Search Properties
-        public System.Collections.Generic.List<string> SearchColumns { get; } = new System.Collections.Generic.List<string>
-        {
-            "Tous",
-            "Nom du produit",
-            "Catégorie",
-            "Référence",
-            "Marque",
-            "Prix d'achat"
-        };
+        // ============================================================
+        // Loading & Error / Status Banners
+        // ============================================================
 
         [ObservableProperty]
-        private string _selectedSearchColumn = "Tous";
-
-        partial void OnSelectedSearchColumnChanged(string value)
-        {
-            CurrentPage = 1;
-            FilterProducts();
-        }
+        private bool _isBusy;
 
         [ObservableProperty]
-        private string _stockFilter = "Tous";
+        private string? _errorMessage;
 
-        partial void OnStockFilterChanged(string value)
+        [ObservableProperty]
+        private string? _infoMessage;
+
+        public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+        public bool HasInfo => !string.IsNullOrWhiteSpace(InfoMessage);
+        public bool IsEmptyState => !IsBusy && ProductsList.Count == 0;
+
+        partial void OnErrorMessageChanged(string? value) => OnPropertyChanged(nameof(HasError));
+        partial void OnInfoMessageChanged(string? value) => OnPropertyChanged(nameof(HasInfo));
+        partial void OnIsBusyChanged(bool value) => OnPropertyChanged(nameof(IsEmptyState));
+
+        [RelayCommand]
+        private void ClearInfo() => InfoMessage = null;
+
+        // ============================================================
+        // 4 Executive KPI Cards & Summary
+        // ============================================================
+
+        [ObservableProperty]
+        private int _kpiTotalProducts;
+
+        [ObservableProperty]
+        private int _kpiActiveCount;
+
+        [ObservableProperty]
+        private int _kpiInactiveCount;
+
+        [ObservableProperty]
+        private decimal _kpiFifoStockValue;
+
+        [ObservableProperty]
+        private int _kpiTotalUnits;
+
+        [ObservableProperty]
+        private int _kpiLowStockCount;
+
+        [ObservableProperty]
+        private int _kpiOutOrNegativeCount;
+
+        [ObservableProperty]
+        private int _kpiNegativeStockCount;
+
+        [ObservableProperty]
+        private int _kpiInStockCount;
+
+        [ObservableProperty]
+        private int _kpiNormalStockCount;
+
+        [ObservableProperty]
+        private decimal _filteredFifoValue;
+
+        [ObservableProperty]
+        private int _totalItems;
+
+        public string FilteredCountText =>
+            TotalItems == 0
+                ? "0 produit affiché"
+                : (TotalItems == KpiTotalProducts || KpiTotalProducts == 0
+                    ? $"{TotalItems} produit(s)"
+                    : $"{TotalItems} produit(s) affiché(s) sur {KpiTotalProducts}");
+
+        public string KpiActiveSubtitle => $"{KpiTotalProducts} au total  •  {KpiInactiveCount} archivé(s)";
+        public string KpiFifoSubtitle => $"{KpiTotalUnits:N0} unité(s) positive(s) en stock";
+        public string KpiInStockSubtitle => $"{KpiNormalStockCount} normal (> min)  •  Cliquer pour filtrer";
+        public string KpiLowStockSubtitle => "Stock > 0 et ≤ seuil minimum";
+        public string KpiOutSubtitle => KpiNegativeStockCount > 0
+            ? $"{KpiNegativeStockCount} en stock négatif (< 0)"
+            : "Produits indisponibles à la vente";
+
+        public bool ShowDeficitAlertBanner => IsAdmin && KpiNegativeStockCount > 0;
+        public string DeficitAlertBannerText => KpiNegativeStockCount == 1
+            ? "1 produit est en stock négatif (déficit FIFO sans facture d'achat complète)."
+            : $"{KpiNegativeStockCount} produits sont en stock négatif (déficits FIFO en attente de facture d'achat).";
+
+        [RelayCommand]
+        private async Task OpenDeficitProductsAsync()
         {
-            CurrentPage = 1;
-            FilterProducts();
+            if (!IsAdmin) return;
+            var win = new DeficitProductsWindow(_analyticsService, () => StockFilter = "Déficits FIFO (< 0)");
+            if (Application.Current?.MainWindow != null && Application.Current.MainWindow.IsVisible)
+            {
+                win.Owner = Application.Current.MainWindow;
+            }
+            win.ShowDialog();
+            await LoadAsync();
         }
 
-        public System.Collections.Generic.List<string> StockFilterOptions { get; } = new System.Collections.Generic.List<string>
-        {
-            "Tous",
-            "En stock (> 0)",
-            "Stock faible (< 10)",
-            "Rupture de stock (0)"
-        };
+        // ============================================================
+        // Multi-Criteria Instant Local Filters
+        // ============================================================
+
+        [ObservableProperty]
+        private string _searchQuery = string.Empty;
 
         [ObservableProperty]
         private string _selectedStatusFilter = "Produits actifs";
 
-        partial void OnSelectedStatusFilterChanged(string value)
-        {
-            CurrentPage = 1;
-            // Since this hits the database, we need to reload from DB
-            LoadProductsCommand.Execute(null);
-        }
+        [ObservableProperty]
+        private Category? _selectedCategory;
 
-        public System.Collections.Generic.List<string> StatusFilterOptions { get; } = new System.Collections.Generic.List<string>
+        [ObservableProperty]
+        private string _selectedBrand = "Toutes les marques";
+
+        [ObservableProperty]
+        private string _stockFilter = "Tous";
+
+        [ObservableProperty]
+        private string _selectedSearchColumn = "Tous";
+
+        public ObservableCollection<Category> CategoryOptions { get; } = new();
+        public ObservableCollection<string> BrandOptions { get; } = new();
+
+        public List<string> StatusFilterOptions { get; } = new()
         {
             "Produits actifs",
             "Produits inactifs",
             "Tous les produits"
         };
 
-        private System.Collections.Generic.List<Product> _allProductsCache;
+        public List<string> StockFilterOptions { get; } = new()
+        {
+            "Tous",
+            "En stock (> 0)",
+            "En stock (normal > min)",
+            "Stock faible (<= min)",
+            "Ruptures & Négatifs (<= 0)",
+            "Déficits FIFO (< 0)"
+        };
+
+        public List<string> SearchColumns { get; } = new()
+        {
+            "Tous",
+            "Nom du produit",
+            "Référence",
+            "Code-barres",
+            "Catégorie",
+            "Marque",
+            "Prix d'achat"
+        };
+
+        partial void OnSearchQueryChanged(string value)
+        {
+            if (!_suppressFilter) ApplyFilters();
+        }
+
+        partial void OnSelectedStatusFilterChanged(string value)
+        {
+            if (!_suppressFilter) ApplyFilters();
+        }
+
+        partial void OnSelectedCategoryChanged(Category? value)
+        {
+            if (!_suppressFilter) ApplyFilters();
+        }
+
+        partial void OnSelectedBrandChanged(string value)
+        {
+            if (!_suppressFilter) ApplyFilters();
+        }
+
+        partial void OnStockFilterChanged(string value)
+        {
+            if (!_suppressFilter) ApplyFilters();
+        }
+
+        partial void OnSelectedSearchColumnChanged(string value)
+        {
+            if (!_suppressFilter && !string.IsNullOrWhiteSpace(SearchQuery))
+                ApplyFilters();
+        }
 
         [RelayCommand]
-        private async Task LoadProductsAsync()
+        private void ClearSearch() => SearchQuery = string.Empty;
+
+        [RelayCommand]
+        private void ResetFilters()
         {
-            if (IsBusy) return;
+            _suppressFilter = true;
+            try
+            {
+                SearchQuery = string.Empty;
+                SelectedStatusFilter = "Produits actifs";
+                SelectedCategory = CategoryOptions.FirstOrDefault();
+                SelectedBrand = "Toutes les marques";
+                StockFilter = "Tous";
+                SelectedSearchColumn = "Tous";
+            }
+            finally
+            {
+                _suppressFilter = false;
+            }
+            ApplyFilters();
+        }
+
+        [RelayCommand]
+        private void QuickFilterInStock()
+        {
+            _suppressFilter = true;
+            try
+            {
+                SelectedStatusFilter = "Produits actifs";
+                StockFilter = "En stock (> 0)";
+            }
+            finally
+            {
+                _suppressFilter = false;
+            }
+            ApplyFilters();
+        }
+
+        [RelayCommand]
+        private void QuickFilterLowStock()
+        {
+            _suppressFilter = true;
+            try
+            {
+                SelectedStatusFilter = "Produits actifs";
+                StockFilter = "Stock faible (<= min)";
+            }
+            finally
+            {
+                _suppressFilter = false;
+            }
+            ApplyFilters();
+        }
+
+        [RelayCommand]
+        private void QuickFilterOutOfStock()
+        {
+            _suppressFilter = true;
+            try
+            {
+                SelectedStatusFilter = "Produits actifs";
+                StockFilter = "Ruptures & Négatifs (<= 0)";
+            }
+            finally
+            {
+                _suppressFilter = false;
+            }
+            ApplyFilters();
+        }
+
+        [RelayCommand]
+        private Task LoadProductsAsync() => LoadAsync();
+
+        // ============================================================
+        // Chunked Server Load + Instant Local Virtualized Filtering
+        // ============================================================
+
+        public async Task LoadAsync()
+        {
+            _loadCts?.Cancel();
+            _loadCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _loadCts = cts;
+
+            var checkedIds = _allProductsCache
+                .Where(p => p.IsSelected)
+                .Select(p => p.Id)
+                .ToHashSet();
 
             IsBusy = true;
-            ErrorMessage = string.Empty;
+            ErrorMessage = null;
 
             try
             {
-                // Fetch categories
-                try 
+                const int chunkSize = 500;
+                int page = 1;
+                var loaded = new List<Product>();
+                ProductsWorkspaceResult? firstResult = null;
+
+                while (true)
                 {
-                    Categories = await _supabaseService.GetCategoriesAsync();
-                }
-                catch 
-                {
-                    Categories = new System.Collections.Generic.List<Category>();
+                    var pageResult = await _productService.GetProductsWorkspaceAsync(
+                        statusFilter: "Tous les produits",
+                        categoryId: null,
+                        brand: "Tous",
+                        stockFilter: "Tous",
+                        search: null,
+                        searchColumn: "Tous",
+                        page: page,
+                        pageSize: chunkSize,
+                        cancellationToken: cts.Token);
+
+                    if (cts.Token.IsCancellationRequested) return;
+
+                    firstResult ??= pageResult;
+                    if (pageResult.Items.Count > 0)
+                    {
+                        loaded.AddRange(pageResult.Items);
+                    }
+
+                    if (loaded.Count >= pageResult.TotalCount || pageResult.Items.Count < chunkSize || page >= 50)
+                        break;
+
+                    page++;
                 }
 
-                // Fetch ALL products based on status filter
-                var (products, totalCount) = await _supabaseService.GetProductsAsync(1, 10000, "", "Tous", SelectedStatusFilter);
-                
-                // Enhance products with UI properties
-                foreach (var p in products)
+                foreach (var p in loaded)
                 {
-                    EnhanceProduct(p);
+                    if (checkedIds.Contains(p.Id))
+                        p.IsSelected = true;
                 }
 
-                _allProductsCache = products.OrderBy(p => p.Name).ToList();
-                
-                // Apply current filters
-                FilterProductsCore();
+                _allProductsCache = loaded;
+
+                if (firstResult != null)
+                {
+                    _suppressFilter = true;
+                    try
+                    {
+                        int prevCatId = SelectedCategory?.Id ?? 0;
+                        CategoryOptions.Clear();
+                        CategoryOptions.Add(new Category { Id = 0, Name = "Toutes les catégories" });
+                        foreach (var c in firstResult.Categories) CategoryOptions.Add(c);
+                        SelectedCategory = CategoryOptions.FirstOrDefault(c => c.Id == prevCatId) ?? CategoryOptions[0];
+
+                        string prevBrand = SelectedBrand ?? "Toutes les marques";
+                        BrandOptions.Clear();
+                        BrandOptions.Add("Toutes les marques");
+                        BrandOptions.Add("Sans marque");
+                        foreach (var b in firstResult.Brands) BrandOptions.Add(b);
+                        SelectedBrand = BrandOptions.FirstOrDefault(b => string.Equals(b, prevBrand, StringComparison.OrdinalIgnoreCase))
+                            ?? "Toutes les marques";
+                    }
+                    finally
+                    {
+                        _suppressFilter = false;
+                    }
+
+                    KpiTotalProducts = firstResult.Summary.TotalProducts;
+                    KpiActiveCount = firstResult.Summary.ActiveCount;
+                    KpiInactiveCount = firstResult.Summary.InactiveCount;
+                    KpiFifoStockValue = firstResult.Summary.FifoStockValue;
+                    KpiTotalUnits = firstResult.Summary.TotalUnitsInStock;
+                    KpiLowStockCount = firstResult.Summary.LowStockCount;
+                    KpiOutOrNegativeCount = firstResult.Summary.OutOrNegativeCount;
+                    KpiNegativeStockCount = firstResult.Summary.NegativeStockCount;
+                    KpiInStockCount = _allProductsCache.Count(p => p.IsActiveFlag && (p.StockActuel ?? 0) > 0);
+                    KpiNormalStockCount = _allProductsCache.Count(p => p.IsActiveFlag && (p.StockActuel ?? 0) > (p.StockMinimum ?? 10));
+
+                    OnPropertyChanged(nameof(KpiActiveSubtitle));
+                    OnPropertyChanged(nameof(KpiFifoSubtitle));
+                    OnPropertyChanged(nameof(KpiInStockSubtitle));
+                    OnPropertyChanged(nameof(KpiLowStockSubtitle));
+                    OnPropertyChanged(nameof(KpiOutSubtitle));
+                    OnPropertyChanged(nameof(ShowDeficitAlertBanner));
+                    OnPropertyChanged(nameof(DeficitAlertBannerText));
+                }
+
+                ApplyFilters();
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by newer load
             }
             catch (Exception ex)
             {
@@ -213,290 +502,721 @@ namespace StoreFlow.Desktop.ViewModels
             }
             finally
             {
-                IsBusy = false;
+                if (!cts.Token.IsCancellationRequested)
+                {
+                    IsBusy = false;
+                    OnPropertyChanged(nameof(IsEmptyState));
+                }
             }
         }
 
-        private void EnhanceProduct(Product p)
+        private void ApplyFilters()
         {
-            // Set Category Name
-            if (p.CategoryId.HasValue && Categories != null)
-            {
-                var cat = Categories.FirstOrDefault(c => c.Id == p.CategoryId.Value);
-                p.CategoryName = cat?.Name ?? p.CategoryId.ToString();
-            }
-            else
-            {
-                p.CategoryName = "-";
-            }
+            IEnumerable<Product> query = _allProductsCache;
 
-            // Calculate Retail Margin
-            if (p.BuyingPrice.HasValue && p.PricePerUnit.HasValue)
+            // 1. Status
+            if (SelectedStatusFilter == "Produits inactifs")
+                query = query.Where(p => !p.IsActiveFlag);
+            else if (SelectedStatusFilter == "Produits actifs")
+                query = query.Where(p => p.IsActiveFlag);
+
+            // 2. Category
+            if (SelectedCategory != null && SelectedCategory.Id > 0)
+                query = query.Where(p => p.CategoryId == SelectedCategory.Id);
+
+            // 3. Brand
+            if (!string.IsNullOrWhiteSpace(SelectedBrand) && SelectedBrand != "Toutes les marques")
             {
-                p.RetailMarginValue = p.PricePerUnit.Value - p.BuyingPrice.Value;
-                if (p.BuyingPrice.Value > 0)
-                {
-                    p.RetailMarginPercent = (p.RetailMarginValue.Value / p.BuyingPrice.Value) * 100;
-                }
+                if (SelectedBrand == "Sans marque")
+                    query = query.Where(p => string.IsNullOrWhiteSpace(p.Brand));
                 else
-                {
-                    p.RetailMarginPercent = null;
-                }
-            }
-            else
-            {
-                p.RetailMarginValue = null;
-                p.RetailMarginPercent = null;
+                    query = query.Where(p => string.Equals(p.Brand?.Trim(), SelectedBrand, StringComparison.OrdinalIgnoreCase));
             }
 
-            // Calculate Wholesale Margin
-            if (p.BuyingPrice.HasValue && p.PricePerCarton.HasValue)
-            {
-                p.WholesaleMarginValue = p.PricePerCarton.Value - p.BuyingPrice.Value;
-                if (p.BuyingPrice.Value > 0)
-                {
-                    p.WholesaleMarginPercent = (p.WholesaleMarginValue.Value / p.BuyingPrice.Value) * 100;
-                }
-                else
-                {
-                    p.WholesaleMarginPercent = null;
-                }
-            }
-            else
-            {
-                p.WholesaleMarginValue = null;
-                p.WholesaleMarginPercent = null;
-            }
+            // 4. Stock
+            if (StockFilter == "En stock (> 0)")
+                query = query.Where(p => (p.StockActuel ?? 0) > 0);
+            else if (StockFilter == "En stock (normal > min)")
+                query = query.Where(p => (p.StockActuel ?? 0) > (p.StockMinimum ?? 10));
+            else if (StockFilter == "Stock faible (<= min)")
+                query = query.Where(p => (p.StockActuel ?? 0) > 0 && (p.StockActuel ?? 0) <= (p.StockMinimum ?? 10));
+            else if (StockFilter == "Ruptures & Négatifs (<= 0)")
+                query = query.Where(p => (p.StockActuel ?? 0) <= 0);
+            else if (StockFilter == "Déficits FIFO (< 0)")
+                query = query.Where(p => (p.StockActuel ?? 0) < 0);
 
-            // Calculate Stock Status
-            int currentStock = p.StockActuel ?? 0;
-            int minStock = p.StockMinimum ?? 10; // Default to 10 if null
-
-            if (currentStock == 0)
-            {
-                p.StockStatusColor = "#EF4444"; // Red
-                p.StockStatusText = "Rupture de stock";
-            }
-            else if (currentStock < minStock)
-            {
-                p.StockStatusColor = "#F59E0B"; // Yellow
-                p.StockStatusText = "Stock faible";
-            }
-            else
-            {
-                p.StockStatusColor = "#10B981"; // Green
-                p.StockStatusText = "En stock";
-            }
-
-            // Calculate IsActive Status
-            if (p.IsActive ?? true)
-            {
-                p.IsActiveStatusIcon = "●";
-                p.IsActiveStatusText = "Actif";
-                p.IsActiveStatusColor = "#10B981"; // Green
-            }
-            else
-            {
-                p.IsActiveStatusIcon = "●";
-                p.IsActiveStatusText = "Inactif";
-                p.IsActiveStatusColor = "#6B7280"; // Gray/Red
-            }
-
-            // Calculate Wholesale Carton Total Price
-            if (p.PricePerCarton.HasValue && p.PiecesPerCarton.HasValue && p.PiecesPerCarton.Value > 0)
-            {
-                p.WholesaleCartonTotalPrice = p.PricePerCarton.Value * p.PiecesPerCarton.Value;
-            }
-            else
-            {
-                p.WholesaleCartonTotalPrice = null;
-            }
-        }
-
-        [RelayCommand]
-        private void Search()
-        {
-            CurrentPage = 1;
-            FilterProducts();
-        }
-
-        partial void OnSearchQueryChanged(string value)
-        {
-            _searchTimer.Stop();
-            _searchTimer.Start();
-        }
-
-        private void FilterProducts()
-        {
-            if (_allProductsCache == null)
-            {
-                // If not loaded yet, wait for LoadProductsAsync
-                return;
-            }
-            FilterProductsCore();
-        }
-
-        private void FilterProductsCore()
-        {
-            if (_allProductsCache == null) return;
-
-            var filtered = _allProductsCache.AsEnumerable();
-
-            // 1. Text Search
+            // 5. Text Search
             if (!string.IsNullOrWhiteSpace(SearchQuery))
             {
-                string searchLower = SearchQuery.ToLowerInvariant();
-                filtered = filtered.Where(p =>
+                string term = SearchQuery.Trim();
+                query = SelectedSearchColumn switch
                 {
-                    if (SelectedSearchColumn == "Nom du produit")
-                        return p.Name?.ToLowerInvariant().Contains(searchLower) == true;
-                    if (SelectedSearchColumn == "Catégorie")
-                        return p.CategoryName?.ToLowerInvariant().Contains(searchLower) == true;
-                    if (SelectedSearchColumn == "Référence")
-                        return p.Reference?.ToLowerInvariant().Contains(searchLower) == true;
-                    if (SelectedSearchColumn == "Marque")
-                        return p.Brand?.ToLowerInvariant().Contains(searchLower) == true;
-                    if (SelectedSearchColumn == "Prix d'achat")
-                        return p.BuyingPrice?.ToString().Contains(searchLower) == true;
-
-                    // "Tous"
-                    return (p.Name?.ToLowerInvariant().Contains(searchLower) == true) ||
-                           (p.CategoryName?.ToLowerInvariant().Contains(searchLower) == true) ||
-                           (p.Reference?.ToLowerInvariant().Contains(searchLower) == true) ||
-                           (p.Brand?.ToLowerInvariant().Contains(searchLower) == true) ||
-                           (p.BuyingPrice?.ToString().Contains(searchLower) == true);
-                });
+                    "Nom du produit" => query.Where(p => p.Name?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
+                    "Référence" => query.Where(p => p.Reference?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
+                    "Code-barres" => query.Where(p => p.Barcode?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
+                    "Catégorie" => query.Where(p => p.CategoryName?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
+                    "Marque" => query.Where(p => p.Brand?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
+                    "Prix d'achat" when IsAdmin => query.Where(p => (p.BuyingPrice?.ToString() ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)),
+                    _ => query.Where(p =>
+                        (p.Name?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
+                        (p.Reference?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
+                        (p.Barcode?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
+                        (p.CategoryName?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
+                        (p.Brand?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
+                        (IsAdmin && ((p.BuyingPrice?.ToString() ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))))
+                };
             }
 
-            // 2. Stock Filter
-            if (StockFilter == "Rupture de stock (0)")
-                filtered = filtered.Where(p => (p.StockActuel ?? 0) == 0);
-            else if (StockFilter == "Stock faible (< 10)")
-                filtered = filtered.Where(p => (p.StockActuel ?? 0) > 0 && (p.StockActuel ?? 0) < 10);
-            else if (StockFilter == "En stock (> 0)")
-                filtered = filtered.Where(p => (p.StockActuel ?? 0) > 0);
-
-            var resultList = filtered.ToList();
-            ProductsList = new System.Collections.ObjectModel.ObservableCollection<Product>(resultList);
-            TotalItems = resultList.Count;
-            OnPropertyChanged(nameof(TotalPages));
+            var filtered = query.ToList();
+            ProductsList = new ObservableCollection<Product>(filtered);
+            TotalItems = filtered.Count;
+            FilteredFifoValue = Math.Round(filtered.Sum(p => p.FifoValue), 2);
+            OnPropertyChanged(nameof(FilteredCountText));
+            OnPropertyChanged(nameof(IsEmptyState));
             UpdateHasSelectedProducts();
         }
 
-        [RelayCommand]
-        private void NextPage()
-        {
-            if (CurrentPage < TotalPages)
-            {
-                CurrentPage++;
-                FilterProducts();
-            }
-        }
-
-        [RelayCommand]
-        private void PreviousPage()
-        {
-            if (CurrentPage > 1)
-            {
-                CurrentPage--;
-                FilterProducts();
-            }
-        }
-
-        partial void OnPageSizeChanged(int value)
-        {
-            CurrentPage = 1;
-            FilterProducts();
-        }
+        // ============================================================
+        // CRUD, Stock Adjustment & Lifecycle Actions
+        // ============================================================
 
         [RelayCommand]
         private void AddProduct()
         {
+            if (!IsAdmin) return;
             QuickAddProductVM.Open();
         }
 
         [RelayCommand]
-        private void EditProduct(Product product)
+        private void EditProduct(Product? product)
         {
-            if (product != null)
+            if (!IsAdmin) return;
+            var target = product ?? SelectedProduct;
+            if (target != null)
             {
-                QuickAddProductVM.OpenForEdit(product);
+                QuickAddProductVM.OpenForEdit(target);
             }
         }
 
         [RelayCommand]
-        private async Task DeleteProductAsync(Product product)
+        private async Task OpenStockCardAsync(Product? product)
         {
-            if (product == null) return;
+            if (!IsAdmin) return;
+            var target = product ?? SelectedProduct;
+            if (target == null) return;
 
-            var result = MessageBox.Show($"Êtes-vous sûr de vouloir supprimer le produit '{product.Name}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (result == MessageBoxResult.Yes)
+            var vm = new ProductStockCardViewModel(
+                target.Id,
+                target,
+                _productService,
+                _inventoryService,
+                _transactionService,
+                _pdfGenerationService);
+
+            var window = new ProductStockCardWindow(vm);
+            if (Application.Current?.MainWindow != null && Application.Current.MainWindow.IsVisible)
             {
-                IsBusy = true;
-                ErrorMessage = string.Empty;
+                window.Owner = Application.Current.MainWindow;
+            }
 
-                try
+            window.ShowDialog();
+            if (vm.HasStockChanged)
+            {
+                await LoadAsync();
+            }
+        }
+
+        [RelayCommand]
+        private async Task AdjustStockAsync(Product? product)
+        {
+            if (!IsAdmin) return;
+            var target = product ?? SelectedProduct;
+            if (target == null) return;
+
+            var breakdown = new InventoryValueBreakdown
+            {
+                ProductId = target.Id,
+                ProductName = target.Name ?? "Produit",
+                Brand = target.Brand ?? "",
+                Reference = target.Reference ?? "",
+                Quantity = target.StockActuel ?? 0,
+                AverageCost = target.FifoAvgCost > 0 ? target.FifoAvgCost : (target.BuyingPrice ?? 0m),
+                TotalValue = target.FifoValue
+            };
+
+            var window = new StockAdjustmentWindow(breakdown, _inventoryService);
+            if (Application.Current?.MainWindow != null && Application.Current.MainWindow.IsVisible)
+            {
+                window.Owner = Application.Current.MainWindow;
+            }
+
+            if (window.ShowDialog() == true)
+            {
+                InfoMessage = $"Stock ajusté pour « {target.Name} ».";
+                await LoadAsync();
+            }
+        }
+
+        [RelayCommand]
+        private async Task ArchiveOrDeleteProductAsync(Product? product)
+        {
+            if (!IsAdmin) return;
+            var target = product ?? SelectedProduct;
+            if (target == null) return;
+
+            bool hardDelete = false;
+            string prompt = target.CanHardDelete
+                ? $"Voulez-vous archiver le produit « {target.Name} » ?\n\n• Oui = Archiver (masquer du catalogue actif)\n• Non = Annuler"
+                : $"Le produit « {target.Name} » est lié à {target.TxItemsCount} ligne(s) de transaction.\n\nVoulez-vous l'archiver (le masquer du catalogue actif sans altérer l'historique) ?";
+
+            if (!(target.IsActive ?? true))
+            {
+                if (!target.CanHardDelete)
                 {
-                    await _supabaseService.DeleteProductAsync(product.Id);
-                    
-                    // Adjust current page if necessary
-                    if (CurrentPage > TotalPages && CurrentPage > 1) 
-                    {
-                        CurrentPage--;
-                    }
-                    
-                    FilterProducts();
+                    MessageBox.Show(
+                        $"« {target.Name} » est déjà archivé et possède {target.TxItemsCount} ligne(s) historique(s). Il ne peut pas être supprimé définitivement.",
+                        "Archivage", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
                 }
-                catch (Exception ex)
+                hardDelete = true;
+                prompt = $"Supprimer définitivement « {target.Name} » de la base de données ?\n\nCette action est irréversible.";
+            }
+
+            var confirm = MessageBox.Show(prompt, "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            IsBusy = true;
+            ErrorMessage = null;
+            try
+            {
+                var res = await _productService.SafeDeleteOrArchiveProductAsync(target.Id, hardDelete);
+                if (!res.Success)
                 {
-                    ErrorMessage = $"Erreur lors de la suppression : {ex.Message}";
-                    MessageBox.Show(ErrorMessage, "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+                    ErrorMessage = res.Message;
+                    return;
                 }
-                finally
+
+                InfoMessage = res.Message;
+                await LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur : {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        [RelayCommand]
+        private async Task HardDeleteProductAsync(Product? product)
+        {
+            if (!IsAdmin) return;
+            var target = product ?? SelectedProduct;
+            if (target == null) return;
+
+            if (!target.CanHardDelete)
+            {
+                MessageBox.Show(
+                    $"Suppression définitive impossible : « {target.Name} » est référencé dans {target.TxItemsCount} ligne(s) de transaction.\nUtilisez « Archiver » à la place.",
+                    "Suppression bloquée", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            var confirm = MessageBox.Show(
+                $"Supprimer définitivement le produit « {target.Name} » ?\n\nCette action est irréversible.",
+                "Suppression définitive", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+            if (confirm != MessageBoxResult.Yes) return;
+
+            IsBusy = true;
+            ErrorMessage = null;
+            try
+            {
+                var res = await _productService.SafeDeleteOrArchiveProductAsync(target.Id, hardDelete: true);
+                if (!res.Success)
                 {
-                    IsBusy = false;
+                    ErrorMessage = res.Message;
+                    return;
                 }
+
+                InfoMessage = res.Message;
+                await LoadAsync();
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        [RelayCommand]
+        private async Task ReactivateProductAsync(Product? product)
+        {
+            if (!IsAdmin) return;
+            var target = product ?? SelectedProduct;
+            if (target == null) return;
+
+            IsBusy = true;
+            ErrorMessage = null;
+            try
+            {
+                var res = await _productService.ReactivateProductAsync(target.Id);
+                if (!res.Success)
+                {
+                    ErrorMessage = res.Message;
+                    return;
+                }
+
+                InfoMessage = $"Produit « {target.Name} » réactivé.";
+                await LoadAsync();
+            }
+            finally
+            {
+                IsBusy = false;
             }
         }
 
         [RelayCommand]
         private async Task DeleteSelectedAsync()
         {
-            var selectedProducts = ProductsList.Where(p => p.IsSelected).ToList();
-            if (!selectedProducts.Any()) return;
+            if (!IsAdmin) return;
+            var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
+            if (selected.Count == 0) return;
 
-            var result = MessageBox.Show($"Êtes-vous sûr de vouloir supprimer {selectedProducts.Count} produit(s) sélectionné(s) ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question);
-            if (result == MessageBoxResult.Yes)
+            int usedCount = selected.Count(p => !p.CanHardDelete);
+
+            string msg = usedCount > 0
+                ? $"Archiver {selected.Count} produit(s) sélectionné(s) ?\n({usedCount} produit(s) ont des transactions et seront archivés.)"
+                : $"Archiver {selected.Count} produit(s) sélectionné(s) ?\n(Vous pourrez les réactiver à tout moment depuis le filtre « Produits inactifs ».)";
+
+            if (MessageBox.Show(msg, "Archivage groupé", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+                return;
+
+            IsBusy = true;
+            ErrorMessage = null;
+            try
+            {
+                int done = 0;
+                foreach (var p in selected)
+                {
+                    var res = await _productService.SafeDeleteOrArchiveProductAsync(p.Id, hardDelete: false);
+                    if (res.Success) done++;
+                }
+
+                ClearSelection();
+                InfoMessage = $"{done} produit(s) archivé(s).";
+                await LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de l'archivage groupé : {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        [RelayCommand]
+        private async Task ReactivateSelectedAsync()
+        {
+            if (!IsAdmin) return;
+            var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
+            if (selected.Count == 0) return;
+
+            IsBusy = true;
+            ErrorMessage = null;
+            try
+            {
+                int done = 0;
+                foreach (var p in selected)
+                {
+                    var res = await _productService.ReactivateProductAsync(p.Id);
+                    if (res.Success) done++;
+                }
+
+                ClearSelection();
+                InfoMessage = $"{done} produit(s) réactivé(s).";
+                await LoadAsync();
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de la réactivation groupée : {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        // ============================================================
+        // Barcode Label Printing (QuestPDF Étiquettes)
+        // ============================================================
+
+        [RelayCommand]
+        private async Task PrintLabelsAsync()
+        {
+            try
+            {
+                ErrorMessage = null;
+                var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
+                var targets = selected.Count > 0 ? selected : ProductsList.ToList();
+
+                if (targets.Count == 0)
+                {
+                    MessageBox.Show("Aucun produit à imprimer.", "Étiquettes", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                if (targets.Count > 60)
+                {
+                    var confirm = MessageBox.Show(
+                        $"Vous allez générer {targets.Count} étiquettes code-barres ({Math.Ceiling(targets.Count / 21.0)} page(s) A4).\n\nContinuer ?",
+                        "Impression d'étiquettes", MessageBoxButton.YesNo, MessageBoxImage.Question);
+                    if (confirm != MessageBoxResult.Yes) return;
+                }
+
+                IsBusy = true;
+                var path = await _pdfGenerationService.GenerateProductLabelsPdfAsync(targets);
+                InfoMessage = $"Planche d'étiquettes générée ({targets.Count} produit(s)) : {Path.GetFileName(path)}";
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de la génération des étiquettes : {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        [RelayCommand]
+        private async Task PrintSingleLabelAsync(Product? product)
+        {
+            var target = product ?? SelectedProduct;
+            if (target == null) return;
+
+            try
             {
                 IsBusy = true;
-                ErrorMessage = string.Empty;
+                var path = await _pdfGenerationService.GenerateProductLabelsPdfAsync(new List<Product> { target });
+                InfoMessage = $"Étiquette générée : {Path.GetFileName(path)}";
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de l'impression de l'étiquette : {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
 
-                try
-                {
-                    foreach (var product in selectedProducts)
-                    {
-                        await _supabaseService.DeleteProductAsync(product.Id);
-                    }
+        // ============================================================
+        // Excel Export (.xlsx via ClosedXML)
+        // ============================================================
 
-                    IsAllSelected = false;
-                    HasSelectedProducts = false;
-                    
-                    if (CurrentPage > TotalPages && CurrentPage > 1) 
-                    {
-                        CurrentPage--;
-                    }
-                    
-                    FilterProducts();
-                }
-                catch (Exception ex)
+        [RelayCommand]
+        private async Task ExportExcelAsync()
+        {
+            try
+            {
+                ErrorMessage = null;
+                var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
+                var rowsToExport = selected.Count > 0 ? selected : ProductsList.ToList();
+
+                if (rowsToExport.Count == 0)
                 {
-                    ErrorMessage = $"Erreur lors de la suppression groupée : {ex.Message}";
-                    MessageBox.Show(ErrorMessage, "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+                    MessageBox.Show("Aucun produit à exporter.", "Export Excel", MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
                 }
-                finally
+
+                var dialog = new SaveFileDialog
                 {
-                    IsBusy = false;
+                    Title = "Exporter le catalogue produits en Excel",
+                    Filter = "Classeur Excel (*.xlsx)|*.xlsx",
+                    FileName = $"Catalogue_Produits_{DateTime.Now:yyyyMMdd_HHmm}.xlsx",
+                    DefaultExt = ".xlsx"
+                };
+                if (dialog.ShowDialog() != true) return;
+
+                IsBusy = true;
+                bool includeCostColumns = IsAdmin;
+                await Task.Run(() => BuildProductsExcelWorkbook(dialog.FileName, rowsToExport, includeCostColumns));
+                InfoMessage = $"Export Excel réussi ({rowsToExport.Count} produit(s)).";
+                MessageBox.Show($"Catalogue exporté avec succès ({rowsToExport.Count} produit(s)).\n{dialog.FileName}",
+                    "Export Excel", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors de l'export Excel : {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
+            }
+        }
+
+        public static void BuildProductsExcelWorkbook(string filePath, List<Product> products, bool includeCostColumns = true)
+        {
+            using var workbook = new XLWorkbook();
+            var ws = workbook.Worksheets.Add("Catalogue_Produits");
+
+            string[] headers = includeCostColumns
+                ? new[]
+                {
+                    "Statut", "Nom du produit", "Référence", "Code-barres", "Catégorie", "Marque",
+                    "Pièces / Carton", "Prix d'Achat (DA)", "Prix de Détail (DA)", "Marge Détail (DA)", "Marge Détail (%)",
+                    "Prix de Gros (DA)", "Marge Gros (DA)", "Stock Actuel", "Stock Minimum", "Stock FIFO", "Valorisation FIFO (DA)"
                 }
+                : new[]
+                {
+                    "Statut", "Nom du produit", "Référence", "Code-barres", "Catégorie", "Marque",
+                    "Pièces / Carton", "Prix de Détail (DA)", "Prix de Gros (DA)", "Stock Actuel", "Stock Minimum"
+                };
+
+            VentesHistoriqueViewModel.StyleHeaderRow(ws, headers);
+
+            int r = 2;
+            int sumStock = 0;
+            decimal sumFifoQty = 0m;
+            decimal sumFifoVal = 0m;
+
+            foreach (var p in products)
+            {
+                ws.Cell(r, 1).Value = p.IsActiveStatusText ?? ((p.IsActive ?? true) ? "Actif" : "Inactif");
+                ws.Cell(r, 2).Value = p.Name ?? string.Empty;
+                ws.Cell(r, 3).Style.NumberFormat.Format = "@";
+                ws.Cell(r, 3).Value = p.Reference ?? "";
+                ws.Cell(r, 4).Style.NumberFormat.Format = "@";
+                ws.Cell(r, 4).Value = p.Barcode ?? "";
+                ws.Cell(r, 5).Value = p.DisplayCategory;
+                ws.Cell(r, 6).Value = string.IsNullOrWhiteSpace(p.Brand) ? "—" : p.Brand;
+                ws.Cell(r, 7).Value = p.PiecesPerCarton ?? 1;
+
+                if (includeCostColumns)
+                {
+                    ws.Cell(r, 8).Value = p.BuyingPrice ?? 0m;
+                    ws.Cell(r, 9).Value = p.PricePerUnit ?? 0m;
+                    ws.Cell(r, 10).Value = p.RetailMarginValue ?? 0m;
+                    ws.Cell(r, 11).Value = p.RetailMarginPercent ?? 0m;
+                    ws.Cell(r, 12).Value = p.PricePerCarton ?? 0m;
+                    ws.Cell(r, 13).Value = p.WholesaleMarginValue ?? 0m;
+                    ws.Cell(r, 14).Value = p.StockActuel ?? 0;
+                    ws.Cell(r, 15).Value = p.StockMinimum ?? 10;
+                    ws.Cell(r, 16).Value = p.FifoQty;
+                    ws.Cell(r, 17).Value = p.FifoValue;
+
+                    ws.Range(r, 8, r, 13).Style.NumberFormat.Format = "#,##0.00";
+                    ws.Cell(r, 11).Style.NumberFormat.Format = "0.0";
+                    ws.Range(r, 14, r, 15).Style.NumberFormat.Format = "#,##0";
+                    ws.Cell(r, 16).Style.NumberFormat.Format = "#,##0.##";
+                    ws.Cell(r, 17).Style.NumberFormat.Format = "#,##0.00";
+
+                    if ((p.StockActuel ?? 0) <= 0)
+                        ws.Cell(r, 14).Style.Font.FontColor = XLColor.FromHtml("#DC2626");
+                }
+                else
+                {
+                    ws.Cell(r, 8).Value = p.PricePerUnit ?? 0m;
+                    ws.Cell(r, 9).Value = p.PricePerCarton ?? 0m;
+                    ws.Cell(r, 10).Value = p.StockActuel ?? 0;
+                    ws.Cell(r, 11).Value = p.StockMinimum ?? 10;
+
+                    ws.Range(r, 8, r, 9).Style.NumberFormat.Format = "#,##0.00";
+                    ws.Range(r, 10, r, 11).Style.NumberFormat.Format = "#,##0";
+
+                    if ((p.StockActuel ?? 0) <= 0)
+                        ws.Cell(r, 10).Style.Font.FontColor = XLColor.FromHtml("#DC2626");
+                }
+
+                if (!(p.IsActive ?? true))
+                {
+                    ws.Row(r).Style.Font.FontColor = XLColor.FromHtml("#94A3B8");
+                }
+                else
+                {
+                    sumStock += (p.StockActuel ?? 0);
+                    sumFifoQty += p.FifoQty;
+                    sumFifoVal += p.FifoValue;
+                }
+                r++;
+            }
+
+            // Active totals footer
+            ws.Cell(r, 1).Value = "TOTAL ACTIF";
+            ws.Row(r).Style.Font.Bold = true;
+            ws.Range(r, 1, r, headers.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#F1F5F9");
+            int stockCol = includeCostColumns ? 14 : 10;
+            ws.Cell(r, stockCol).Value = sumStock;
+            ws.Cell(r, stockCol).Style.NumberFormat.Format = "#,##0";
+            if (includeCostColumns)
+            {
+                ws.Cell(r, 16).Value = sumFifoQty;
+                ws.Cell(r, 16).Style.NumberFormat.Format = "#,##0.##";
+                ws.Cell(r, 17).Value = sumFifoVal;
+                ws.Cell(r, 17).Style.NumberFormat.Format = "#,##0.00";
+            }
+
+            ws.SheetView.FreezeRows(1);
+            if (r > 2) ws.Range(1, 1, r - 1, headers.Length).SetAutoFilter();
+            try { ws.Columns(1, headers.Length).AdjustToContents(1, 50); } catch { }
+
+            workbook.SaveAs(filePath);
+        }
+
+        // ============================================================
+        // Bulk Excel / CSV Import Wizard Overlay
+        // ============================================================
+
+        [ObservableProperty]
+        private bool _isImportOverlayOpen;
+
+        [ObservableProperty]
+        private bool _isImporting;
+
+        [ObservableProperty]
+        private string _importFilePath = string.Empty;
+
+        [ObservableProperty]
+        private string _importPreviewSummary = string.Empty;
+
+        [ObservableProperty]
+        private string _importStatusMessage = string.Empty;
+
+        private List<List<string>>? _pendingImportRows;
+
+        public bool CanExecuteImport => !IsImporting && _pendingImportRows != null && _pendingImportRows.Count > 1;
+
+        [RelayCommand]
+        private void OpenImportModal()
+        {
+            if (!IsAdmin) return;
+            ImportFilePath = string.Empty;
+            ImportPreviewSummary = "Téléchargez le modèle Excel ou sélectionnez un fichier .xlsx / .csv contenant vos produits.";
+            ImportStatusMessage = string.Empty;
+            _pendingImportRows = null;
+            OnPropertyChanged(nameof(CanExecuteImport));
+            IsImportOverlayOpen = true;
+        }
+
+        [RelayCommand]
+        private void CloseImportModal()
+        {
+            IsImportOverlayOpen = false;
+        }
+
+        [RelayCommand]
+        private void DownloadImportTemplate()
+        {
+            var dialog = new SaveFileDialog
+            {
+                Title = "Enregistrer le modèle d'import produits",
+                Filter = "Classeur Excel (*.xlsx)|*.xlsx",
+                FileName = "Modele_Import_Produits.xlsx",
+                DefaultExt = ".xlsx"
+            };
+            if (dialog.ShowDialog() != true) return;
+
+            BuildImportTemplateWorkbook(dialog.FileName);
+            MessageBox.Show($"Modèle enregistré :\n{dialog.FileName}", "Modèle Excel", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        public static void BuildImportTemplateWorkbook(string filePath)
+        {
+            using var wb = new XLWorkbook();
+            var ws = wb.Worksheets.Add("Modele_Produits");
+            string[] headers =
+            {
+                "Nom du produit", "Référence", "Code-barres", "Marque", "Catégorie",
+                "Pièces / Carton", "Prix d'Achat", "Prix de Détail", "Prix de Gros", "Stock Minimum", "Statut"
+            };
+            VentesHistoriqueViewModel.StyleHeaderRow(ws, headers);
+
+            ws.Cell(2, 1).Value = "SPOT LED 12W ENCASTRABLE";
+            ws.Cell(2, 2).Value = "SP-12W";
+            ws.Cell(2, 3).Style.NumberFormat.Format = "@";
+            ws.Cell(2, 3).Value = "2001234567893";
+            ws.Cell(2, 4).Value = "NOURLUX";
+            ws.Cell(2, 5).Value = "SPOTE";
+            ws.Cell(2, 6).Value = 20;
+            ws.Cell(2, 7).Value = 280.00m;
+            ws.Cell(2, 8).Value = 400.00m;
+            ws.Cell(2, 9).Value = 340.00m;
+            ws.Cell(2, 10).Value = 10;
+            ws.Cell(2, 11).Value = "Actif";
+
+            ws.SheetView.FreezeRows(1);
+            try { ws.Columns(1, headers.Length).AdjustToContents(1, 45); } catch { }
+            wb.SaveAs(filePath);
+        }
+
+        [RelayCommand]
+        private void ChooseImportFile()
+        {
+            var dialog = new OpenFileDialog
+            {
+                Title = "Choisir un fichier produits (.xlsx ou .csv)",
+                Filter = "Fichiers Excel & CSV (*.xlsx;*.csv)|*.xlsx;*.csv|Classeur Excel (*.xlsx)|*.xlsx|CSV (*.csv)|*.csv"
+            };
+            if (dialog.ShowDialog() != true) return;
+
+            try
+            {
+                var rows = TabularImportHelper.ReadTabularRows(dialog.FileName);
+                _pendingImportRows = rows;
+                ImportFilePath = dialog.FileName;
+                ImportStatusMessage = string.Empty;
+
+                if (rows.Count < 2)
+                {
+                    ImportPreviewSummary = "Le fichier sélectionné ne contient aucune ligne de données exploitable.";
+                }
+                else
+                {
+                    ImportPreviewSummary = $"{rows.Count - 1} ligne(s) produit détectée(s). Colonnes : {string.Join(", ", rows[0].Take(8))}" +
+                                           (rows[0].Count > 8 ? "..." : "");
+                }
+                OnPropertyChanged(nameof(CanExecuteImport));
+            }
+            catch (Exception ex)
+            {
+                _pendingImportRows = null;
+                ImportStatusMessage = $"Impossible de lire le fichier : {ex.Message}";
+                OnPropertyChanged(nameof(CanExecuteImport));
+            }
+        }
+
+        [RelayCommand(CanExecute = nameof(CanExecuteImport))]
+        private async Task ExecuteImportAsync()
+        {
+            if (_pendingImportRows == null || _pendingImportRows.Count < 2) return;
+
+            IsImporting = true;
+            ImportStatusMessage = "Importation en cours...";
+            OnPropertyChanged(nameof(CanExecuteImport));
+
+            try
+            {
+                var res = await _productService.ImportProductsFromRowsAsync(_pendingImportRows);
+                ImportStatusMessage = res.Message + (res.Errors.Count > 0
+                    ? "\n\nPremières alertes :\n• " + string.Join("\n• ", res.Errors.Take(5))
+                    : "");
+
+                if (res.Success)
+                {
+                    InfoMessage = res.Message;
+                    await LoadAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                ImportStatusMessage = $"Erreur lors de l'import : {ex.Message}";
+            }
+            finally
+            {
+                IsImporting = false;
+                OnPropertyChanged(nameof(CanExecuteImport));
             }
         }
     }

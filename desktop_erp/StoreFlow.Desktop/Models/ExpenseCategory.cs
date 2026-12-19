@@ -18,5 +18,10 @@ namespace StoreFlow.Desktop.Models
 
         [Column("created_at")]
         public DateTime? CreatedAt { get; set; }
+
+        public override string ToString()
+        {
+            return Name ?? "Catégorie inconnue";
+        }
     }
 }

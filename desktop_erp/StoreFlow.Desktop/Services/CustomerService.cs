@@ -19,24 +19,39 @@ namespace StoreFlow.Desktop.Services
         {
             try
             {
-                var query = _supabase.From<Profile>()
-                    .Where(x => x.Role == "customer");
+                const int pageSize = 1000;
+                var allModels = new List<Profile>();
+                int offset = 0;
 
-                if (!string.IsNullOrWhiteSpace(searchQuery))
+                while (true)
                 {
-                    // Simple search on name or phone
-                    query = query.Filter("name", Postgrest.Constants.Operator.ILike, $"%{searchQuery}%");
+                    var query = _supabase.From<Profile>()
+                        .Where(x => x.Role == "customer");
+
+                    if (!string.IsNullOrWhiteSpace(searchQuery))
+                    {
+                        query = query.Filter("name", Postgrest.Constants.Operator.ILike, $"%{searchQuery}%");
+                    }
+
+                    var response = await query
+                        .Order(x => x.Name, Postgrest.Constants.Ordering.Ascending)
+                        .Range(offset, offset + pageSize - 1)
+                        .Get();
+
+                    if (response.Models == null || response.Models.Count == 0)
+                        break;
+
+                    allModels.AddRange(response.Models);
+                    if (response.Models.Count < pageSize)
+                        break;
+
+                    offset += pageSize;
                 }
 
-                var response = await query
-                    .Order(x => x.Name, Postgrest.Constants.Ordering.Ascending)
-                    .Get();
-
-                return response.Models;
+                return allModels;
             }
             catch (Exception ex)
             {
-                // In a production app, we'd log this properly
                 Console.WriteLine($"Error fetching customers: {ex.Message}");
                 throw;
             }
@@ -44,6 +59,7 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<bool> AddCustomerAsync(Profile customer)
         {
+            ArgumentNullException.ThrowIfNull(customer);
             customer.Role = "customer";
             customer.CreatedAt = DateTime.UtcNow;
             var response = await _supabase.From<Profile>().Insert(customer);
@@ -56,6 +72,8 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<bool> UpdateCustomerAsync(Profile customer)
         {
+            ArgumentNullException.ThrowIfNull(customer);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(customer.Id);
             var response = await _supabase.From<Profile>().Update(customer);
             if (response.Models == null || response.Models.Count == 0)
             {
@@ -66,8 +84,11 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<bool> DeleteCustomerAsync(string customerId)
         {
-            await _supabase.From<Profile>().Where(x => x.Id == customerId).Delete();
-            // Delete might not return models depending on preferences, so we won't throw if empty for now.
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(customerId);
+            await _supabase.Rpc("delete_party_profile", new Dictionary<string, object>
+            {
+                { "p_party_id", customerId }
+            });
             return true;
         }
 
@@ -99,18 +120,22 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<Profile> GetCustomerByIdAsync(string id)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(id);
             var response = await _supabase.From<Profile>().Where(x => x.Id == id).Get();
             return response.Models.Count > 0 ? response.Models[0] : null;
         }
 
         public async Task<Profile> QuickAddCustomerAsync(string name, string phone, string email, string address)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(name);
             var customer = new Profile
             {
                 Id = Guid.NewGuid().ToString(),
                 Name = name,
                 Phone = phone,
-                Email = string.IsNullOrWhiteSpace(email) ? "no-email@example.com" : email,
+                Email = string.IsNullOrWhiteSpace(email)
+                    ? $"customer_{Guid.NewGuid():N}"[..21] + "@storeflow.int"
+                    : email.Trim(),
                 Address = address,
                 Role = "customer",
                 CreatedAt = DateTime.UtcNow,
@@ -123,6 +148,35 @@ namespace StoreFlow.Desktop.Services
                 throw new Exception("L'insertion a échoué.");
             }
             return response.Models[0];
+        }
+
+        public async Task<int> BulkAddCustomersAsync(List<Profile> customers)
+        {
+            if (customers == null || customers.Count == 0) return 0;
+
+            int insertedCount = 0;
+            const int batchSize = 100;
+
+            for (int i = 0; i < customers.Count; i += batchSize)
+            {
+                var batch = customers.Skip(i).Take(batchSize).ToList();
+                foreach (var c in batch)
+                {
+                    if (string.IsNullOrWhiteSpace(c.Id)) c.Id = Guid.NewGuid().ToString();
+                    c.Role = "customer";
+                    c.CreatedAt ??= DateTime.UtcNow;
+                    c.TotalDebt ??= 0m;
+                    if (string.IsNullOrWhiteSpace(c.Email))
+                    {
+                        c.Email = $"customer_{Guid.NewGuid():N}"[..21] + "@storeflow.int";
+                    }
+                }
+
+                var response = await _supabase.From<Profile>().Insert(batch);
+                insertedCount += response.Models?.Count ?? batch.Count;
+            }
+
+            return insertedCount;
         }
     }
 }

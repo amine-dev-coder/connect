@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
 using StoreFlow.Desktop.Models;
 using Supabase;
 using static Postgrest.Constants;
@@ -29,7 +31,8 @@ namespace StoreFlow.Desktop.Services
                 if (response != null && !string.IsNullOrWhiteSpace(response.Content))
                 {
                     System.Console.WriteLine($"RPC Response Content: {response.Content}");
-                    return (System.Text.Json.JsonSerializer.Deserialize<SalesTotalDTO>(response.Content), response.Content);
+                    var obj = System.Text.Json.JsonSerializer.Deserialize<SalesTotalDTO>(response.Content);
+                    return (obj, response.Content);
                 }
                 return (null, "Response or Content is null");
             }
@@ -51,17 +54,14 @@ namespace StoreFlow.Desktop.Services
                 var response = await _supabase.Rpc("get_purchases_analytics", parameters);
                 if (response != null && !string.IsNullOrWhiteSpace(response.Content))
                 {
-                    System.Console.WriteLine($"RPC Response Content Purchases: {response.Content}");
-                    System.IO.File.WriteAllText("D:\\dev1\\my app TEST\\desktop_erp\\StoreFlow.Desktop\\purchases_response.txt", response.Content);
-                    return (System.Text.Json.JsonSerializer.Deserialize<PurchasesTotalDTO>(response.Content), response.Content);
+                    var obj = System.Text.Json.JsonSerializer.Deserialize<PurchasesTotalDTO>(response.Content);
+                    return (obj, response.Content);
                 }
-                System.IO.File.WriteAllText("D:\\dev1\\my app TEST\\desktop_erp\\StoreFlow.Desktop\\purchases_response.txt", "Response or Content is null");
                 return (null, "Response or Content is null");
             }
             catch (Exception ex)
             {
                 System.Console.WriteLine($"Error getting total purchases: {ex.Message}");
-                System.IO.File.WriteAllText("D:\\dev1\\my app TEST\\desktop_erp\\StoreFlow.Desktop\\purchases_error.txt", ex.ToString());
                 return (null, ex.Message);
             }
         }
@@ -79,31 +79,45 @@ namespace StoreFlow.Desktop.Services
 
                 if (transactions.Count == 0) return transactions;
 
-                // 2. Fetch Items if needed (though the view provides gross_line_total)
-                // Assuming we still want items to be populated:
-                var transactionIds = transactions.Select(t => (object)t.Id.ToString()).ToList();
-                var itemsTask = _supabase.From<TransactionItem>().Filter("transaction_id", Operator.In, transactionIds).Get();
-                
-                await Task.WhenAll(itemsTask);
-                
-                var items = itemsTask.Result.Models;
+                var txIds = transactions.Select(t => (object)t.Id.ToString()).ToList();
+                var itemsTask = _supabase.From<TransactionItem>().Filter("transaction_id", Operator.In, transactionIdsForFilter(txIds)).Get();
 
-                // 3. Link items in memory and map SalespersonName
-                var profilesResponse = await _supabase.From<Profile>().Get();
-                var profiles = profilesResponse.Models;
+                var creatorIds = transactions
+                    .Where(t => t.CreatedBy.HasValue && t.CreatedBy.Value != Guid.Empty)
+                    .Select(t => (object)t.CreatedBy!.Value.ToString())
+                    .Distinct()
+                    .ToList();
+
+                Task<Postgrest.Responses.ModeledResponse<Profile>>? profilesTask = creatorIds.Count > 0
+                    ? _supabase.From<Profile>().Select("id, name").Filter("id", Operator.In, creatorIds).Get()
+                    : null;
+
+                if (profilesTask != null)
+                    await Task.WhenAll(itemsTask, profilesTask);
+                else
+                    await itemsTask;
+
+                var items = (await itemsTask).Models;
+                var profileNames = profilesTask != null
+                    ? (await profilesTask).Models
+                        .Where(p => !string.IsNullOrEmpty(p.Id))
+                        .ToDictionary(p => p.Id!, p => p.Name)
+                    : new Dictionary<string, string?>();
 
                 foreach (var tx in transactions)
                 {
                     var txIdStr = tx.Id.ToString();
                     tx.Items = items.Where(i => i.TransactionId == txIdStr).ToList();
-                    
-                    if (tx.CreatedBy != null)
+
+                    if (tx.CreatedBy.HasValue &&
+                        profileNames.TryGetValue(tx.CreatedBy.Value.ToString(), out var creatorName) &&
+                        !string.IsNullOrWhiteSpace(creatorName))
                     {
-                        var profile = profiles.FirstOrDefault(p => p.Id == tx.CreatedBy.ToString());
-                        if (profile != null)
-                        {
-                            tx.SalespersonName = profile.Name;
-                        }
+                        tx.SalespersonName = creatorName;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(tx.CreatedByName))
+                    {
+                        tx.SalespersonName = tx.CreatedByName;
                     }
                 }
 
@@ -114,6 +128,258 @@ namespace StoreFlow.Desktop.Services
                 Console.WriteLine($"Error fetching transactions: {ex.Message}");
                 throw;
             }
+        }
+
+        private static List<object> transactionIdsForFilter(List<object> ids) => ids;
+
+        public async Task<SalesHistoryWorkspaceResult> GetSalesHistoryWorkspaceAsync(
+            string category = "sale",
+            DateTime? startDate = null,
+            DateTime? endDate = null,
+            string? search = null,
+            string status = "Tous",
+            string paymentMethod = "Tous",
+            string source = "Tous",
+            Guid? driverId = null,
+            int page = 1,
+            int pageSize = 25,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var parameters = new Dictionary<string, object?>
+            {
+                { "p_category", string.IsNullOrWhiteSpace(category) ? "sale" : category },
+                { "p_start_date", startDate?.ToString("yyyy-MM-dd") },
+                { "p_end_date", endDate?.ToString("yyyy-MM-dd") },
+                { "p_search", string.IsNullOrWhiteSpace(search) ? null : search.Trim() },
+                { "p_status", string.IsNullOrWhiteSpace(status) ? "Tous" : status },
+                { "p_payment_method", string.IsNullOrWhiteSpace(paymentMethod) ? "Tous" : paymentMethod },
+                { "p_source", string.IsNullOrWhiteSpace(source) ? "Tous" : source },
+                { "p_driver_id", driverId?.ToString() },
+                { "p_page", Math.Max(page, 1) },
+                { "p_page_size", Math.Clamp(pageSize, 1, 10000) }
+            };
+
+            var response = await _supabase.Rpc("get_sales_history_workspace", parameters);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = new SalesHistoryWorkspaceResult();
+            if (response == null || string.IsNullOrWhiteSpace(response.Content))
+                return result;
+
+            var root = JObject.Parse(response.Content);
+
+            var summaryToken = root["summary"] as JObject;
+            if (summaryToken != null)
+            {
+                result.Summary = new SalesHistorySummaryDto
+                {
+                    ActiveSalesTotal = summaryToken.Value<decimal?>("active_sales_total") ?? 0m,
+                    ActiveReturnsTotal = summaryToken.Value<decimal?>("active_returns_total") ?? 0m,
+                    NetCa = summaryToken.Value<decimal?>("net_ca") ?? 0m,
+                    SalesCollectedTotal = summaryToken.Value<decimal?>("sales_collected_total") ?? 0m,
+                    SalesRemainingTotal = summaryToken.Value<decimal?>("sales_remaining_total") ?? 0m,
+                    ActiveSalesCount = summaryToken.Value<int?>("active_sales_count") ?? 0,
+                    CancelledSalesCount = summaryToken.Value<int?>("cancelled_sales_count") ?? 0,
+                    CancelledSalesTotal = summaryToken.Value<decimal?>("cancelled_sales_total") ?? 0m,
+                    ReturnsCount = summaryToken.Value<int?>("returns_count") ?? 0,
+                    PaymentsCount = summaryToken.Value<int?>("payments_count") ?? 0,
+                    PaymentsTotal = summaryToken.Value<decimal?>("payments_total") ?? 0m
+                };
+            }
+
+            result.TotalCount = root.Value<int?>("total_count") ?? 0;
+            result.TabTotalAmount = root.Value<decimal?>("tab_total_amount") ?? 0m;
+
+            if (root["drivers"] is JArray driversArr)
+            {
+                foreach (var dTok in driversArr.OfType<JObject>())
+                {
+                    var dIdStr = dTok.Value<string?>("id");
+                    if (Guid.TryParse(dIdStr, out var dId))
+                    {
+                        result.Drivers.Add(new SalesHistoryDriverOption
+                        {
+                            Id = dId,
+                            Name = dTok.Value<string?>("name") ?? "Livreur"
+                        });
+                    }
+                }
+            }
+
+            if (root["items"] is JArray itemsArr)
+            {
+                foreach (var row in itemsArr.OfType<JObject>())
+                {
+                    var tx = ParseTransactionWithPartyRow(row);
+                    if (tx != null) result.Items.Add(tx);
+                }
+            }
+
+            return result;
+        }
+
+        public async Task<PurchaseHistoryWorkspaceResult> GetPurchaseHistoryWorkspaceAsync(
+            string category = "purchase",
+            DateTime? startDate = null,
+            DateTime? endDate = null,
+            string? search = null,
+            string status = "Tous",
+            string paymentMethod = "Tous",
+            string source = "Tous",
+            Guid? supplierId = null,
+            int page = 1,
+            int pageSize = 25,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var parameters = new Dictionary<string, object?>
+            {
+                { "p_category", string.IsNullOrWhiteSpace(category) ? "purchase" : category },
+                { "p_start_date", startDate?.ToString("yyyy-MM-dd") },
+                { "p_end_date", endDate?.ToString("yyyy-MM-dd") },
+                { "p_search", string.IsNullOrWhiteSpace(search) ? null : search.Trim() },
+                { "p_status", string.IsNullOrWhiteSpace(status) ? "Tous" : status },
+                { "p_payment_method", string.IsNullOrWhiteSpace(paymentMethod) ? "Tous" : paymentMethod },
+                { "p_source", string.IsNullOrWhiteSpace(source) ? "Tous" : source },
+                { "p_supplier_id", supplierId?.ToString() },
+                { "p_page", Math.Max(page, 1) },
+                { "p_page_size", Math.Clamp(pageSize, 1, 10000) }
+            };
+
+            var response = await _supabase.Rpc("get_purchase_history_workspace", parameters);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var result = new PurchaseHistoryWorkspaceResult();
+            if (response == null || string.IsNullOrWhiteSpace(response.Content))
+                return result;
+
+            var root = JObject.Parse(response.Content);
+
+            var summaryToken = root["summary"] as JObject;
+            if (summaryToken != null)
+            {
+                result.Summary = new PurchaseHistorySummaryDto
+                {
+                    ActivePurchasesTotal = summaryToken.Value<decimal?>("active_purchases_total") ?? 0m,
+                    ActiveReturnsTotal = summaryToken.Value<decimal?>("active_returns_total") ?? 0m,
+                    NetPurchases = summaryToken.Value<decimal?>("net_purchases") ?? 0m,
+                    PurchasesPaidTotal = summaryToken.Value<decimal?>("purchases_paid_total") ?? 0m,
+                    PurchasesRemainingTotal = summaryToken.Value<decimal?>("purchases_remaining_total") ?? 0m,
+                    ActivePurchasesCount = summaryToken.Value<int?>("active_purchases_count") ?? 0,
+                    CancelledPurchasesCount = summaryToken.Value<int?>("cancelled_purchases_count") ?? 0,
+                    CancelledPurchasesTotal = summaryToken.Value<decimal?>("cancelled_purchases_total") ?? 0m,
+                    ReturnsCount = summaryToken.Value<int?>("returns_count") ?? 0,
+                    PaymentsCount = summaryToken.Value<int?>("payments_count") ?? 0,
+                    PaymentsTotal = summaryToken.Value<decimal?>("payments_total") ?? 0m
+                };
+            }
+
+            result.TotalCount = root.Value<int?>("total_count") ?? 0;
+            result.TabTotalAmount = root.Value<decimal?>("tab_total_amount") ?? 0m;
+
+            if (root["suppliers"] is JArray suppliersArr)
+            {
+                foreach (var sTok in suppliersArr.OfType<JObject>())
+                {
+                    var sIdStr = sTok.Value<string?>("id");
+                    if (Guid.TryParse(sIdStr, out var sId))
+                    {
+                        var cleanName = (sTok.Value<string?>("name") ?? "Fournisseur")
+                            .Replace("\r", " ")
+                            .Replace("\n", " ")
+                            .Trim();
+
+                        result.Suppliers.Add(new PurchaseHistorySupplierOption
+                        {
+                            Id = sId,
+                            Name = string.IsNullOrWhiteSpace(cleanName) ? "Fournisseur" : cleanName
+                        });
+                    }
+                }
+            }
+
+            if (root["items"] is JArray itemsArr)
+            {
+                foreach (var row in itemsArr.OfType<JObject>())
+                {
+                    var tx = ParseTransactionWithPartyRow(row);
+                    if (tx != null) result.Items.Add(tx);
+                }
+            }
+
+            return result;
+        }
+
+        private static TransactionWithParty? ParseTransactionWithPartyRow(JObject row)
+        {
+            if (!Guid.TryParse(row.Value<string?>("id"), out var txId))
+                return null;
+
+            var rawPartyName = (row.Value<string?>("party_name") ?? string.Empty)
+                .Replace("\r", " ")
+                .Replace("\n", " ")
+                .Trim();
+
+            var tx = new TransactionWithParty
+            {
+                Id = txId,
+                Category = row.Value<string?>("category"),
+                PartyId = Guid.TryParse(row.Value<string?>("party_id"), out var pid) ? pid : null,
+                PartyType = row.Value<string?>("party_type"),
+                TotalAmount = row.Value<decimal?>("total_amount") ?? 0m,
+                AmountPaid = row.Value<decimal?>("amount_paid") ?? 0m,
+                DebtBefore = row.Value<decimal?>("debt_before") ?? 0m,
+                DebtAfter = row.Value<decimal?>("debt_after") ?? 0m,
+                CreatedBy = Guid.TryParse(row.Value<string?>("created_by"), out var cbId) ? cbId : null,
+                DriverId = Guid.TryParse(row.Value<string?>("driver_id"), out var drId) ? drId : null,
+                Source = row.Value<string?>("source"),
+                Notes = row.Value<string?>("notes"),
+                Discount = row.Value<decimal?>("discount") ?? 0m,
+                OrderId = Guid.TryParse(row.Value<string?>("order_id"), out var ordId) ? ordId : null,
+                PaymentMethod = row.Value<string?>("payment_method"),
+                CreatedAt = row.Value<DateTime?>("created_at") ?? DateTime.UtcNow,
+                ParentTransactionId = Guid.TryParse(row.Value<string?>("parent_transaction_id"), out var pTxId) ? pTxId : null,
+                IsCancelled = row.Value<bool?>("is_cancelled") ?? false,
+                CancelledAt = row.Value<DateTime?>("cancelled_at"),
+                CancellationReason = row.Value<string?>("cancellation_reason"),
+                PartyName = string.IsNullOrWhiteSpace(rawPartyName) ? null : rawPartyName,
+                PartyPhone = row.Value<string?>("party_phone"),
+                DriverName = row.Value<string?>("driver_name"),
+                CreatedByName = row.Value<string?>("created_by_name"),
+                PreOrderId = row.Value<string?>("pre_order_id"),
+                SalespersonName = row.Value<string?>("created_by_name")
+            };
+
+            tx.CalculatedPaidAmount = tx.AmountPaid;
+            tx.CalculatedStatus = tx.DisplayStatus;
+
+            if (row["items"] is JArray lineArr)
+            {
+                foreach (var lTok in lineArr.OfType<JObject>())
+                {
+                    tx.Items.Add(new TransactionItem
+                    {
+                        Id = lTok.Value<string?>("id"),
+                        TransactionId = lTok.Value<string?>("transaction_id"),
+                        ProductId = lTok.Value<string?>("product_id"),
+                        ProductName = lTok.Value<string?>("product_name"),
+                        Quantity = lTok.Value<int?>("quantity") ?? 0,
+                        ReturnedQuantity = lTok.Value<decimal?>("returned_quantity") ?? 0m,
+                        UnitPrice = lTok.Value<decimal?>("unit_price") ?? 0m,
+                        DiscountPercent = lTok.Value<decimal?>("discount_percent") ?? 0m,
+                        TotalPrice = lTok.Value<decimal?>("total_price") ?? 0m,
+                        FifoActualCogs = lTok.Value<decimal?>("fifo_actual_cogs") ?? 0m,
+                        OriginalTransactionId = lTok.Value<string?>("original_transaction_id"),
+                        ProductBrand = lTok.Value<string?>("product_brand"),
+                        ProductReference = lTok.Value<string?>("product_reference")
+                    });
+                }
+            }
+
+            return tx;
         }
 
         public async Task<(List<TransactionWithParty> Items, int TotalCount)> GetTransactionsPaginatedAsync(int page, int pageSize, string category = null, string searchQuery = null, DateTime? startDate = null, DateTime? endDate = null, string paymentMethod = null, string source = null)
@@ -207,9 +473,21 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<TransactionWithParty?> GetTransactionByIdAsync(string id)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(id);
             try
             {
                 var response = await _supabase.From<TransactionWithParty>().Filter("id", Operator.Equals, id).Single();
+                if (response != null)
+                {
+                    var cat = response.Category?.Trim().ToLowerInvariant();
+                    if (cat != TransactionCategory.CustomerPayment && cat != TransactionCategory.SupplierPayment)
+                    {
+                        var itemsResp = await _supabase.From<TransactionItem>()
+                            .Filter("transaction_id", Operator.Equals, id)
+                            .Get();
+                        response.Items = itemsResp?.Models ?? new List<TransactionItem>();
+                    }
+                }
                 return response;
             }
             catch (Exception ex)
@@ -221,6 +499,8 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<(bool Success, string Message)> ExecuteRetourEnBrouillonAsync(string preOrderId, string userId, string reason)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(preOrderId);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(userId);
             try
             {
                 var parameters = new Dictionary<string, object>
@@ -231,7 +511,11 @@ namespace StoreFlow.Desktop.Services
                 };
 
                 var response = await _supabase.Rpc("execute_retour_en_brouillon", parameters);
-                
+                if (!TryParseRpcSuccess(response?.Content, out var rpcErr))
+                {
+                    return (false, rpcErr ?? "Le serveur a refusé l'exécution du retour en brouillon.");
+                }
+
                 return (true, "Retour en brouillon exécuté avec succès.");
             }
             catch (Exception ex)
@@ -241,54 +525,108 @@ namespace StoreFlow.Desktop.Services
             }
         }
 
-        public async Task<(bool Success, string Message)> ExecuteExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId)
+        public async Task<(bool Success, string Message)> ExecuteExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null)
         {
+            var res = await ExecuteExclusivePaymentDetailedAsync(transactionId, amount, paymentMethod, reason, userId, registerId);
+            return (res.Success, res.Message);
+        }
+
+        public async Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null)
+        {
+            return await ExecuteExclusivePaymentCoreAsync("execute_exclusive_payment", transactionId, amount, paymentMethod, reason, userId, registerId, "Paiement exclusif appliqué avec succès.");
+        }
+
+        public async Task<(bool Success, string Message)> ExecuteSupplierExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null)
+        {
+            var res = await ExecuteSupplierExclusivePaymentDetailedAsync(transactionId, amount, paymentMethod, reason, userId, registerId);
+            return (res.Success, res.Message);
+        }
+
+        public async Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteSupplierExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null)
+        {
+            return await ExecuteExclusivePaymentCoreAsync("execute_supplier_exclusive_payment", transactionId, amount, paymentMethod, reason, userId, registerId, "Paiement exclusif fournisseur appliqué avec succès.");
+        }
+
+        private async Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteExclusivePaymentCoreAsync(
+            string rpcName,
+            string transactionId,
+            decimal amount,
+            string paymentMethod,
+            string reason,
+            string userId,
+            Guid? registerId,
+            string defaultSuccessMsg)
+        {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(transactionId);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(paymentMethod);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(userId);
             try
             {
-                var parameters = new Dictionary<string, object>
+                var parameters = new Dictionary<string, object?>
                 {
                     { "p_transaction_id", transactionId },
                     { "p_amount", amount },
                     { "p_payment_method", paymentMethod },
                     { "p_reason", reason },
-                    { "p_user_id", userId }
+                    { "p_user_id", userId },
+                    { "p_register_id", registerId?.ToString() }
                 };
 
-                var response = await _supabase.Rpc("execute_exclusive_payment", parameters);
-                return (true, "Paiement exclusif appliqué avec succès.");
+                var response = await _supabase.Rpc(rpcName, parameters!);
+                if (!TryParseRpcSuccess(response?.Content, out var rpcErr))
+                {
+                    return (false, rpcErr ?? "Le serveur a refusé le paiement exclusif.", null);
+                }
+
+                string? paymentTxId = null;
+                if (!string.IsNullOrWhiteSpace(response?.Content))
+                {
+                    try
+                    {
+                        using var doc = System.Text.Json.JsonDocument.Parse(response.Content);
+                        if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                            doc.RootElement.TryGetProperty("transaction_id", out var txIdProp))
+                        {
+                            paymentTxId = txIdProp.GetString();
+                        }
+                    }
+                    catch { }
+                }
+
+                return (true, defaultSuccessMsg, paymentTxId);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error executing exclusive payment: {ex.Message}");
-                return (false, $"Erreur lors du paiement: {ex.Message}");
+                Console.WriteLine($"Error executing {rpcName}: {ex.Message}");
+                return (false, $"Erreur lors du paiement: {ex.Message}", null);
             }
         }
 
-        public async Task<(bool Success, string Message)> ExecuteSupplierExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId)
+        private static bool TryParseRpcSuccess(string? content, out string? errorMessage)
         {
+            errorMessage = null;
+            if (string.IsNullOrWhiteSpace(content)) return true;
             try
             {
-                var parameters = new Dictionary<string, object>
+                using var doc = System.Text.Json.JsonDocument.Parse(content);
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("success", out var successProp) &&
+                    successProp.ValueKind == System.Text.Json.JsonValueKind.False)
                 {
-                    { "p_transaction_id", transactionId },
-                    { "p_amount", amount },
-                    { "p_payment_method", paymentMethod },
-                    { "p_reason", reason },
-                    { "p_user_id", userId }
-                };
-
-                var response = await _supabase.Rpc("execute_supplier_exclusive_payment", parameters);
-                return (true, "Paiement exclusif fournisseur appliqué avec succès.");
+                    if (doc.RootElement.TryGetProperty("message", out var msgProp))
+                        errorMessage = msgProp.GetString();
+                    return false;
+                }
             }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error executing supplier exclusive payment: {ex.Message}");
-                return (false, $"Erreur lors du paiement: {ex.Message}");
-            }
+            catch { }
+            return true;
         }
 
         public async Task<(bool Success, string Message)> RegisterSupplierPaymentAsync(string supplierId, decimal amount, string paymentMethod, string notes, string userId)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(supplierId);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(paymentMethod);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(userId);
             try
             {
                 var parameters = new Dictionary<string, object>
@@ -312,6 +650,9 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<(bool Success, string Message)> RegisterCustomerPaymentAsync(string customerId, decimal amount, string paymentMethod, string notes, string userId)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(customerId);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(paymentMethod);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(userId);
             try
             {
                 var parameters = new Dictionary<string, object>
@@ -333,10 +674,59 @@ namespace StoreFlow.Desktop.Services
             }
         }
 
-        public async Task<(bool Success, string Message)> CancelTransactionUnifiedAsync(string transactionId, string userId, string reason, string category)
+        public async Task<(bool Success, string Message)> CancelTransactionUnifiedAsync(string transactionId, string userId, string reason, string category, string? source = null)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(transactionId);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(userId);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(category);
             try
             {
+                var catLower = category.ToLowerInvariant();
+                if (string.Equals(source, "inventory", StringComparison.OrdinalIgnoreCase) &&
+                    (catLower == "income" || catLower == "expense"))
+                {
+                    var invParams = new Dictionary<string, object>
+                    {
+                        { "p_transaction_id", transactionId },
+                        { "p_user_id", userId },
+                        { "p_reason", reason }
+                    };
+                    var invResp = await _supabase.Rpc("cancel_stock_adjustment_atomic", invParams);
+                    if (!TryParseRpcSuccess(invResp?.Content, out var invErr))
+                    {
+                        return (false, invErr ?? "Le serveur a refusé l'annulation de l'ajustement.");
+                    }
+                    return (true, "Ajustement de stock annulé et lots FIFO restaurés avec succès.");
+                }
+                if (catLower == StoreFlow.Desktop.Models.TransactionCategory.SaleReturn ||
+                    catLower == StoreFlow.Desktop.Models.TransactionCategory.PurchaseReturn)
+                {
+                    var returnParams = new Dictionary<string, object>
+                    {
+                        { "p_return_transaction_id", transactionId },
+                        { "p_user_id", userId }
+                    };
+                    await _supabase.Rpc("cancel_return_transaction", returnParams);
+                    return (true, "Avoir annulé avec succès.");
+                }
+
+                if (catLower == StoreFlow.Desktop.Models.TransactionCategory.CustomerPayment ||
+                    catLower == StoreFlow.Desktop.Models.TransactionCategory.SupplierPayment)
+                {
+                    var paymentParams = new Dictionary<string, object>
+                    {
+                        { "p_transaction_id", transactionId },
+                        { "p_user_id", userId },
+                        { "p_reason", reason }
+                    };
+                    var payResp = await _supabase.Rpc("cancel_payment_by_transaction_atomic", paymentParams);
+                    if (!TryParseRpcSuccess(payResp?.Content, out var payErr))
+                    {
+                        return (false, payErr ?? "Le serveur a refusé l'annulation du paiement.");
+                    }
+                    return (true, "Paiement annulé avec succès.");
+                }
+
                 var parameters = new Dictionary<string, object>
                 {
                     { "p_transaction_id", transactionId },
@@ -344,9 +734,13 @@ namespace StoreFlow.Desktop.Services
                     { "p_reason", reason }
                 };
 
-                string rpcName = category.ToLower() == "sale" ? "cancel_sale_transaction" : "cancel_purchase_transaction";
+                string rpcName = catLower == StoreFlow.Desktop.Models.TransactionCategory.Sale ? "cancel_sale_transaction" : "cancel_purchase_transaction";
 
                 var response = await _supabase.Rpc(rpcName, parameters);
+                if (!TryParseRpcSuccess(response?.Content, out var rpcErr))
+                {
+                    return (false, rpcErr ?? "Le serveur a refusé l'annulation de la facture.");
+                }
                 return (true, "Facture annulée avec succès.");
             }
             catch (Exception ex)
@@ -375,6 +769,7 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<string?> GetPreOrderIdFromTransactionAsync(string transactionId)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(transactionId);
             try
             {
                 // Query the pre_orders table where converted_transaction_id equals our transactionId
@@ -407,6 +802,7 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<List<TransactionLogWithDetails>> GetTransactionLogsAsync(string preOrderId, string? transactionId)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(preOrderId);
             try
             {
                 var logs = new List<TransactionLog>();
@@ -463,7 +859,7 @@ namespace StoreFlow.Desktop.Services
                         OldStatus = log.OldStatus,
                         NewStatus = log.NewStatus,
                         Reason = log.Reason,
-                        Metadata = log.Metadata,
+                        Metadata = log.Metadata != null ? Newtonsoft.Json.JsonConvert.SerializeObject(log.Metadata) : null,
                         CreatedAt = log.CreatedAt,
                         LocalCreatedAt = log.LocalCreatedAt
                     };
@@ -489,106 +885,10 @@ namespace StoreFlow.Desktop.Services
             }
         }
 
-        public async Task<List<TransactionLogWithDetails>> GetExclusivePaymentLogsAsync()
-        {
-            try
-            {
-                var response = await _supabase.From<TransactionLog>()
-                    .Where(x => x.ActionType == "EXCLUSIVE_PAYMENT")
-                    .Get();
-
-                var logs = response.Models.OrderByDescending(l => l.CreatedAt).ToList();
-                var result = new List<TransactionLogWithDetails>();
-
-                // Fetch Users
-                var profilesResponse = await _supabase.From<Profile>().Select("id, name").Get();
-                var usersDict = profilesResponse.Models.Where(p => p.Id != null).ToDictionary(p => p.Id!, p => p.Name ?? "Inconnu");
-
-                // Fetch Transactions to get Client Name
-                var txIds = logs.Select(l => l.TransactionId).Where(t => !string.IsNullOrEmpty(t)).Distinct().ToList();
-                var txDict = new Dictionary<string, TransactionWithParty>();
-                
-                if (txIds.Any())
-                {
-                    // We batch the IN clause to avoid URL length limits and use Operator.In because LINQ Contains is not supported
-                    int batchSize = 100;
-                    for (int i = 0; i < txIds.Count; i += batchSize)
-                    {
-                        var batchIds = txIds.Skip(i).Take(batchSize).ToList();
-                        var txResponse = await _supabase.From<TransactionWithParty>()
-                            .Filter("id", Postgrest.Constants.Operator.In, batchIds)
-                            .Get();
-                            
-                        if (txResponse.Models != null)
-                        {
-                            foreach (var tx in txResponse.Models)
-                            {
-                                if (tx.Id != Guid.Empty)
-                                {
-                                    txDict[tx.Id.ToString()] = tx;
-                                }
-                            }
-                        }
-                    }
-                }
-
-                foreach (var log in logs)
-                {
-                    var detail = new TransactionLogWithDetails
-                    {
-                        Id = log.Id ?? "",
-                        TransactionId = log.TransactionId,
-                        UserId = log.UserId,
-                        ActionType = log.ActionType,
-                        ActionTranslated = TranslateActionType(log.ActionType),
-                        Reason = log.Reason,
-                        CreatedAt = log.CreatedAt,
-                        LocalCreatedAt = log.LocalCreatedAt
-                    };
-
-                    if (!string.IsNullOrEmpty(log.UserId) && usersDict.TryGetValue(log.UserId, out string userName))
-                        detail.UserName = userName;
-                    else
-                        detail.UserName = log.UserId;
-
-                    if (!string.IsNullOrEmpty(log.TransactionId) && txDict.TryGetValue(log.TransactionId, out var tx))
-                    {
-                        detail.InvoiceNumber = tx.Id.ToString().Substring(0, 8); // Shortened for display
-                        detail.ClientName = tx.PartyName ?? "Inconnu";
-                    }
-
-                    // Parse Metadata
-                    if (!string.IsNullOrEmpty(log.Metadata))
-                    {
-                        try
-                        {
-                            var jObj = Newtonsoft.Json.Linq.JObject.Parse(log.Metadata);
-                            if (jObj["amount_paid"] != null)
-                            {
-                                detail.Amount = (decimal?)jObj["amount_paid"];
-                            }
-                            if (jObj["payment_method"] != null)
-                            {
-                                detail.PaymentMethod = (string?)jObj["payment_method"];
-                            }
-                        }
-                        catch { /* Ignore parse errors */ }
-                    }
-
-                    result.Add(detail);
-                }
-
-                return result;
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error fetching PE logs: {ex.Message}");
-                return new List<TransactionLogWithDetails>();
-            }
-        }
-
         public async Task<List<(Transaction Transaction, TransactionItem Item)>> GetHistoriqueProduitParTiersAsync(string partyId, string category, string searchQuery)
         {
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(partyId);
+            ArgumentNullException.ThrowIfNullOrWhiteSpace(category);
             var result = new List<(Transaction Transaction, TransactionItem Item)>();
             try
             {

@@ -37,7 +37,6 @@ namespace StoreFlow.Desktop.ViewModels
         public TransactionsViewModel(ITransactionService transactionService)
         {
             _transactionService = transactionService;
-            ErrorMessage = "Chargement initial...";
             LoadTransactionsCommand.Execute(null);
         }
 
@@ -53,8 +52,6 @@ namespace StoreFlow.Desktop.ViewModels
 
                 var data = await _transactionService.GetTransactionsAsync();
 
-                ErrorMessage = $"Transactions: {data.Count}";
-                
                 // Extremely robust filtering
                 Func<TransactionWithParty, string, bool> matches = (t, cat) => 
                     string.Equals(t.Category?.Trim(), cat, StringComparison.OrdinalIgnoreCase);
@@ -63,16 +60,10 @@ namespace StoreFlow.Desktop.ViewModels
                 Purchases = new ObservableCollection<TransactionWithParty>(data.Where(t => matches(t, "purchase")));
                 CustomerPayments = new ObservableCollection<TransactionWithParty>(data.Where(t => matches(t, "customer_payment")));
                 SupplierPayments = new ObservableCollection<TransactionWithParty>(data.Where(t => matches(t, "supplier_payment")));
-                
-                // Debug: List all unique categories if any tab is empty but data exists
-                var allCats = data.Select(t => t.Category?.Trim() ?? "NULL").Distinct().ToList();
-                ErrorMessage += $" | Cats: [{string.Join(", ", allCats)}]";
             }
             catch (Exception ex)
             {
-                ErrorMessage = $"Crash: {ex.Message}";
-                if (ex.InnerException != null) ErrorMessage += $" -> {ex.InnerException.Message}";
-                System.IO.File.WriteAllText("supabase_error.log", ex.ToString());
+                ErrorMessage = $"Erreur de chargement : {ex.Message}";
             }
             finally
             {
@@ -91,13 +82,22 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 DataContext = detailsViewModel
             };
-            
+
+            detailsViewModel.ReloadRequested += (_, _) =>
+            {
+                _ = LoadTransactions();
+            };
+            detailsViewModel.CloseRequested += (_, _) =>
+            {
+                detailsWindow.Close();
+            };
+
             // Allow the Application context to own it if possible
             if (System.Windows.Application.Current.MainWindow != null && System.Windows.Application.Current.MainWindow.IsVisible)
             {
                 detailsWindow.Owner = System.Windows.Application.Current.MainWindow;
             }
-            
+
             detailsWindow.ShowDialog();
         }
     }

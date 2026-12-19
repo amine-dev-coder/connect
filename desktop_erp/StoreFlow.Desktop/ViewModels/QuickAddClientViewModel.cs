@@ -10,12 +10,15 @@ namespace StoreFlow.Desktop.ViewModels
     public partial class QuickAddClientViewModel : ObservableObject
     {
         private readonly ICustomerService _customerService;
+        private readonly ILocationService _locationService;
 
         public Action<Profile> OnClientAdded { get; set; }
         public Action<Profile> OnClientUpdated { get; set; }
         public Action OnCancel { get; set; }
         
         public string EditId { get; private set; }
+        public bool IsCreateMode => string.IsNullOrEmpty(EditId);
+        public bool IsEditMode => !IsCreateMode;
 
         [ObservableProperty]
         private bool _isOpen;
@@ -41,36 +44,150 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty]
         private string _adresse = string.Empty;
 
-        public QuickAddClientViewModel(ICustomerService customerService)
+        [ObservableProperty]
+        private decimal _soldeInitial;
+
+        [ObservableProperty]
+        private System.Collections.ObjectModel.ObservableCollection<Wilaya> _wilayas;
+
+        private Wilaya _selectedWilaya;
+        public Wilaya SelectedWilaya
+        {
+            get => _selectedWilaya;
+            set
+            {
+                if (SetProperty(ref _selectedWilaya, value))
+                {
+                    _ = UpdateCommunesAsync();
+                }
+            }
+        }
+
+        [ObservableProperty]
+        private System.Collections.ObjectModel.ObservableCollection<Commune> _availableCommunes;
+
+        [ObservableProperty]
+        private Commune _selectedCommune;
+
+        [ObservableProperty]
+        private string _dialogTitle = "Nouveau Client";
+
+        public QuickAddClientViewModel(ICustomerService customerService, ILocationService locationService)
         {
             _customerService = customerService;
+            _locationService = locationService;
+            Wilayas = new System.Collections.ObjectModel.ObservableCollection<Wilaya>();
+            AvailableCommunes = new System.Collections.ObjectModel.ObservableCollection<Commune>();
+            _ = LoadWilayasAsync();
+        }
+
+        private async Task LoadWilayasAsync()
+        {
+            try
+            {
+                Console.WriteLine("LoadWilayasAsync: Calling GetWilayasAsync...");
+                var wilayas = await _locationService.GetWilayasAsync();
+                Console.WriteLine($"LoadWilayasAsync: Got {wilayas?.Count ?? 0} wilayas from service.");
+                
+                App.Current.Dispatcher.Invoke(() => 
+                {
+                    Wilayas.Clear();
+                    if (wilayas != null)
+                    {
+                        foreach(var w in wilayas) Wilayas.Add(w);
+                    }
+                    Console.WriteLine($"LoadWilayasAsync: Added wilayas to UI collection. Collection count: {Wilayas.Count}");
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"LoadWilayasAsync: Error: {ex}");
+                App.Current.Dispatcher.Invoke(() => 
+                {
+                    ErrorMessage = $"Error loading wilayas: {ex.Message}";
+                });
+            }
+        }
+
+        private async Task UpdateCommunesAsync()
+        {
+            SelectedCommune = null;
+            if (SelectedWilaya != null)
+            {
+                var communes = await _locationService.GetCommunesAsync(SelectedWilaya.WilayaId);
+                AvailableCommunes = new System.Collections.ObjectModel.ObservableCollection<Commune>(communes);
+            }
+            else
+            {
+                AvailableCommunes.Clear();
+            }
         }
 
         [RelayCommand]
         public void Open()
         {
+            _ = LoadWilayasAsync();
+            DialogTitle = "Nouveau Client";
             EditId = null;
+            OnPropertyChanged(nameof(IsCreateMode));
+            OnPropertyChanged(nameof(IsEditMode));
             Nom = string.Empty;
             Telephone = string.Empty;
             Email = string.Empty;
             Adresse = string.Empty;
+            SoldeInitial = 0;
             ErrorMessage = string.Empty;
             SuccessMessage = string.Empty;
+            SelectedWilaya = null;
+            SelectedCommune = null;
             IsLoading = false;
             IsOpen = true;
         }
 
-        public void OpenForEdit(Profile client)
+        public async void OpenForEdit(Profile client)
         {
+            DialogTitle = "Modifier le Client";
             EditId = client.Id;
-            Nom = client.Name;
-            Telephone = client.Phone;
-            Email = client.Email == "no-email@storeflow.com" ? "" : client.Email;
-            Adresse = client.Address;
+            OnPropertyChanged(nameof(IsCreateMode));
+            OnPropertyChanged(nameof(IsEditMode));
+            Nom = client.Name ?? string.Empty;
+            Telephone = client.Phone ?? string.Empty;
+            Email = Profile.IsPlaceholderEmail(client.Email) ? string.Empty : (client.Email ?? string.Empty);
+            Adresse = client.Address ?? string.Empty;
+            SoldeInitial = client.TotalDebt ?? 0;
             ErrorMessage = string.Empty;
             SuccessMessage = string.Empty;
+
             IsLoading = false;
             IsOpen = true;
+
+            if (Wilayas.Count == 0)
+            {
+                await LoadWilayasAsync();
+            }
+
+            // Set location logic
+            if (client.WilayaId.HasValue)
+            {
+                SelectedWilaya = Wilayas.FirstOrDefault(w => w.WilayaId == client.WilayaId);
+                if (SelectedWilaya != null)
+                {
+                    await LoadCommuneForEdit(client.CommuneId);
+                }
+            }
+            else
+            {
+                SelectedWilaya = null;
+            }
+        }
+
+        private async Task LoadCommuneForEdit(int? communeId)
+        {
+            await UpdateCommunesAsync();
+            if (communeId.HasValue)
+            {
+                SelectedCommune = AvailableCommunes.FirstOrDefault(c => c.CommuneId == communeId);
+            }
         }
 
         [RelayCommand]
@@ -106,6 +223,15 @@ namespace StoreFlow.Desktop.ViewModels
                     }
 
                     var newClient = await _customerService.QuickAddCustomerAsync(Nom, Telephone, Email, Adresse);
+                    
+                    if (SelectedWilaya != null || SelectedCommune != null || SoldeInitial != 0)
+                    {
+                        newClient.WilayaId = SelectedWilaya?.WilayaId;
+                        newClient.CommuneId = SelectedCommune?.CommuneId;
+                        newClient.TotalDebt = SoldeInitial;
+                        await _customerService.UpdateCustomerAsync(newClient);
+                    }
+
                     SuccessMessage = "Client ajouté avec succès !";
                     await Task.Delay(1000);
                     IsOpen = false;
@@ -121,10 +247,17 @@ namespace StoreFlow.Desktop.ViewModels
                         return;
                     }
                     
-                    existingClient.Name = Nom;
-                    existingClient.Phone = Telephone;
-                    existingClient.Email = string.IsNullOrWhiteSpace(Email) ? "no-email@storeflow.com" : Email;
-                    existingClient.Address = Adresse;
+                    existingClient.Name = Nom.Trim();
+                    existingClient.Phone = Telephone.Trim();
+                    existingClient.Email = string.IsNullOrWhiteSpace(Email)
+                        ? (Profile.IsPlaceholderEmail(existingClient.Email)
+                            ? existingClient.Email
+                            : $"customer_{Guid.NewGuid():N}"[..21] + "@storeflow.int")
+                        : Email.Trim();
+                    existingClient.Address = Adresse?.Trim();
+                    existingClient.WilayaId = SelectedWilaya?.WilayaId;
+                    existingClient.CommuneId = SelectedCommune?.CommuneId;
+                    // Solde / total_debt is strictly immutable via Modifier to protect accounting ledger integrity.
                     
                     await _customerService.UpdateCustomerAsync(existingClient);
                     SuccessMessage = "Client modifié avec succès !";

@@ -8,18 +8,22 @@ namespace StoreFlow.Desktop.Models
     public class ExpenseDetail : BaseModel
     {
         [Column("transaction_id")]
+        [System.Text.Json.Serialization.JsonPropertyName("Id")]
         public string TransactionId { get; set; } = string.Empty;
 
         [Column("register_id")]
         public string RegisterId { get; set; } = string.Empty;
 
         [Column("amount")]
+        [System.Text.Json.Serialization.JsonPropertyName("Amount")]
         public decimal Amount { get; set; }
 
         [Column("timestamp")]
+        [System.Text.Json.Serialization.JsonPropertyName("Timestamp")]
         public DateTime Timestamp { get; set; }
 
         [Column("title")]
+        [System.Text.Json.Serialization.JsonPropertyName("Title")]
         public string Title { get; set; } = string.Empty;
 
         [Column("type")]
@@ -32,6 +36,7 @@ namespace StoreFlow.Desktop.Models
         public string? ExpenseCategoryId { get; set; }
 
         [Column("expense_category_name")]
+        [System.Text.Json.Serialization.JsonPropertyName("ExpenseCategoryName")]
         public string? ExpenseCategoryName { get; set; }
 
         [Column("driver_id")]

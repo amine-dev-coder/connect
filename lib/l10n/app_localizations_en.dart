@@ -48,6 +48,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchProduct => 'Search product...';
 
   @override
+  String get searchProductHint => 'Search by name, brand or ref';
+
+  @override
+  String get byCategory => 'By Category';
+
+  @override
+  String get byBrand => 'By Brand';
+
+  @override
   String get noProducts => 'No products found';
 
   @override
@@ -74,7 +83,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get total => 'TOTAL:';
+  String get total => 'Total';
 
   @override
   String get cart => 'Cart';
@@ -209,6 +218,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get confirmDelivery => 'Confirm Delivery';
 
   @override
+  String get deleteAll => 'Delete All';
+
+  @override
   String get paidAmount => 'Paid Amount';
 
   @override
@@ -242,7 +254,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lastOrder => 'Last Order';
 
   @override
-  String get todaysCash => 'Today\'s Cash';
+  String get todaysCash => 'Today\'s Revenue';
 
   @override
   String get toDeliver => 'To Deliver';
@@ -298,7 +310,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get newOrderAmount => 'New Order Amount:';
 
   @override
-  String get previousDebt => 'Previous Debt:';
+  String get previousDebt => 'Previous Debt';
 
   @override
   String get totalDue => 'Total Due';
@@ -343,7 +355,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noCustomerLinked => 'No customer linked';
 
   @override
-  String get invalidAmount => 'Invalid amount';
+  String get invalidAmount => 'Invalid Amount';
 
   @override
   String get discount => 'Discount';
@@ -372,21 +384,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noActiveOrders => 'No active orders';
 
   @override
-  String get openingBalance => 'Opening Balance';
-
-  @override
   String get amount => 'Amount';
 
   @override
   String get confirm => 'Confirm';
-
-  @override
-  String get initialCashPrompt =>
-      'Please enter the cash amount taken from the store this morning.';
-
-  @override
-  String get foodAllowanceDeduction =>
-      '* A 250 DZD deduction will be applied for food expenses.';
 
   @override
   String get supplier => 'Supplier';
@@ -395,8 +396,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get newPurchase => 'New Purchase';
 
   @override
-  String priceChangedWarning(Object newPrice, Object oldPrice) {
-    return 'Price changed from $oldPrice to $newPrice. Intentional?';
+  String priceChangedWarning(String old, String newPrice) {
+    return 'Price changed! ($old -> $newPrice)';
   }
 
   @override
@@ -412,20 +413,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get selectSupplier => 'Select Supplier';
 
   @override
-  String createSupplier(Object name) {
-    return 'Create new supplier: $name';
+  String createSupplier(String name) {
+    return 'Create \'$name\'';
   }
 
   @override
-  String itemsCount(Object count) {
-    return '$count items';
+  String itemsCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Items',
+      one: '1 Item',
+      zero: 'No items',
+    );
+    return '$_temp0';
   }
 
   @override
   String get searchSupplier => 'Search Supplier';
 
   @override
-  String lastPrice(Object price) {
+  String lastPrice(String price) {
     return 'Last: $price';
   }
 
@@ -501,4 +509,768 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get verifyAndLogin => 'Verify & Login';
+
+  @override
+  String get paySupplier => 'Pay Supplier';
+
+  @override
+  String get searchForSupplier => 'Search for a supplier';
+
+  @override
+  String supplierNameLabel(Object name) {
+    return 'Supplier: $name';
+  }
+
+  @override
+  String currentSupplierDebt(Object amount) {
+    return 'Current Debt: $amount';
+  }
+
+  @override
+  String soldeCaisse(Object amount) {
+    return 'Cashbox Balance: $amount';
+  }
+
+  @override
+  String get insufficientCashbox => 'Insufficient cashbox balance';
+
+  @override
+  String supplierCreditWarning(Object amount) {
+    return 'Warning: Overpayment will create credit of $amount';
+  }
+
+  @override
+  String get discrepancyReason =>
+      'Discrepancy Reason (Why is there a difference?)';
+
+  @override
+  String get confirmWithDifference => 'Confirm with Difference';
+
+  @override
+  String get lightMode => 'Light Mode';
+
+  @override
+  String get darkMode => 'Dark Mode';
+
+  @override
+  String get language => 'Language';
+
+  @override
+  String get connect => 'Connect';
+
+  @override
+  String get add => 'Add';
+
+  @override
+  String get cancel => 'Cancel';
+
+  @override
+  String get ok => 'OK';
+
+  @override
+  String get unknown => 'Unknown';
+
+  @override
+  String get closingCashRegister => 'Closing Cash Register';
+
+  @override
+  String get addExpense => 'Add Expense';
+
+  @override
+  String get expenseName => 'Expense Name (e.g., Fuel)';
+
+  @override
+  String get amountDzd => 'Amount (DZD)';
+
+  @override
+  String errorAddingExpense(Object error) {
+    return 'Error adding expense: $error';
+  }
+
+  @override
+  String get cashRegister => 'Cash Register';
+
+  @override
+  String get startYourDay => 'Start your day';
+
+  @override
+  String get currentBalance => 'Current Balance';
+
+  @override
+  String get actualCash => 'Actual Cash:';
+
+  @override
+  String get difference => 'Difference:';
+
+  @override
+  String reasonLabel(Object reason) {
+    return 'Reason: $reason';
+  }
+
+  @override
+  String get registerClosed => 'REGISTER CLOSED';
+
+  @override
+  String get inflow => 'In';
+
+  @override
+  String get outflow => 'Out';
+
+  @override
+  String get transactions => 'Transactions';
+
+  @override
+  String get closeRegisterLong => 'CLOSE REGISTER FOR TODAY';
+
+  @override
+  String get selectLanguage => 'Select Language';
+
+  @override
+  String get english => 'English';
+
+  @override
+  String get arabic => 'Arabic';
+
+  @override
+  String get french => 'French';
+
+  @override
+  String get todaySales => 'Today\'s Sales';
+
+  @override
+  String errorLoadingSales(Object error) {
+    return 'Error: $error';
+  }
+
+  @override
+  String get tapForDetails => 'Tap for details';
+
+  @override
+  String get unknownCustomer => 'Unknown Customer';
+
+  @override
+  String get unknownProduct => 'Unknown Product';
+
+  @override
+  String moreItems(Object count) {
+    return ' $count more';
+  }
+
+  @override
+  String get noItems => 'No items';
+
+  @override
+  String totalAmountDzd(Object amount) {
+    return 'Total: $amount DZD';
+  }
+
+  @override
+  String deliveryLabel(Object date) {
+    return 'Delivery: $date';
+  }
+
+  @override
+  String orderAcceptedMsg(Object date) {
+    return 'Order accepted! Delivery: $date';
+  }
+
+  @override
+  String acceptanceFailed(Object error) {
+    return 'Acceptance failed: $error';
+  }
+
+  @override
+  String get deliveryConfirmedMsg =>
+      '✓ Delivery confirmed! Generating receipt...';
+
+  @override
+  String deliveryFailed(Object error) {
+    return 'Delivery failed: $error';
+  }
+
+  @override
+  String get noAuditLog => 'No audit log found for this order yet.';
+
+  @override
+  String get noOrdersMsg =>
+      'No orders yet — you\'ll see new orders here instantly when customers place them';
+
+  @override
+  String get todaySalesTitle => 'Today\'s Sales';
+
+  @override
+  String get refresh => 'Refresh';
+
+  @override
+  String get noSalesToday => 'No sales today';
+
+  @override
+  String get totalRevenue => 'Total Revenue';
+
+  @override
+  String get vente => 'sale';
+
+  @override
+  String get ventes => 'sales';
+
+  @override
+  String get directSale => 'Direct Sale';
+
+  @override
+  String get customerInconnu => 'Unknown Client';
+
+  @override
+  String paye(Object amount) {
+    return 'Paid: $amount';
+  }
+
+  @override
+  String get reste => 'Remaining';
+
+  @override
+  String whatsappError(Object error) {
+    return 'Could not open WhatsApp: $error';
+  }
+
+  @override
+  String get productAlreadyInList => 'Product already in list';
+
+  @override
+  String get selectSupplierAndItems => 'Please select a supplier and add items';
+
+  @override
+  String get purchaseCompleted => 'Purchase Completed';
+
+  @override
+  String purchaseIdLabel(Object id) {
+    return 'Purchase ID: $id';
+  }
+
+  @override
+  String get supplierLabel => 'Supplier:';
+
+  @override
+  String totalPurchaseLabel(Object amount) {
+    return 'Total: $amount';
+  }
+
+  @override
+  String get costTrackingEnabled => 'Cost tracking enabled';
+
+  @override
+  String get inventoryUpdated => 'Inventory updated';
+
+  @override
+  String purchaseReceiptTitle(Object name) {
+    return 'Purchase Receipt: $name';
+  }
+
+  @override
+  String get qty => 'Qty';
+
+  @override
+  String get priceDa => 'Price (DA)';
+
+  @override
+  String get discPercent => 'Disc %';
+
+  @override
+  String get expectedBalance => 'Expected Balance';
+
+  @override
+  String get appliedDiscount => 'Applied Discount';
+
+  @override
+  String get totalBalance => 'Total Balance';
+
+  @override
+  String get paymentMade => 'Payment Made';
+
+  @override
+  String get newBalance => 'New Balance';
+
+  @override
+  String get footerText => 'Thank you for your business!';
+
+  @override
+  String get thankYou => 'Thank You';
+
+  @override
+  String get orderDetails => 'Order Details';
+
+  @override
+  String get unitPrice => 'Unit Price';
+
+  @override
+  String get archiveReceipt => 'Receipt Archive';
+
+  @override
+  String get syncStatus => 'Sync Status';
+
+  @override
+  String get startingSync => 'Starting Sync...';
+
+  @override
+  String get syncCycleComplete => 'Sync Cycle Complete';
+
+  @override
+  String get syncResetRetry => 'Sync state reset. Try syncing again.';
+
+  @override
+  String get syncQueueEmpty => 'Sync queue is empty';
+
+  @override
+  String get enterNewPassword => 'Please enter a new password';
+
+  @override
+  String get passwordUpdated => 'Password updated successfully!';
+
+  @override
+  String get resetPassword => 'Reset Password';
+
+  @override
+  String get otpSent => 'OTP sent successfully';
+
+  @override
+  String get insufficientFunds => 'Insufficient Funds';
+
+  @override
+  String get paymentRecordedSharing => 'Payment recorded. Sharing...';
+
+  @override
+  String get changeLanguage => 'Change Language';
+
+  @override
+  String get close => 'Close';
+
+  @override
+  String get home => 'Home';
+
+  @override
+  String errorLoadingHistory(Object error) {
+    return 'Error loading history: $error';
+  }
+
+  @override
+  String purchaseReceipt(String name) {
+    return 'Purchase Receipt: $name';
+  }
+
+  @override
+  String get dbErrorCostTracking =>
+      'DB Error: Cost tracking missing. Run SQL setup.';
+
+  @override
+  String get discountPercentShort => 'Disc %';
+
+  @override
+  String get refreshData => 'Refresh data';
+
+  @override
+  String pendingOrdersMessage(num count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count pending orders',
+      one: '1 pending order',
+      zero: 'no pending orders',
+    );
+    return 'You have $_temp0';
+  }
+
+  @override
+  String get deleteArchive => 'Delete Archive';
+
+  @override
+  String get deleteScopePrompt => 'Delete one order or all orders?';
+
+  @override
+  String get singleOrder => 'Single Order';
+
+  @override
+  String get selectOrderToDelete => 'Select Order to Delete';
+
+  @override
+  String get chooseAction => 'Choose Action';
+
+  @override
+  String get downloadThenDelete => 'Download then Delete';
+
+  @override
+  String get deleteOnly => 'Delete Only';
+
+  @override
+  String get orderDeletedSuccess =>
+      'Order permanently removed from local storage';
+
+  @override
+  String deleteOrdersCount(Object count) {
+    return 'Delete $count orders';
+  }
+
+  @override
+  String get batchDeletePrompt =>
+      'Do you want to download receipts before deleting these orders from local archive?';
+
+  @override
+  String get localArchiveCleared => 'Local archive permanently cleared';
+
+  @override
+  String get selectAll => 'Select All';
+
+  @override
+  String get deleteSelected => 'Delete Selected';
+
+  @override
+  String get enterSelectionMode => 'Enter Selection Mode';
+
+  @override
+  String get expectedOn => 'Expected on';
+
+  @override
+  String get products => 'Products';
+
+  @override
+  String get viewReceiptPdf => 'View Receipt (PDF)';
+
+  @override
+  String get customer => 'Customer';
+
+  @override
+  String acceptedExpected(Object date) {
+    return 'Accepted - Expected: $date';
+  }
+
+  @override
+  String get client => 'Client';
+
+  @override
+  String get clientLabel => 'Client:';
+
+  @override
+  String get telLabel => 'Tel:';
+
+  @override
+  String get addressLabel => 'Address:';
+
+  @override
+  String get totalPurchase => 'Total Purchase';
+
+  @override
+  String get paymentReceipt => 'Payment Receipt';
+
+  @override
+  String get purchaseInvoice => 'Purchase Invoice';
+
+  @override
+  String get salesInvoice => 'Sales Invoice';
+
+  @override
+  String get paymentMethod => 'Payment Method';
+
+  @override
+  String get cash => 'Cash';
+
+  @override
+  String get bankTransfer => 'Bank Transfer';
+
+  @override
+  String get check => 'Check';
+
+  @override
+  String get other => 'Other';
+
+  @override
+  String get addMoney => 'Add Money';
+
+  @override
+  String get entryReason => 'Entry Reason (e.g., Found Money)';
+
+  @override
+  String get transferBtn => 'Transfer';
+
+  @override
+  String get transferMoney => 'Transfer Money';
+
+  @override
+  String get transferBetweenRegisters => 'Transfer Between Registers';
+
+  @override
+  String get currentRegister => 'Current Register';
+
+  @override
+  String get selectTargetRegister => 'Select Target Register';
+
+  @override
+  String get amountToTransfer => 'Amount to Transfer';
+
+  @override
+  String get confirmTransfer => 'Confirm Transfer';
+
+  @override
+  String get transferCompleted => 'Transfer completed successfully!';
+
+  @override
+  String get insufficientBalance => 'Insufficient balance';
+
+  @override
+  String get selectRegisterFirst => 'Select target register first';
+
+  @override
+  String get transferOut => 'Transfer Out';
+
+  @override
+  String get transferIn => 'Transfer In';
+
+  @override
+  String transferTo(String name) {
+    return 'Transfer to $name';
+  }
+
+  @override
+  String transferFrom(String name) {
+    return 'Transfer from $name';
+  }
+
+  @override
+  String get totalExpenses => 'Total Expenses';
+
+  @override
+  String get expenseDetails => 'Expense Details';
+
+  @override
+  String get thisWeek => 'This Week';
+
+  @override
+  String get thisMonth => 'This Month';
+
+  @override
+  String get allPeriods => 'All';
+
+  @override
+  String get today => 'Today';
+
+  @override
+  String get noExpensesRecorded => 'No expenses recorded in this period';
+
+  @override
+  String get salesVolume => 'Sales Volume';
+
+  @override
+  String get totalPurchases => 'Total Purchases';
+
+  @override
+  String get fifoProfit => 'Profit (FIFO)';
+
+  @override
+  String get salesDetails => 'Sales Details';
+
+  @override
+  String get purchaseDetails => 'Purchase Details';
+
+  @override
+  String get noSalesRecorded => 'No sales recorded for this period';
+
+  @override
+  String get noPurchasesRecorded => 'No purchases recorded for this period';
+
+  @override
+  String get liquidity => 'Total Liquidity';
+
+  @override
+  String get myRegister => 'My Register';
+
+  @override
+  String get scanQrCode => 'Scan QR Code';
+
+  @override
+  String get noProductFoundForCode => 'No product found for this code';
+
+  @override
+  String get addToCart => 'Add to Cart';
+
+  @override
+  String get scanAnother => 'Scan Another';
+
+  @override
+  String get flashlight => 'Flashlight';
+
+  @override
+  String get editProduct => 'Edit Product';
+
+  @override
+  String get productNameLabel => 'Product Name *';
+
+  @override
+  String get retailSellingPriceLabel => 'Retail Selling Price (Per Unit) *';
+
+  @override
+  String get wholesaleSellingPriceLabel =>
+      'Wholesale Selling Price (Per Carton) *';
+
+  @override
+  String get piecesPerCartonLabel => 'Pieces Per Carton *';
+
+  @override
+  String get categoryOptional => 'Category (Optional)';
+
+  @override
+  String get referenceOptional => 'Reference (Optional)';
+
+  @override
+  String get buyingPriceOptional => 'Buying Price (Optional)';
+
+  @override
+  String get initialStockOptional => 'Initial Stock Quantity (Optional)';
+
+  @override
+  String get barcodeOptional => 'Barcode / SKU (Optional)';
+
+  @override
+  String get brandOptional => 'Brand (Optional)';
+
+  @override
+  String get updateProduct => 'Update Product';
+
+  @override
+  String get saveProduct => 'Save Product';
+
+  @override
+  String get supplierDebts => 'Supplier Debts';
+
+  @override
+  String get customerDebts => 'Customer Debts';
+
+  @override
+  String get highestDebt => 'Highest Debt';
+
+  @override
+  String get lowestDebt => 'Lowest Debt';
+
+  @override
+  String get nameAZ => 'Name (A-Z)';
+
+  @override
+  String get searchCustomers => 'Search customers...';
+
+  @override
+  String get searchSuppliers => 'Search suppliers...';
+
+  @override
+  String get noCustomersWithDebt => 'No customers with outstanding debts';
+
+  @override
+  String get noSuppliersWithDebt => 'No suppliers with outstanding debts';
+
+  @override
+  String get myTargets => 'My Targets';
+
+  @override
+  String get targetsAndProgress => 'Targets & Progress';
+
+  @override
+  String get monthlyRevenueTarget => 'Monthly Revenue Goal';
+
+  @override
+  String get monthlyCollectionsTarget => 'Monthly Collections Goal';
+
+  @override
+  String get dailyPaceTarget => 'Recommended Daily Pace';
+
+  @override
+  String get todayProgress => 'Today';
+
+  @override
+  String get pendingSyncLabel => 'Pending sync';
+
+  @override
+  String get offlineCachedLabel => 'Offline (cached data)';
+
+  @override
+  String get activeChallenge => 'Active Challenge';
+
+  @override
+  String get aheadOfPace => 'On track';
+
+  @override
+  String get behindPace => 'Behind pace';
+
+  @override
+  String get remainingToGoal => 'Remaining to goal';
+
+  @override
+  String daysRemainingCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count days left',
+      one: '1 day left',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get noTargetsAssignedYet =>
+      'No active targets have been assigned yet by management.';
+
+  @override
+  String get annualBreakdown => 'Annual Breakdown';
+
+  @override
+  String get todaysCollections => 'Today\'s Collections';
+
+  @override
+  String get stockAndInventory => 'Stock & Inventory';
+
+  @override
+  String get registerOpenLabel => 'Open';
+
+  @override
+  String get registerClosedLabel => 'Closed today';
+
+  @override
+  String get goalAchievedLabel => 'Goal Achieved';
+
+  @override
+  String get surplusLabel => 'Surplus';
+
+  @override
+  String get collectionRemindersToday => 'Today\'s Collection Reminders';
+
+  @override
+  String get unassignedLabel => 'Unassigned';
+
+  @override
+  String get mineOrdersFilter => 'Mine';
+
+  @override
+  String get allOrdersFilter => 'All';
+
+  @override
+  String get tapToViewOrders => 'Tap to view orders';
+
+  @override
+  String get activeShiftLabel => 'Shift Active';
+
+  @override
+  String get closedShiftLabel => 'Shift Closed';
+
+  @override
+  String stockAvailableCount(String count) {
+    return 'Stock: $count';
+  }
+
+  @override
+  String get stockOutOfStock => 'Out of Stock';
+
+  @override
+  String get stockLowLabel => 'Low Stock';
+
+  @override
+  String get stockInStockLabel => 'In Stock';
+
+  @override
+  String stockExceedsWarning(String count) {
+    return 'Exceeds stock ($count short)';
+  }
 }

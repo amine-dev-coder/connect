@@ -1,15 +1,6 @@
-enum UserRole {
-  customer,
-  driver,
-  admin,
-}
+enum UserRole { customer, driver, admin, supplier }
 
-enum OrderStatus {
-  pending,
-  shipped,
-  delivered,
-  cancelled,
-}
+enum OrderStatus { pending, confirmed, delivering, delivered, cancelled }
 
 extension UserRoleExtension on UserRole {
   String get toMap {

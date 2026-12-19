@@ -1,5 +1,4 @@
 import 'package:connectivity_plus/connectivity_plus.dart';
-import 'package:flutter/material.dart';
 
 class ConnectivityService {
   static final ConnectivityService _instance = ConnectivityService._internal();

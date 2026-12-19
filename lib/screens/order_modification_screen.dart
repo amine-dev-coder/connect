@@ -28,15 +28,33 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
   void initState() {
     super.initState();
     _items = List<Map<String, dynamic>>.from(widget.order['items'] ?? []);
+    // Safety check: ensure all existing items have unit_price
+    for (var item in _items) {
+      if (item['unit_price'] == null &&
+          item['quantity'] != null &&
+          item['total_price'] != null) {
+        final qty = (item['quantity'] as num).toDouble();
+        if (qty > 0) {
+          item['unit_price'] = (item['total_price'] as num).toDouble() / qty;
+        }
+      }
+    }
     _fetchProducts();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _fetchProducts() async {
     try {
       final response = await Supabase.instance.client.from('products').select();
       setState(() {
-        _allProducts =
-            (response as List).map((json) => Product.fromJson(json)).toList();
+        _allProducts = (response as List)
+            .map((json) => Product.fromJson(json))
+            .toList();
         _filteredProducts = _allProducts;
       });
     } catch (e) {
@@ -54,7 +72,9 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
 
   double get _totalAmount {
     return _items.fold(
-        0, (sum, item) => sum + (item['total_price'] as num).toDouble());
+      0,
+      (sum, item) => sum + (item['total_price'] as num).toDouble(),
+    );
   }
 
   void _updateQuantity(int index, int newQuantity) {
@@ -65,13 +85,17 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
     final product = _allProducts.firstWhere(
       (p) => p.name == productName,
       orElse: () => Product(
-          id: '',
-          name: productName,
-          piecesPerCarton: 0,
-          pricePerUnit: (item['total_price'] /
-              (item['quantity'] == 0 ? 1 : item['quantity'])),
-          pricePerCarton: 0,
-          categoryId: 0),
+        id: '',
+        name: productName,
+        piecesPerCarton: 0,
+        pricePerUnit:
+            (item['total_price'] /
+            (item['quantity'] == 0 ? 1 : item['quantity'])),
+        pricePerCarton: 0,
+        categoryId: 0,
+        reference: item['reference'],
+        brand: item['brand'],
+      ),
     );
 
     double unitPrice = product.pricePerUnit;
@@ -81,6 +105,7 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
 
     setState(() {
       _items[index]['quantity'] = newQuantity;
+      _items[index]['unit_price'] = unitPrice; // Explicitly store unit_price
       _items[index]['total_price'] = unitPrice * newQuantity;
     });
   }
@@ -92,17 +117,22 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
   }
 
   void _addProduct(Product product) {
-    final existingIndex =
-        _items.indexWhere((item) => item['product_name'] == product.name);
+    final existingIndex = _items.indexWhere(
+      (item) => item['product_name'] == product.name,
+    );
 
     if (existingIndex != -1) {
       _updateQuantity(existingIndex, _items[existingIndex]['quantity'] + 1);
     } else {
       setState(() {
         _items.add({
+          'product_id': product.id,
           'product_name': product.name,
           'quantity': 1,
+          'unit_price': product.pricePerUnit, // Explicitly include unit_price
           'total_price': product.pricePerUnit,
+          'reference': product.reference,
+          'brand': product.brand,
         });
       });
     }
@@ -126,9 +156,9 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -158,7 +188,8 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
                     hintText: AppLocalizations.of(context)!.searchProduct,
                     prefixIcon: const Icon(Icons.search),
                     border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                   onChanged: (val) {
                     setModalState(() {
@@ -199,15 +230,13 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
         actions: [
           if (_isLoading)
             const Center(
-                child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: 16.0),
-              child: CircularProgressIndicator(color: Colors.white),
-            ))
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16.0),
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
+            )
           else
-            IconButton(
-              icon: const Icon(Icons.check),
-              onPressed: _saveChanges,
-            ),
+            IconButton(icon: const Icon(Icons.check), onPressed: _saveChanges),
         ],
       ),
       body: Column(
@@ -231,9 +260,12 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               color: Theme.of(context).cardColor,
-              boxShadow: [
+              boxShadow: const [
                 BoxShadow(
-                    color: Colors.black12, blurRadius: 10, spreadRadius: 1),
+                  color: Colors.black12,
+                  blurRadius: 10,
+                  spreadRadius: 1,
+                ),
               ],
             ),
             child: SafeArea(
@@ -244,11 +276,17 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(l10n.total,
-                            style: const TextStyle(color: Colors.grey)),
-                        Text(formatCurrency(_totalAmount),
-                            style: const TextStyle(
-                                fontSize: 20, fontWeight: FontWeight.bold)),
+                        Text(
+                          l10n.total,
+                          style: const TextStyle(color: Colors.grey),
+                        ),
+                        Text(
+                          formatCurrency(_totalAmount),
+                          style: const TextStyle(
+                            fontSize: 20,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -258,7 +296,9 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
                     label: Text(l10n.addItem),
                     style: ElevatedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 12),
+                        horizontal: 20,
+                        vertical: 12,
+                      ),
                     ),
                   ),
                 ],
@@ -293,8 +333,9 @@ class _OrderItemRowState extends State<OrderItemRow> {
   @override
   void initState() {
     super.initState();
-    _controller =
-        TextEditingController(text: widget.item['quantity'].toString());
+    _controller = TextEditingController(
+      text: widget.item['quantity'].toString(),
+    );
   }
 
   @override
@@ -338,6 +379,27 @@ class _OrderItemRowState extends State<OrderItemRow> {
                     widget.item['product_name'],
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
+                  if (widget.item['reference'] != null &&
+                      widget.item['reference'].toString().isNotEmpty)
+                    Text(
+                      widget.item['reference'].toString(),
+                      style: TextStyle(
+                        color: Colors.grey.shade600,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w400,
+                      ),
+                    ),
+                  if (widget.item['brand'] != null &&
+                      widget.item['brand'].toString().isNotEmpty)
+                    Text(
+                      widget.item['brand'].toString(),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
                   Text(
                     formatCurrency(widget.item['total_price']),
                     style: TextStyle(color: Theme.of(context).primaryColor),
@@ -353,8 +415,10 @@ class _OrderItemRowState extends State<OrderItemRow> {
                     final current = int.tryParse(_controller.text) ?? 0;
                     if (current > 0) widget.onQuantityChanged(current - 1);
                   },
-                  icon: const Icon(Icons.remove_circle_outline,
-                      color: Colors.blue),
+                  icon: const Icon(
+                    Icons.remove_circle_outline,
+                    color: Colors.blue,
+                  ),
                 ),
                 Container(
                   width: 60,
@@ -372,7 +436,7 @@ class _OrderItemRowState extends State<OrderItemRow> {
                         borderSide: BorderSide.none,
                       ),
                       filled: true,
-                      fillColor: Colors.blue.withOpacity(0.05),
+                      fillColor: Colors.blue.withValues(alpha: 0.05),
                     ),
                     onChanged: (val) {
                       final qty = int.tryParse(val) ?? 0;
@@ -385,9 +449,12 @@ class _OrderItemRowState extends State<OrderItemRow> {
                     final current = int.tryParse(_controller.text) ?? 0;
                     widget.onQuantityChanged(current + 1);
                   },
-                  icon:
-                      const Icon(Icons.add_circle_outline, color: Colors.blue),
+                  icon: const Icon(
+                    Icons.add_circle_outline,
+                    color: Colors.blue,
+                  ),
                 ),
+                const Icon(Icons.edit, size: 14, color: Colors.blue),
               ],
             ),
           ],

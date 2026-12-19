@@ -4,8 +4,10 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             
         mc:Ignorable="d"
         Title="Détails de la Transaction" 
+        Icon="pack://application:,,,/Resources/Images/connect_logo.ico"
         Height="600" Width="800"
         MinHeight="600" MinWidth="800"
         WindowStartupLocation="CenterOwner"
@@ -15,6 +17,7 @@
 
     <!-- Value Converters mapping will be done inline or we can rely on standard Binding -->
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BooleanToVisibilityConverter"/>
         <!-- Standard Button Style -->
         <Style x:Key="ActionButtonStyle" TargetType="Button">
             <Setter Property="Padding" Value="15,8"/>
@@ -55,12 +58,15 @@
         </Grid.RowDefinitions>
 
         <!-- Top Title and Status -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,20">
+        <StackPanel Grid.Row="0" Margin="0,0,0,16">
             <!-- Banner d'annulation -->
-            <Border Margin="0,0,0,15" Background="#FEE2E2" BorderBrush="#EF4444" BorderThickness="2" CornerRadius="8" Padding="15" Visibility="{Binding CancelledBannerVisibility}">
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                    <TextBlock Text="⚠️" FontSize="20" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                    <TextBlock Text="CETTE FACTURE A ÉTÉ ANNULÉE ET N'EST PLUS ACTIVE" Foreground="#B91C1C" FontWeight="Bold" FontSize="16" VerticalAlignment="Center"/>
+            <Border Margin="0,0,0,14" Background="#FEE2E2" BorderBrush="#EF4444" BorderThickness="1.5" CornerRadius="8" Padding="14,10" Visibility="{Binding CancelledBannerVisibility}">
+                <StackPanel HorizontalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <TextBlock Text="⚠️" FontSize="18" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                        <TextBlock Text="CETTE TRANSACTION A ÉTÉ ANNULÉE ET N'EST PLUS ACTIVE" Foreground="#B91C1C" FontWeight="Bold" FontSize="14.5" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding CancellationInfoText}" Foreground="#991B1B" FontSize="12" HorizontalAlignment="Center" Margin="0,3,0,0"/>
                 </StackPanel>
             </Border>
 
@@ -69,52 +75,67 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                
-                <TextBlock Text="{Binding Category, StringFormat='Détails: {0}'}" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextBrush}"/>
-                
-                <Border Grid.Column="1" Padding="10,5" CornerRadius="15" 
-                        Background="#E8F5E9" BorderBrush="#4CAF50" BorderThickness="1"
-                        HorizontalAlignment="Right">
-                    <TextBlock Text="{Binding Status}" FontWeight="Bold" Foreground="#2E7D32"/>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Category, StringFormat='Détails : {0}'}" FontSize="22" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                    <Border Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1" CornerRadius="6" Padding="10,4" Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding DisplayReference}" FontWeight="Bold" FontSize="13" Foreground="#3730A3"/>
+                    </Border>
+                </StackPanel>
+
+                <Border Grid.Column="1" Padding="12,5" CornerRadius="14" 
+                        Background="{Binding StatusBackground}" BorderBrush="{Binding StatusBorder}" BorderThickness="1"
+                        HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Status}" FontWeight="Bold" FontSize="12.5" Foreground="{Binding StatusForeground}"/>
                 </Border>
             </Grid>
         </StackPanel>
 
         <!-- Transaction Header Info -->
-        <Border Grid.Row="1" Background="{DynamicResource CardBackgroundBrush}" CornerRadius="8" Padding="15" Margin="0,0,0,20">
-            <Border.Effect>
-                <DropShadowEffect Color="Black" Opacity="0.1" BlurRadius="10" ShadowDepth="2"/>
-            </Border.Effect>
-            
+        <Border Grid.Row="1" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,0,0,16">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="1.2*"/>
+                    <ColumnDefinition Width="1*"/>
+                    <ColumnDefinition Width="1*"/>
                 </Grid.ColumnDefinitions>
-                
-                <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                    <TextBlock Text="ID Transaction" Foreground="Gray" FontSize="12"/>
-                    <TextBlock Text="{Binding TransactionId}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,10"/>
-                    
-                    <TextBlock Text="Client / Fournisseur" Foreground="Gray" FontSize="12"/>
-                    <TextBlock Text="{Binding PartyName}" FontWeight="SemiBold"/>
+
+                <StackPanel Grid.Column="0" Margin="0,0,12,0">
+                    <TextBlock Text="{Binding PartyRoleLabel}" Foreground="#64748B" FontSize="11.5" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding PartyName}" FontWeight="Bold" FontSize="14" Foreground="#0F172A" TextTrimming="CharacterEllipsis" Margin="0,2,0,10"/>
+
+                    <TextBlock Text="ID Complet" Foreground="#64748B" FontSize="11" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding TransactionId}" FontSize="11.5" Foreground="#475569" TextTrimming="CharacterEllipsis" ToolTip="{Binding TransactionId}" Margin="0,2,0,0"/>
                 </StackPanel>
 
-                <StackPanel Grid.Column="1" Margin="10,0,10,0">
-                    <TextBlock Text="Date" Foreground="Gray" FontSize="12"/>
-                    <TextBlock Text="{Binding Date, StringFormat={}{0:dd/MM/yyyy HH:mm}}" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                    
-                    <TextBlock Text="Chauffeur / Livreur" Foreground="Gray" FontSize="12"/>
-                    <TextBlock Text="{Binding DriverName}" FontWeight="SemiBold"/>
+                <StackPanel Grid.Column="1" Margin="12,0,12,0">
+                    <TextBlock Text="Date &amp; Heure" Foreground="#64748B" FontSize="11.5" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding Date, StringFormat={}{0:dd/MM/yyyy HH:mm}}" FontWeight="SemiBold" FontSize="13.5" Foreground="#0F172A" Margin="0,2,0,10"/>
+
+                    <TextBlock Text="{Binding OperatorRoleLabel}" Foreground="#64748B" FontSize="11.5" FontWeight="SemiBold"/>
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                        <TextBlock Text="{Binding DriverName}" FontWeight="SemiBold" FontSize="13" Foreground="#0F172A"/>
+                        <TextBlock Text="{Binding SourceLabel, StringFormat='  •  {0}'}" FontSize="12" Foreground="#64748B" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </StackPanel>
 
-                <StackPanel Grid.Column="2" Margin="10,0,0,0">
-                    <TextBlock Text="Total" Foreground="Gray" FontSize="12"/>
-                    <TextBlock Text="{Binding TotalAmount, StringFormat={}{0:N2} DA}" FontWeight="Bold" FontSize="16" Foreground="#FF5722" Margin="0,0,0,5"/>
-                    
-                    <TextBlock Text="Payé" Foreground="Gray" FontSize="12"/>
-                    <TextBlock Text="{Binding AmountPaid, StringFormat={}{0:N2} DA}" FontWeight="SemiBold" Foreground="#4CAF50"/>
+                <StackPanel Grid.Column="2" Margin="12,0,0,0">
+                    <Grid Margin="0,0,0,4">
+                        <TextBlock Text="Total Net :" Foreground="#64748B" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding TotalAmount, StringFormat={}{0:N2} DA}" FontWeight="Bold" FontSize="15.5" Foreground="#0F172A" HorizontalAlignment="Right"/>
+                    </Grid>
+                    <Grid Margin="0,0,0,4" Visibility="{Binding IsStandardInvoice, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="Montant Payé :" Foreground="#64748B" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding AmountPaid, StringFormat={}{0:N2} DA}" FontWeight="SemiBold" FontSize="13" Foreground="#16A34A" HorizontalAlignment="Right"/>
+                    </Grid>
+                    <Grid Visibility="{Binding IsStandardInvoice, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="Reste à Payer :" Foreground="#64748B" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding RemainingBalanceDisplay, StringFormat={}{0:N2} DA}" FontWeight="Bold" FontSize="13" Foreground="#DC2626" HorizontalAlignment="Right"/>
+                    </Grid>
+                    <Grid Visibility="{Binding IsReturnTransaction, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="Imputation :" Foreground="#64748B" FontSize="12" VerticalAlignment="Center"/>
+                        <TextBlock Text="{Binding ReturnSettlementDisplay}" FontWeight="Bold" FontSize="12.5" Foreground="#4338CA" HorizontalAlignment="Right"/>
+                    </Grid>
                 </StackPanel>
             </Grid>
         </Border>
@@ -163,6 +184,11 @@
                     
                     <TextBlock Text="Méthode de Paiement" FontWeight="SemiBold" Margin="0,15,0,5"/>
                     <TextBlock Text="{Binding PaymentMethod}" Foreground="#555555"/>
+
+                    <StackPanel Margin="0,12,0,0" Visibility="{Binding IsPaymentTransaction, Converter={StaticResource BooleanToVisibilityConverter}}">
+                        <TextBlock Text="Mode d'Imputation" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <TextBlock Text="{Binding AllocationModeDisplay}" Foreground="#6D28D9" FontWeight="SemiBold"/>
+                    </StackPanel>
                 </StackPanel>
 
                 <StackPanel Grid.Column="1" HorizontalAlignment="Right">
@@ -193,13 +219,14 @@
         <!-- Action Buttons -->
         <Border Grid.Row="4" Background="#F9FAFB" Padding="15" CornerRadius="8" BorderBrush="#E5E7EB" BorderThickness="1">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="Imprimer" Command="{Binding PrintCommand}" Style="{StaticResource PrintButtonStyle}" Margin="0,0,10,0"/>
+                <Button Content="🖨️ PDF A4" Command="{Binding PrintCommand}" Style="{StaticResource PrintButtonStyle}" Margin="0,0,8,0" ToolTip="Imprimer le document complet au format A4"/>
+                <Button Content="🎫 Ticket 80mm" Command="{Binding PrintThermal80mmCommand}" Background="#0F766E" Padding="14,10" Style="{StaticResource ActionButtonStyle}" Margin="0,0,10,0" ToolTip="Imprimer le ticket thermique format 80mm"/>
                 
                 <Button Content="Retour en Brouillon" Command="{Binding ReturnToDraftCommand}" Background="#F59E0B" Foreground="White" Padding="20,10" BorderThickness="0" Margin="0,0,10,0" FontWeight="SemiBold" Cursor="Hand" Visibility="{Binding CanReturnToDraft, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                 </Button>
                 
-                <Button Content="Annuler la Facture" Command="{Binding CancelTransactionCommand}" Background="#EF4444" Foreground="White" Padding="20,10" BorderThickness="0" Margin="0,0,10,0" FontWeight="SemiBold" Cursor="Hand" Visibility="{Binding CanCancelTransaction, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Button Content="{Binding CancelButtonLabel}" Command="{Binding CancelTransactionCommand}" Background="#EF4444" Foreground="White" Padding="20,10" BorderThickness="0" Margin="0,0,10,0" FontWeight="SemiBold" Cursor="Hand" Visibility="{Binding CanCancelTransaction, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                 </Button>
                 
@@ -207,7 +234,7 @@
                     <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                 </Button>
                 
-                <Button Content="Voir doc lié" Command="{Binding ViewInvoiceCommand}" Background="#4338CA" Foreground="White" Padding="20,10" BorderThickness="0" Margin="0,0,10,0" FontWeight="SemiBold" Cursor="Hand" Visibility="{Binding CanViewLinkedDoc, Converter={StaticResource BooleanToVisibilityConverter}}">
+                <Button Content="{Binding LinkedDocButtonLabel}" Command="{Binding ViewInvoiceCommand}" Background="#4338CA" Foreground="White" Padding="20,10" BorderThickness="0" Margin="0,0,10,0" FontWeight="SemiBold" Cursor="Hand" Visibility="{Binding CanViewLinkedDoc, Converter={StaticResource BooleanToVisibilityConverter}}">
                     <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                 </Button>
 
@@ -225,7 +252,7 @@
                     <Border Background="#FEF2F2" BorderBrush="#F87171" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,20">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="⚠️" FontSize="16" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="ATTENTION : Ce paiement modifiera directement la dette du client sans affecter les factures antérieures impayées." TextWrapping="Wrap" Foreground="#B91C1C" FontWeight="SemiBold" Width="430"/>
+                            <TextBlock Text="ATTENTION : Ce paiement modifiera directement la dette du tiers sans affecter les factures antérieures impayées." TextWrapping="Wrap" Foreground="#B91C1C" FontWeight="SemiBold" Width="430"/>
                         </StackPanel>
                     </Border>
                     
@@ -251,9 +278,12 @@
                     </TextBox>
 
                     <TextBlock Text="Méthode de Paiement :" FontWeight="SemiBold" Foreground="#374151" Margin="0,0,0,5"/>
-                    <ComboBox ItemsSource="{Binding PaymentMethods}" SelectedItem="{Binding PEPaymentMethod, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,15" Padding="10,8" FontSize="14">
-                        <ComboBox.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></ComboBox.Resources>
-                    </ComboBox>
+                    <ComboBox ItemsSource="{Binding PaymentMethods}" SelectedItem="{Binding PEPaymentMethod, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,15"  />
+
+                    <StackPanel Visibility="{Binding IsCashPEMethod, Converter={StaticResource BooleanToVisibilityConverter}}" Margin="0,0,0,15">
+                        <TextBlock Text="Caisse (Espèces) :" FontWeight="SemiBold" Foreground="#374151" Margin="0,0,0,5"/>
+                        <ComboBox ItemsSource="{Binding OpenRegisters}" SelectedItem="{Binding SelectedPERegister}" DisplayMemberPath="DisplayModalLabel" Height="34" VerticalContentAlignment="Center"/>
+                    </StackPanel>
 
                     <Grid Margin="0,15,0,0">
                         <Grid.ColumnDefinitions>

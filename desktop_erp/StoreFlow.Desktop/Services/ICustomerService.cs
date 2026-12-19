@@ -13,5 +13,6 @@ namespace StoreFlow.Desktop.Services
         Task<Profile> GetCustomerByIdAsync(string id);
         Task<Profile> QuickAddCustomerAsync(string name, string phone, string email, string address);
         Task<bool> CustomerExistsAsync(string name, string phone);
+        Task<int> BulkAddCustomersAsync(List<Profile> customers);
     }
 }
