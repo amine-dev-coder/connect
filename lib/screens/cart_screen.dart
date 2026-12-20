@@ -16,6 +16,7 @@ import '../services/profile_service.dart';
 import '../services/transaction_service.dart';
 import '../models/transaction_item.dart';
 import '../widgets/hardware_barcode_listener.dart';
+import '../widgets/offline_banner.dart';
 import '../widgets/pre_order_save_dialog.dart';
 import '../models/pre_order.dart';
 import '../models/pre_order_item.dart';
@@ -514,11 +515,6 @@ class _CartScreenState extends State<CartScreen> {
                 widget.sourcePreOrderId!,
                 transactionIdOrOrderId,
               );
-          await import_pre_order_service.PreOrderService()
-              .convertPreOrderToSale(
-                widget.sourcePreOrderId!,
-                transactionIdOrOrderId,
-              );
         } catch (e) {
           debugPrint('Erreur conversion statut Devis: $e');
         }
@@ -537,10 +533,16 @@ class _CartScreenState extends State<CartScreen> {
       // ----------------------------------------------------
 
       // 3. Generate PDF
-      // Use a custom string for display if Driver Sale, else use order UUID substring
+      // Use a custom string for display if Driver Sale, else use order UUID prefix
+      final rawIdLen = transactionIdOrOrderId.length;
+      final shortOrderId = (rawIdLen > 8
+              ? transactionIdOrOrderId.substring(0, 8)
+              : transactionIdOrOrderId)
+          .toUpperCase();
+      final tsStr = DateTime.now().millisecondsSinceEpoch.toString();
       final displayId = widget.isDriverSale
-          ? 'SALE_${DateTime.now().millisecondsSinceEpoch.toString().substring(4)}'
-          : transactionIdOrOrderId.substring(0, 8).toUpperCase();
+          ? 'SALE_${tsStr.length > 4 ? tsStr.substring(4) : tsStr}'
+          : shortOrderId;
 
       debugPrint(
         '🖨️ [CartScreen] Génération du PDF avec Display ID : $displayId',
@@ -570,26 +572,34 @@ class _CartScreenState extends State<CartScreen> {
       // by Postgres triggers on transactions insert (no duplicate client writes).
       cart.clear();
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Enregistrement terminé. Partage...')),
-        );
-      }
-
-      // 5. Share via WhatsApp (app might be backgrounded/suspended here)
+      // 5. Non-blocking confirmation + quick receipt share action
       final xFile = XFile(pdfFile.path);
-      await Share.shareXFiles([
-        xFile,
-      ], text: 'Order #$displayId from ${profileData['name']}');
+      final successText =
+          widget.isDriverSale ? 'Vente terminée' : 'Commande envoyée';
 
       if (mounted) {
-        _showSuccess(
-          widget.isDriverSale ? 'Vente terminée' : 'Commande envoyée',
-        );
-        await Future.delayed(const Duration(milliseconds: 500));
-        if (mounted) {
-          Navigator.of(context).popUntil((route) => route.isFirst);
-        }
+        final messenger = ScaffoldMessenger.of(context);
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: Colors.green.shade700,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 6),
+              content: Text('$successText • Reçu #$displayId prêt'),
+              action: SnackBarAction(
+                label: 'Partager',
+                textColor: Colors.white,
+                onPressed: () {
+                  Share.shareXFiles(
+                    [xFile],
+                    text: 'Reçu #$displayId — ${profileData['name']}',
+                  );
+                },
+              ),
+            ),
+          );
+        Navigator.of(context).popUntil((route) => route.isFirst);
       }
     } catch (e) {
       debugPrint('PROCESS ERROR: $e');
@@ -601,12 +611,6 @@ class _CartScreenState extends State<CartScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
-  }
-
-  void _showSuccess(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.green),
-    );
   }
 
   Future<void> _handleBarcodeScan(String barcode) async {
@@ -700,6 +704,7 @@ class _CartScreenState extends State<CartScreen> {
             }
             return Column(
               children: [
+                const OfflineBanner(isAdmin: false),
                 Expanded(
                   child: ListView.builder(
                     itemCount: cart.items.length,

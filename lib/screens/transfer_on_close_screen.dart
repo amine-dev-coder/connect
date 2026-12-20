@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/cash_register_service.dart';
 import '../utils/formatters.dart';
+import '../widgets/offline_banner.dart';
 
 class TransferOnCloseScreen extends StatefulWidget {
   final CashRegisterData currentRegister;
@@ -21,30 +22,61 @@ class TransferOnCloseScreen extends StatefulWidget {
 class _TransferOnCloseScreenState extends State<TransferOnCloseScreen> {
   final _cashService = CashRegisterService();
   bool _isProcessing = false;
+  late double _liveExpectedBalance;
 
-  bool get _isStrictMatch {
+  @override
+  void initState() {
+    super.initState();
+    _liveExpectedBalance = widget.currentRegister.expectedBalance;
+    _refreshLiveBalance();
+  }
+
+  Future<void> _refreshLiveBalance() async {
+    try {
+      final live = await _cashService.getLiveRegisterBalance(
+        widget.currentRegister.id,
+      );
+      if (mounted) {
+        setState(() => _liveExpectedBalance = live);
+      }
+    } catch (_) {}
+  }
+
+  bool _matchesBalance(double expected) {
     final countedCents = (widget.actualBalance * 100).round();
-    final expectedCents = (widget.currentRegister.expectedBalance * 100).round();
+    final expectedCents = (expected * 100).round();
     return countedCents == expectedCents;
   }
 
-  Future<void> _processFinalClosure() async {
-    if (!_isStrictMatch) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Écart détecté : le montant compté (${formatCurrency(widget.actualBalance)}) '
-            'doit être strictement égal au solde attendu (${formatCurrency(widget.currentRegister.expectedBalance)}).',
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
+  bool get _isStrictMatch => _matchesBalance(_liveExpectedBalance);
 
+  Future<void> _processFinalClosure() async {
     setState(() => _isProcessing = true);
 
     try {
+      final live = await _cashService.getLiveRegisterBalance(
+        widget.currentRegister.id,
+      );
+      if (mounted) {
+        setState(() => _liveExpectedBalance = live);
+      }
+
+      if (!_matchesBalance(live)) {
+        if (mounted) {
+          setState(() => _isProcessing = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Écart détecté : le montant compté (${formatCurrency(widget.actualBalance)}) '
+                'doit être strictement égal au solde attendu en direct (${formatCurrency(live)}).',
+              ),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
       await _cashService.closeDriverRegisterStrict(
         registerId: widget.currentRegister.id,
         countedAmount: widget.actualBalance,
@@ -82,22 +114,26 @@ class _TransferOnCloseScreenState extends State<TransferOnCloseScreen> {
         title: const Text('Clôture & Remise Immédiate'),
         automaticallyImplyLeading: true,
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildSummaryCard(),
-            const SizedBox(height: 24),
-            const Text(
-              'Clôture Stricte & Transfert Automatique',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-            ),
+      body: Column(
+        children: [
+          OfflineBanner(isAdmin: false, onReconnect: _refreshLiveBalance),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildSummaryCard(),
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Clôture Stricte & Transfert Automatique',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
             const SizedBox(height: 8),
             Text(
               _isStrictMatch
                   ? 'Le montant compté correspond exactement au solde système. Votre caisse sera immédiatement clôturée et le solde transféré vers la Caisse Admin permanente.'
-                  : 'Écart détecté (${formatCurrency(widget.actualBalance - widget.currentRegister.expectedBalance)}). Veuillez recompter ou enregistrer les opérations manquantes.',
+                  : 'Écart détecté (${formatCurrency(widget.actualBalance - _liveExpectedBalance)}). Veuillez recompter ou enregistrer les opérations manquantes.',
               style: TextStyle(color: _isStrictMatch ? Colors.grey[700] : Colors.red),
             ),
             const SizedBox(height: 32),
@@ -117,6 +153,9 @@ class _TransferOnCloseScreenState extends State<TransferOnCloseScreen> {
           ],
         ),
       ),
+    ),
+  ],
+),
     );
   }
 
@@ -139,7 +178,7 @@ class _TransferOnCloseScreenState extends State<TransferOnCloseScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Solde attendu : ${formatCurrency(widget.currentRegister.expectedBalance)}',
+              'Solde attendu (en direct) : ${formatCurrency(_liveExpectedBalance)}',
               style: TextStyle(color: Colors.grey[700], fontWeight: FontWeight.w500),
             ),
           ],

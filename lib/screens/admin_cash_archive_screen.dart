@@ -255,10 +255,7 @@ class _AdminCashArchiveScreenState extends State<AdminCashArchiveScreen>
 
     double liveExpected = reg.expectedBalance;
     try {
-      final fetched = await _cashService.getLiveRegisterBalance(reg.id);
-      if (fetched != null) {
-        liveExpected = fetched;
-      }
+      liveExpected = await _cashService.getLiveRegisterBalance(reg.id);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

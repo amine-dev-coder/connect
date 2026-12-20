@@ -2,7 +2,9 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/enums.dart';
 import '../models/profile.dart';
+import '../utils/constants.dart';
 import 'connectivity_service.dart';
+import 'database_service.dart';
 import 'persistent_cache_service.dart';
 
 String cleanDebtPartyName(String? raw) {
@@ -181,8 +183,9 @@ class DebtPartyItem {
     required this.openInvoices,
   });
 
-  double get unallocatedBalance =>
-      double.parse((totalDebt - reconciledOpenInvoicesTotal).toStringAsFixed(2));
+  double get unallocatedBalance => double.parse(
+    (totalDebt - reconciledOpenInvoicesTotal).toStringAsFixed(2),
+  );
 
   bool get hasUnallocatedBalance => unallocatedBalance.abs() >= 0.01;
 
@@ -425,6 +428,37 @@ class DebtService {
   String _partyDetailCacheKey(String partyType, String partyId) =>
       'party_debt_detail_${partyType}_$partyId';
 
+  Future<void> _invalidatePaymentCaches({
+    required String partyType,
+    required String partyId,
+    required double? newDebt,
+    String? actorId,
+  }) async {
+    try {
+      await _persistentCache.clearCache(_workspaceCacheKey(partyType));
+      await _persistentCache.clearCache(
+        _partyDetailCacheKey(partyType, partyId),
+      );
+      await _persistentCache.clearCache('admin_register_snapshot');
+      await _persistentCache.clearCache('system_open_registers');
+      if (actorId != null && actorId.isNotEmpty) {
+        await _persistentCache.clearCache('driver_dashboard_workspace_$actorId');
+        await _persistentCache.clearCache('driver_kpi_progress_$actorId');
+      }
+      if (newDebt != null && partyId.isNotEmpty) {
+        final db = await DatabaseService().database;
+        await db.update(
+          DbConstants.profiles,
+          {'total_debt': newDebt},
+          where: 'id = ?',
+          whereArgs: [partyId],
+        );
+      }
+    } catch (e) {
+      debugPrint('DebtService cache invalidation warning: $e');
+    }
+  }
+
   Future<DebtsWorkspaceResult?> getCachedWorkspace(String partyType) async {
     try {
       final cached = await _persistentCache.getCache(
@@ -513,10 +547,7 @@ class DebtService {
   }) async {
     final response = await _supabase.rpc(
       'get_party_debt_details',
-      params: {
-        'p_party_id': partyId,
-        'p_party_type': partyType,
-      },
+      params: {'p_party_id': partyId, 'p_party_type': partyType},
     );
 
     if (response is! Map) {
@@ -524,7 +555,10 @@ class DebtService {
     }
 
     final map = Map<String, dynamic>.from(response);
-    await _persistentCache.setCache(_partyDetailCacheKey(partyType, partyId), map);
+    await _persistentCache.setCache(
+      _partyDetailCacheKey(partyType, partyId),
+      map,
+    );
     return PartyDebtDetailsResult.fromJson(map);
   }
 
@@ -565,10 +599,13 @@ class DebtService {
     String? notes,
     required String driverId,
     String? registerId,
+    String? clientRequestId,
   }) async {
     final isConnected = await _connectivity.isConnected();
     if (!isConnected) {
-      throw Exception('Connexion Internet requise pour enregistrer un paiement.');
+      throw Exception(
+        'Connexion Internet requise pour enregistrer un paiement.',
+      );
     }
 
     final actorId = _supabase.auth.currentUser?.id ?? driverId;
@@ -587,6 +624,8 @@ class DebtService {
         'p_driver_id': actorId,
         if (registerId != null && registerId.isNotEmpty)
           'p_register_id': registerId,
+        if (clientRequestId != null && clientRequestId.isNotEmpty)
+          'p_client_request_id': clientRequestId,
       },
     );
 
@@ -601,11 +640,19 @@ class DebtService {
       );
     }
 
+    final newDebt = _toDouble(map['new_debt']);
+    await _invalidatePaymentCaches(
+      partyType: partyType,
+      partyId: partyId,
+      newDebt: newDebt,
+      actorId: actorId,
+    );
+
     return DebtPaymentResult(
       success: true,
       transactionId: map['transaction_id']?.toString() ?? '',
       oldDebt: _toDouble(map['old_debt']),
-      newDebt: _toDouble(map['new_debt']),
+      newDebt: newDebt,
       amountAllocated: _toDouble(map['amount_allocated'] ?? paymentAmount),
       registerId: map['register_id']?.toString() ?? registerId,
       message: map['message']?.toString(),
@@ -621,22 +668,19 @@ class DebtService {
     String? notes,
     required String driverId,
     String? registerId,
+    String? clientRequestId,
   }) async {
-    try {
-      final res = await recordPaymentDetailed(
-        partyId: partyId,
-        partyType: partyType,
-        paymentAmount: paymentAmount,
-        paymentMethod: paymentMethod,
-        notes: notes,
-        driverId: driverId,
-        registerId: registerId,
-      );
-      return res.success;
-    } catch (e) {
-      debugPrint('Error recording payment: $e');
-      return false;
-    }
+    final res = await recordPaymentDetailed(
+      partyId: partyId,
+      partyType: partyType,
+      paymentAmount: paymentAmount,
+      paymentMethod: paymentMethod,
+      notes: notes,
+      driverId: driverId,
+      registerId: registerId,
+      clientRequestId: clientRequestId,
+    );
+    return res.success;
   }
 
   /// Targeted invoice-specific exclusive payment (customer or supplier).
@@ -651,9 +695,7 @@ class DebtService {
   }) async {
     final isConnected = await _connectivity.isConnected();
     if (!isConnected) {
-      throw Exception(
-        'Connexion Internet requise pour un paiement exclusif.',
-      );
+      throw Exception('Connexion Internet requise pour un paiement exclusif.');
     }
 
     final actorId = _supabase.auth.currentUser?.id ?? userId;
@@ -689,11 +731,26 @@ class DebtService {
       );
     }
 
+    final newDebt = _toDouble(map['new_debt']);
+    final resolvedPartyId = map['party_id']?.toString() ?? '';
+    if (resolvedPartyId.isNotEmpty) {
+      await _invalidatePaymentCaches(
+        partyType: partyType,
+        partyId: resolvedPartyId,
+        newDebt: newDebt,
+        actorId: actorId,
+      );
+    } else {
+      await _persistentCache.clearCache(_workspaceCacheKey(partyType));
+      await _persistentCache.clearCache('driver_dashboard_workspace_$actorId');
+      await _persistentCache.clearCache('driver_kpi_progress_$actorId');
+    }
+
     return DebtPaymentResult(
       success: true,
       transactionId: map['transaction_id']?.toString() ?? '',
       oldDebt: _toDouble(map['old_debt']),
-      newDebt: _toDouble(map['new_debt']),
+      newDebt: newDebt,
       amountAllocated: amount,
       registerId: registerId,
       message: map['message']?.toString(),

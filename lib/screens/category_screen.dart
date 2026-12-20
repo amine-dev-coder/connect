@@ -8,6 +8,7 @@ import 'product_list_screen.dart';
 import '../widgets/branded_app_bar.dart';
 import '../services/connectivity_service.dart';
 import '../services/persistent_cache_service.dart';
+import '../services/product_service.dart';
 import '../widgets/cart_total_bar.dart';
 import '../models/product.dart';
 import '../widgets/product_item.dart';
@@ -262,7 +263,8 @@ class _CategoryScreenState extends State<CategoryScreen> {
       try {
         final response = await _supabase
             .from('products')
-            .select()
+            .select(ProductService.publicColumns)
+            .eq('is_active', true)
             .or(
               'name.ilike.%$query%,brand.ilike.%$query%,reference.ilike.%$query%',
             )

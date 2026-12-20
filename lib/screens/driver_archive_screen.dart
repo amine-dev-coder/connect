@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:open_filex/open_filex.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/branded_app_bar.dart';
+import '../widgets/offline_banner.dart';
 import '../utils/formatters.dart';
 import '../services/receipt_service.dart';
 import '../services/database_service.dart';
@@ -20,39 +22,90 @@ class DriverArchiveScreen extends StatefulWidget {
 }
 
 class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
+  static const int _pageSize = 30;
+  static const String _txArchiveColumns =
+      'id, category, party_id, party_type, party_name, party_phone, driver_id, created_by, total_amount, amount_paid, discount, debt_before, debt_after, payment_method, source, parent_transaction_id, notes, is_cancelled, created_at';
+  static const String _txItemColumns =
+      'id, transaction_id, product_id, product_name, product_brand, product_reference, quantity, unit_price, discount_percent, total_price';
+
+  final List<Map<String, dynamic>> _loadedTransactions = [];
   Map<String, List<Map<String, dynamic>>> _groupedTransactions = {};
   bool _isLoading = true;
+  bool _isLoadingMore = false;
+  bool _hasMore = true;
+  int _currentPage = 0;
+  int _fetchToken = 0;
   String _selectedCategory = 'all';
   String _searchQuery = '';
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
 
   @override
   void initState() {
     super.initState();
-    _fetchArchive();
+    _fetchArchive(reset: true);
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  Future<void> _fetchArchive() async {
+  Future<void> _fetchArchive({bool reset = true}) async {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
+    final token = ++_fetchToken;
+
+    if (reset) {
+      if (mounted) {
+        setState(() {
+          _currentPage = 0;
+          _hasMore = true;
+          _isLoading = true;
+          _isLoadingMore = false;
+        });
+      }
+    } else {
+      if (_isLoadingMore || !_hasMore) return;
+      if (mounted) setState(() => _isLoadingMore = true);
+    }
+
+    final int targetPage = reset ? 0 : _currentPage + 1;
+    final int rangeFrom = targetPage * _pageSize;
+    final int rangeTo = rangeFrom + _pageSize - 1;
 
     try {
-      List<Map<String, dynamic>> rawData = [];
+      final List<Map<String, dynamic>> pageData = [];
       final profileService = ProfileService();
       final supplierService = import_supplier_service.SupplierService();
+      final Map<String, String> partyNameCache = {};
+      bool remoteHasMoreTx = false;
+      bool remoteHasMorePo = false;
+
+      Future<String> resolvePartyName(String partyId, {bool isSupplier = false}) async {
+        if (partyId.isEmpty) return 'Tiers inconnu';
+        final cached = partyNameCache[partyId];
+        if (cached != null) return cached;
+        String resolved = 'Tiers inconnu';
+        if (isSupplier) {
+          final supplier = await supplierService.getSupplierById(partyId);
+          if (supplier != null) resolved = supplier.name;
+        } else {
+          final profile = await profileService.getProfileOffline(partyId);
+          if (profile != null) resolved = profile.name;
+        }
+        partyNameCache[partyId] = resolved;
+        return resolved;
+      }
 
       // 1. Fetch Online & Offline Transactions (Only if not viewing strictly drafts)
       if (_selectedCategory != 'devis' && _selectedCategory != 'bon_commande') {
         try {
           var query = Supabase.instance.client
               .from('transactions_with_parties')
-              .select('*')
+              .select(_txArchiveColumns)
               .or('created_by.eq.${user.id},driver_id.eq.${user.id}');
 
           if (_selectedCategory != 'all') {
@@ -65,49 +118,55 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
 
           final dynamic response = await query
               .order('created_at', ascending: false)
-              .limit(200)
+              .range(rangeFrom, rangeTo)
               .timeout(const Duration(seconds: 5));
 
-          rawData.addAll(List<Map<String, dynamic>>.from(response as List));
+          final fetchedTx = List<Map<String, dynamic>>.from(response as List);
+          remoteHasMoreTx = fetchedTx.length >= _pageSize;
+          for (final row in fetchedTx) {
+            final pid = row['party_id']?.toString();
+            final pname = row['party_name']?.toString();
+            if (pid != null && pid.isNotEmpty && pname != null && pname.isNotEmpty) {
+              partyNameCache[pid] = pname;
+            }
+          }
+          pageData.addAll(fetchedTx);
         } catch (e) {
           debugPrint('Remote fetch for archive failed: $e');
         }
 
-        try {
-          final db = await DatabaseService().database;
-          String whereClause =
-              '(created_by = ? OR driver_id = ?) AND is_synced = 0';
-          List<dynamic> whereArgs = [user.id, user.id];
+        if (reset) {
+          try {
+            final db = await DatabaseService().database;
+            String whereClause =
+                '(created_by = ? OR driver_id = ?) AND is_synced = 0';
+            List<dynamic> whereArgs = [user.id, user.id];
 
-          if (_selectedCategory != 'all') {
-            whereClause += ' AND category = ?';
-            whereArgs.add(_selectedCategory);
-          }
-
-          final localSales = await db.query(
-            'transactions',
-            where: whereClause,
-            whereArgs: whereArgs,
-          );
-
-          for (var row in localSales) {
-            String partyName = 'Unknown';
-            if (row['party_id'] != null) {
-              final profile = await profileService.getProfileOffline(
-                row['party_id'] as String,
-              );
-              if (profile != null) partyName = profile.name;
+            if (_selectedCategory != 'all') {
+              whereClause += ' AND category = ?';
+              whereArgs.add(_selectedCategory);
             }
-            if (_searchQuery.isNotEmpty &&
-                !partyName.toLowerCase().contains(_searchQuery.toLowerCase())) {
-              continue;
+
+            final localSales = await db.query(
+              'transactions',
+              where: whereClause,
+              whereArgs: whereArgs,
+            );
+
+            for (var row in localSales) {
+              final pid = row['party_id']?.toString() ?? '';
+              final partyName = await resolvePartyName(pid);
+              if (_searchQuery.isNotEmpty &&
+                  !partyName.toLowerCase().contains(_searchQuery.toLowerCase())) {
+                continue;
+              }
+              final txMap = Map<String, dynamic>.from(row);
+              txMap['party_name'] = partyName;
+              pageData.add(txMap);
             }
-            final txMap = Map<String, dynamic>.from(row);
-            txMap['party_name'] = partyName;
-            rawData.add(txMap);
+          } catch (e) {
+            debugPrint('Local transaction fetch failed: $e');
           }
-        } catch (e) {
-          debugPrint('Local transaction fetch failed: $e');
         }
       }
 
@@ -121,25 +180,20 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
       if (preOrderTypeFilter != '__none__') {
         try {
           final preOrders = await import_pre_order_service.PreOrderService()
-              .getPreOrders(type: preOrderTypeFilter);
-          final txMapById = {for (var tx in rawData) tx['id']: tx};
+              .getPreOrders(
+                type: preOrderTypeFilter,
+                page: targetPage + 1,
+                pageSize: _pageSize,
+              );
+          remoteHasMorePo = preOrders.length >= _pageSize;
+          final txMapById = {for (var tx in pageData) tx['id']: tx};
           final Set<String> txIdsToRemove = {};
 
           for (var po in preOrders) {
-            String partyName = 'Unknown';
-            if (po.partyId.isNotEmpty) {
-              if (po.partyType == 'supplier' || po.type == 'bon_commande') {
-                final supplier = await supplierService.getSupplierById(
-                  po.partyId,
-                );
-                if (supplier != null) partyName = supplier.name;
-              } else {
-                final profile = await profileService.getProfileOffline(
-                  po.partyId,
-                );
-                if (profile != null) partyName = profile.name;
-              }
-            }
+            final partyName = await resolvePartyName(
+              po.partyId,
+              isSupplier: po.partyType == 'supplier' || po.type == 'bon_commande',
+            );
 
             bool isConverted = po.status == 'Converti';
             bool addToRawData = false;
@@ -185,8 +239,6 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
                 linkedTx['pre_order_id'] = po.id;
                 linkedTx['party_name'] = partyName;
               } else {
-                // If we are strictly in 'devis' or 'bon_commande' tabs, we MUST NOT show converted ones
-                // So we remove the linked transaction entirely from the screen
                 txIdsToRemove.add(linkedTx['id']);
               }
             } else if (addToRawData) {
@@ -196,7 +248,7 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
                   )) {
                 continue;
               }
-              rawData.add({
+              pageData.add({
                 'id': po.id,
                 'category': po.type,
                 'party_name': partyName,
@@ -210,14 +262,29 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
             }
           }
 
-          rawData.removeWhere((tx) => txIdsToRemove.contains(tx['id']));
+          pageData.removeWhere((tx) => txIdsToRemove.contains(tx['id']));
         } catch (e) {
           debugPrint('Pre-order fetch failed: $e');
         }
       }
 
+      if (token != _fetchToken) return;
+
+      if (reset) {
+        _loadedTransactions
+          ..clear()
+          ..addAll(pageData);
+      } else {
+        final existingIds = _loadedTransactions.map((e) => e['id']).toSet();
+        for (final row in pageData) {
+          if (existingIds.add(row['id'])) {
+            _loadedTransactions.add(row);
+          }
+        }
+      }
+
       // Sort by descending date
-      rawData.sort((a, b) {
+      _loadedTransactions.sort((a, b) {
         final dateA =
             DateTime.tryParse(a['created_at']?.toString() ?? '') ??
             DateTime.fromMillisecondsSinceEpoch(0);
@@ -228,29 +295,32 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
       });
 
       final Map<String, List<Map<String, dynamic>>> grouped = {};
-      for (var tx in rawData) {
+      for (var tx in _loadedTransactions) {
         final createdAtStr = tx['created_at'] as String?;
         if (createdAtStr == null) continue;
 
         final datePart = createdAtStr.split('T')[0];
         final date = datePart.split(' ')[0];
 
-        if (!grouped.containsKey(date)) {
-          grouped[date] = [];
-        }
-        grouped[date]!.add(tx);
+        grouped.putIfAbsent(date, () => []).add(tx);
       }
 
       if (mounted) {
         setState(() {
           _groupedTransactions = grouped;
+          _currentPage = targetPage;
+          _hasMore = remoteHasMoreTx || remoteHasMorePo;
           _isLoading = false;
+          _isLoadingMore = false;
         });
       }
     } catch (e) {
       debugPrint('Error fetching archive: $e');
-      if (mounted) {
-        setState(() => _isLoading = false);
+      if (mounted && token == _fetchToken) {
+        setState(() {
+          _isLoading = false;
+          _isLoadingMore = false;
+        });
       }
     }
   }
@@ -265,7 +335,7 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
 
       final itemsResponse = await Supabase.instance.client
           .from('transaction_items')
-          .select('*')
+          .select(_txItemColumns)
           .eq('transaction_id', transaction['id']);
 
       final items = List<Map<String, dynamic>>.from(itemsResponse as List);
@@ -280,6 +350,13 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
           itemsSubtotal += (item['total_price'] as num?)?.toDouble() ?? 0.0;
         }
       }
+      final double headerTotal =
+          (transaction['total_amount'] as num?)?.toDouble() ?? 0.0;
+      final double txDiscount =
+          (transaction['discount'] as num?)?.toDouble() ?? 0.0;
+      final double effectiveSubtotal = items.isNotEmpty
+          ? itemsSubtotal
+          : ((headerTotal + txDiscount) * 100).roundToDouble() / 100;
 
       final isSupplierReceipt =
           transaction['party_type'] == 'supplier' ||
@@ -316,11 +393,11 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
           'phone': transaction['party_phone'],
         },
         items: items,
-        // Use calculated subtotal to ensure clean separation from debt/discounts
-        totalAmount: itemsSubtotal,
+        // Preserve header totals when a legacy/opening transaction has no line items
+        totalAmount: effectiveSubtotal,
         paidAmount: (transaction['amount_paid'] as num?)?.toDouble() ?? 0.0,
         previousDebt: (transaction['debt_before'] as num?)?.toDouble() ?? 0.0,
-        discount: (transaction['discount'] as num?)?.toDouble() ?? 0.0,
+        discount: txDiscount,
         paymentMethod: transaction['payment_method'],
         isCopy: true,
         isSupplierReceipt: isSupplierReceipt,
@@ -329,6 +406,7 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
         parentTransactionId: parentTxId,
         exactDebtAfter: (transaction['debt_after'] as num?)?.toDouble(),
         allocationLabel: allocationLabel,
+        createdAt: DateTime.tryParse(transaction['created_at']?.toString() ?? ''),
       );
 
       if (mounted) {
@@ -340,7 +418,9 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
         Navigator.pop(context); // Close loading dialog
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error generating receipt: $e')));
+        ).showSnackBar(
+          SnackBar(content: Text('Erreur de génération du reçu : $e')),
+        );
       }
     }
   }
@@ -380,7 +460,7 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
 
       final itemsResponse = await Supabase.instance.client
           .from('transaction_items')
-          .select('*')
+          .select(_txItemColumns)
           .eq('transaction_id', transaction['id']);
 
       final items = List<Map<String, dynamic>>.from(itemsResponse as List);
@@ -408,7 +488,9 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
         Navigator.pop(context); // Close loading dialog
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error loading items: $e')));
+        ).showSnackBar(
+          SnackBar(content: Text('Erreur de chargement des articles : $e')),
+        );
       }
     }
   }
@@ -417,7 +499,7 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
     Map<String, dynamic> transaction,
     AppLocalizations l10n,
   ) {
-    final partyName = transaction['party_name'] ?? 'Unknown';
+    final partyName = transaction['party_name'] ?? 'Tiers inconnu';
     final amount = (transaction['total_amount'] as num).toDouble();
     final source = transaction['source'] as String?;
     final category = transaction['category'] as String? ?? 'sale';
@@ -675,14 +757,15 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
         if (selected) {
           setState(() {
             _selectedCategory = value;
-            _isLoading = true;
           });
-          _fetchArchive();
+          _fetchArchive(reset: true);
         }
       },
       selectedColor: Theme.of(context).primaryColor.withValues(alpha: 0.2),
       labelStyle: TextStyle(
-        color: isSelected ? Theme.of(context).primaryColor : Colors.black87,
+        color: isSelected
+            ? Theme.of(context).primaryColor
+            : Theme.of(context).colorScheme.onSurface,
         fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
       ),
     );
@@ -699,6 +782,10 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
       ),
       body: Column(
         children: [
+          OfflineBanner(
+            isAdmin: false,
+            onReconnect: () => _fetchArchive(reset: true),
+          ),
           Padding(
             padding: const EdgeInsets.all(12.0),
             child: TextField(
@@ -712,8 +799,12 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
                 contentPadding: const EdgeInsets.symmetric(horizontal: 16),
               ),
               onChanged: (val) {
-                _searchQuery = val;
-                _fetchArchive();
+                _searchQuery = val.trim();
+                _searchDebounce?.cancel();
+                _searchDebounce = Timer(
+                  const Duration(milliseconds: 350),
+                  () => _fetchArchive(reset: true),
+                );
               },
             ),
           ),
@@ -750,8 +841,23 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
                 ? const Center(child: Text('Aucune opération trouvée'))
                 : ListView.builder(
                     padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: _groupedTransactions.keys.length,
+                    itemCount:
+                        _groupedTransactions.keys.length + (_hasMore ? 1 : 0),
                     itemBuilder: (context, index) {
+                      if (index >= _groupedTransactions.keys.length) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Center(
+                            child: _isLoadingMore
+                                ? const CircularProgressIndicator()
+                                : OutlinedButton.icon(
+                                    onPressed: () => _fetchArchive(reset: false),
+                                    icon: const Icon(Icons.expand_more),
+                                    label: const Text('Charger plus'),
+                                  ),
+                          ),
+                        );
+                      }
                       final dateKey = _groupedTransactions.keys.elementAt(
                         index,
                       );

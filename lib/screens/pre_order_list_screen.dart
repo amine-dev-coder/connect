@@ -8,6 +8,7 @@ import '../services/pre_order_service.dart';
 import '../services/profile_service.dart';
 import '../services/supplier_service.dart';
 import '../utils/formatters.dart';
+import '../widgets/offline_banner.dart';
 import 'category_screen.dart';
 import 'driver_purchase_screen.dart';
 import 'pre_order_detail_screen.dart';
@@ -278,6 +279,7 @@ class _PreOrderListScreenState extends State<PreOrderListScreen> {
       ),
       body: Column(
         children: [
+          OfflineBanner(isAdmin: false, onReconnect: _loadPreOrders),
           // Search & status filters
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),

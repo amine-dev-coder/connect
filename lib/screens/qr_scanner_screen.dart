@@ -22,6 +22,18 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
   final MobileScannerController _scannerController = MobileScannerController();
   final ProductService _productService = ProductService();
   bool _isProcessing = false;
+  bool _torchEnabled = false;
+
+  Future<void> _toggleTorch() async {
+    try {
+      await _scannerController.toggleTorch();
+      if (mounted) {
+        setState(() => _torchEnabled = !_torchEnabled);
+      }
+    } catch (e) {
+      debugPrint('Torch toggle warning: $e');
+    }
+  }
 
   @override
   void dispose() {
@@ -117,6 +129,16 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           l10n.scanQrCode,
           style: const TextStyle(color: Colors.white),
         ),
+        actions: [
+          IconButton(
+            onPressed: _toggleTorch,
+            tooltip: _torchEnabled ? 'Éteindre le flash' : 'Allumer le flash',
+            icon: Icon(
+              _torchEnabled ? Icons.flash_on : Icons.flash_off,
+              color: _torchEnabled ? Colors.amber : Colors.white,
+            ),
+          ),
+        ],
       ),
       extendBodyBehindAppBar: true,
       body: Stack(

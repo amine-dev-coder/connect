@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/cash_register_service.dart';
 import '../l10n/app_localizations.dart';
 import '../utils/formatters.dart';
+import '../widgets/offline_banner.dart';
 
 class TransferCashScreen extends StatefulWidget {
   final CashRegisterData currentRegister;
@@ -39,6 +40,7 @@ class _TransferCashScreenState extends State<TransferCashScreen> {
     setState(() => _isLoading = true);
     try {
       final registers = await _cashService.getOpenRegisters();
+      if (!mounted) return;
       setState(() {
         _targetRegisters = registers;
         _isLoading = false;
@@ -121,9 +123,13 @@ class _TransferCashScreenState extends State<TransferCashScreen> {
         foregroundColor: Colors.black,
       ),
       backgroundColor: Colors.grey[100],
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
+      body: Column(
+        children: [
+          OfflineBanner(isAdmin: false, onReconnect: _loadOpenRegisters),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
               ? Center(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -300,6 +306,9 @@ class _TransferCashScreenState extends State<TransferCashScreen> {
                     ],
                   ),
                 ),
+          ),
+        ],
+      ),
     );
   }
 

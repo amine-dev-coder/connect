@@ -17,8 +17,9 @@ class ProductService {
   final _db = DatabaseService();
   final _uuid = const Uuid();
 
-  static const String _publicColumns =
+  static const String publicColumns =
       'id, name, pieces_per_carton, price_per_unit, price_per_carton, category_id, image_url, reference, brand, barcode, stock_actuel, stock_minimum, is_active, created_at, updated_at';
+  static const String _publicColumns = publicColumns;
 
   Future<List<Product>> getProducts({
     int? limit,

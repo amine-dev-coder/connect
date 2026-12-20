@@ -4,7 +4,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/product.dart';
 import '../services/order_service.dart';
 import '../utils/formatters.dart';
+import '../services/product_service.dart';
 import '../l10n/app_localizations.dart';
+import '../widgets/offline_banner.dart';
 
 class OrderModificationScreen extends StatefulWidget {
   final Map<String, dynamic> order;
@@ -24,20 +26,29 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
   List<Product> _filteredProducts = [];
   final TextEditingController _searchController = TextEditingController();
 
+  bool get _isFinalizedOrder {
+    final s = widget.order['status']?.toString().toLowerCase() ?? 'pending';
+    return s == 'delivered' || s == 'cancelled';
+  }
+
   @override
   void initState() {
     super.initState();
     _items = List<Map<String, dynamic>>.from(widget.order['items'] ?? []);
-    // Safety check: ensure all existing items have unit_price
+    // Safety check: ensure all existing items have unit_price and discount_percent
     for (var item in _items) {
       if (item['unit_price'] == null &&
           item['quantity'] != null &&
           item['total_price'] != null) {
         final qty = (item['quantity'] as num).toDouble();
-        if (qty > 0) {
-          item['unit_price'] = (item['total_price'] as num).toDouble() / qty;
+        final disc = (item['discount_percent'] as num?)?.toDouble() ?? 0.0;
+        final factor = 1.0 - (disc.clamp(0.0, 100.0) / 100.0);
+        if (qty > 0 && factor > 0) {
+          item['unit_price'] =
+              ((item['total_price'] as num).toDouble() / qty) / factor;
         }
       }
+      item['discount_percent'] ??= 0.0;
     }
     _fetchProducts();
   }
@@ -50,7 +61,10 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
 
   Future<void> _fetchProducts() async {
     try {
-      final response = await Supabase.instance.client.from('products').select();
+      final response = await Supabase.instance.client
+          .from('products')
+          .select(ProductService.publicColumns)
+          .eq('is_active', true);
       setState(() {
         _allProducts = (response as List)
             .map((json) => Product.fromJson(json))
@@ -78,19 +92,20 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
   }
 
   void _updateQuantity(int index, int newQuantity) {
-    // We allow 0 or empty during editing, so we don't remove the item here.
-    // Removal is now explicit via the trash icon.
+    if (_isFinalizedOrder) return;
+    final cleanQty = newQuantity < 1 ? 1 : newQuantity;
     final item = _items[index];
     final productName = item['product_name'];
+    final existingQty = (item['quantity'] as num?)?.toDouble() ?? 1.0;
+    final existingTotal = (item['total_price'] as num?)?.toDouble() ?? 0.0;
+    final fallbackUnit = existingQty > 0 ? existingTotal / existingQty : 0.0;
     final product = _allProducts.firstWhere(
       (p) => p.name == productName,
       orElse: () => Product(
         id: '',
         name: productName,
         piecesPerCarton: 0,
-        pricePerUnit:
-            (item['total_price'] /
-            (item['quantity'] == 0 ? 1 : item['quantity'])),
+        pricePerUnit: fallbackUnit,
         pricePerCarton: 0,
         categoryId: 0,
         reference: item['reference'],
@@ -99,24 +114,32 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
     );
 
     double unitPrice = product.pricePerUnit;
-    if (product.piecesPerCarton > 0 && newQuantity >= product.piecesPerCarton) {
+    if (product.piecesPerCarton > 0 && cleanQty >= product.piecesPerCarton) {
       unitPrice = product.pricePerCarton; // Wholesale price
     }
+    final discPct = ((item['discount_percent'] as num?)?.toDouble() ?? 0.0)
+        .clamp(0.0, 100.0);
+    final total =
+        ((unitPrice * cleanQty * (1.0 - discPct / 100.0)) * 100).roundToDouble() /
+            100.0;
 
     setState(() {
-      _items[index]['quantity'] = newQuantity;
-      _items[index]['unit_price'] = unitPrice; // Explicitly store unit_price
-      _items[index]['total_price'] = unitPrice * newQuantity;
+      _items[index]['quantity'] = cleanQty;
+      _items[index]['unit_price'] = unitPrice;
+      _items[index]['discount_percent'] = discPct;
+      _items[index]['total_price'] = total;
     });
   }
 
   void _removeItem(int index) {
+    if (_isFinalizedOrder) return;
     setState(() {
       _items.removeAt(index);
     });
   }
 
-  void _addProduct(Product product) {
+  void _addProduct(Product product, {bool popSheet = true}) {
+    if (_isFinalizedOrder) return;
     final existingIndex = _items.indexWhere(
       (item) => item['product_name'] == product.name,
     );
@@ -129,18 +152,44 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
           'product_id': product.id,
           'product_name': product.name,
           'quantity': 1,
-          'unit_price': product.pricePerUnit, // Explicitly include unit_price
+          'unit_price': product.pricePerUnit,
+          'discount_percent': 0.0,
           'total_price': product.pricePerUnit,
           'reference': product.reference,
           'brand': product.brand,
         });
       });
     }
-    Navigator.pop(context);
-    _searchController.clear();
+    if (popSheet) {
+      Navigator.pop(context);
+      _searchController.clear();
+    }
   }
 
   Future<void> _saveChanges() async {
+    if (_isFinalizedOrder) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Modification impossible : commande déjà livrée ou annulée.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    if (_items.isEmpty ||
+        _items.any((it) => ((it['quantity'] as num?)?.toInt() ?? 0) < 1)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Chaque article doit avoir une quantité supérieure ou égale à 1.',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
     setState(() => _isLoading = true);
     try {
       await _orderService.updateOrderItems(
@@ -158,7 +207,7 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
+        ).showSnackBar(SnackBar(content: Text('Erreur : $e')));
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -172,16 +221,40 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (context) => StatefulBuilder(
-        builder: (context, setModalState) => DraggableScrollableSheet(
-          initialChildSize: 0.7,
-          maxChildSize: 0.9,
-          minChildSize: 0.4,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setModalState) => DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          maxChildSize: 0.92,
+          minChildSize: 0.45,
           expand: false,
-          builder: (context, scrollController) => Column(
+          builder: (_, scrollController) => Column(
             children: [
               Padding(
-                padding: const EdgeInsets.all(16.0),
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Ajouter des articles',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () {
+                        _searchController.clear();
+                        Navigator.pop(sheetCtx);
+                      },
+                      icon: const Icon(Icons.check),
+                      label: Text('Terminer (${_items.length})'),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: TextField(
                   controller: _searchController,
                   decoration: InputDecoration(
@@ -204,11 +277,27 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
                   itemCount: _filteredProducts.length,
                   itemBuilder: (context, index) {
                     final product = _filteredProducts[index];
+                    final existing = _items.cast<Map<String, dynamic>?>().firstWhere(
+                          (it) => it?['product_name'] == product.name,
+                          orElse: () => null,
+                        );
+                    final qtyInOrder =
+                        (existing?['quantity'] as num?)?.toInt() ?? 0;
                     return ListTile(
                       title: Text(product.name),
                       subtitle: Text(formatCurrency(product.pricePerUnit)),
-                      trailing: const Icon(Icons.add_circle_outline),
-                      onTap: () => _addProduct(product),
+                      trailing: qtyInOrder > 0
+                          ? Chip(
+                              label: Text('×$qtyInOrder'),
+                              backgroundColor: Theme.of(context)
+                                  .colorScheme
+                                  .primaryContainer,
+                            )
+                          : const Icon(Icons.add_circle_outline),
+                      onTap: () {
+                        _addProduct(product, popSheet: false);
+                        setModalState(() {});
+                      },
                     );
                   },
                 ),
@@ -235,12 +324,26 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
                 child: CircularProgressIndicator(color: Colors.white),
               ),
             )
-          else
+          else if (!_isFinalizedOrder)
             IconButton(icon: const Icon(Icons.check), onPressed: _saveChanges),
         ],
       ),
       body: Column(
         children: [
+          const OfflineBanner(isAdmin: false),
+          if (_isFinalizedOrder)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              color: Colors.red.shade50,
+              child: Text(
+                'Commande finalisée (${widget.order['status']}) : modification interdite.',
+                style: TextStyle(
+                  color: Colors.red.shade800,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
           Expanded(
             child: _items.isEmpty
                 ? Center(child: Text(l10n.noProducts))
@@ -290,17 +393,18 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
                       ],
                     ),
                   ),
-                  ElevatedButton.icon(
-                    onPressed: _showAddProductSheet,
-                    icon: const Icon(Icons.add),
-                    label: Text(l10n.addItem),
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 12,
+                  if (!_isFinalizedOrder)
+                    ElevatedButton.icon(
+                      onPressed: _showAddProductSheet,
+                      icon: const Icon(Icons.add),
+                      label: Text(l10n.addItem),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -412,8 +516,8 @@ class _OrderItemRowState extends State<OrderItemRow> {
               children: [
                 IconButton(
                   onPressed: () {
-                    final current = int.tryParse(_controller.text) ?? 0;
-                    if (current > 0) widget.onQuantityChanged(current - 1);
+                    final current = int.tryParse(_controller.text) ?? 1;
+                    if (current > 1) widget.onQuantityChanged(current - 1);
                   },
                   icon: const Icon(
                     Icons.remove_circle_outline,
@@ -439,8 +543,10 @@ class _OrderItemRowState extends State<OrderItemRow> {
                       fillColor: Colors.blue.withValues(alpha: 0.05),
                     ),
                     onChanged: (val) {
-                      final qty = int.tryParse(val) ?? 0;
-                      widget.onQuantityChanged(qty);
+                      final parsed = int.tryParse(val);
+                      if (parsed != null && parsed >= 1) {
+                        widget.onQuantityChanged(parsed);
+                      }
                     },
                   ),
                 ),

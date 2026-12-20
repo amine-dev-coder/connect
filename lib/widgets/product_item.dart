@@ -166,12 +166,25 @@ class _ProductItemState extends State<ProductItem> {
     final int currentQty =
         inCart ? cart.items[widget.product.id]!.quantity : 0;
 
-    if (inCart && _quantityController.text != currentQty.toString()) {
-      _quantityController.text = currentQty.toString();
-    } else if (!inCart &&
-        _quantityController.text.isNotEmpty &&
-        _quantityController.text != '0') {
-      _quantityController.clear();
+    final expectedText = inCart ? currentQty.toString() : '';
+    if (_quantityController.text != expectedText &&
+        (inCart || _quantityController.text != '0')) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final latestCart = Provider.of<CartProvider>(context, listen: false);
+        final latestQty = latestCart.items[widget.product.id]?.quantity ?? 0;
+        final targetText = latestQty > 0 ? latestQty.toString() : '';
+        if (_quantityController.text != targetText) {
+          if (targetText.isEmpty) {
+            _quantityController.clear();
+          } else {
+            _quantityController.value = TextEditingValue(
+              text: targetText,
+              selection: TextSelection.collapsed(offset: targetText.length),
+            );
+          }
+        }
+      });
     }
 
     final bool isStaff = StockStatusBadge.isStaffUser();

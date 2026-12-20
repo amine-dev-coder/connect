@@ -6,17 +6,17 @@ import '../widgets/branded_app_bar.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/offline_banner.dart';
 import 'category_screen.dart';
-import 'debtors_list_screen.dart';
+import 'customer_debts/customer_debts_list_screen.dart';
 import 'driver_purchase_screen.dart';
 import 'pre_order_list_screen.dart';
 import '../models/profile.dart';
 import '../services/profile_service.dart';
 import '../services/order_service.dart';
 import '../services/cash_register_service.dart';
+import '../services/debt_service.dart';
 import 'package:provider/provider.dart';
 import '../providers/locale_provider.dart';
-import '../widgets/pay_debt_dialog.dart';
-import '../widgets/pay_supplier_dialog.dart';
+import '../widgets/record_payment_dialog.dart';
 import '../services/notification_service.dart';
 
 class DriverHomeScreen extends StatefulWidget {
@@ -31,10 +31,8 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   final _profileService = ProfileService();
   final _orderService = OrderService();
   int _pendingOrdersCount = 0;
-  final Set<String> _knownPendingOrderIds = {};
-  bool _initialOrdersStreamHandled = false;
   final _cashService = CashRegisterService();
-  StreamSubscription? _ordersSubscription;
+  RealtimeChannel? _ordersChannel;
   StreamSubscription? _notificationSubscription;
 
   @override
@@ -49,7 +47,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
 
   @override
   void dispose() {
-    _ordersSubscription?.cancel();
+    _ordersChannel?.unsubscribe();
     _notificationSubscription?.cancel();
     super.dispose();
   }
@@ -58,57 +56,39 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
 
-    _ordersSubscription = _orderService.getSellerOrdersStream(user.id).listen((
-      rows,
-    ) {
-      final relevantPendingIds = rows
-          .where((r) {
-            final status = r['status']?.toString();
-            final drv = r['driver_id']?.toString();
-            return status == 'pending' && (drv == null || drv == user.id);
-          })
-          .map((r) => r['id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet();
-
-      final newIds = _initialOrdersStreamHandled
-          ? relevantPendingIds.difference(_knownPendingOrderIds)
-          : const <String>{};
-
-      _knownPendingOrderIds
-        ..clear()
-        ..addAll(relevantPendingIds);
-      _initialOrdersStreamHandled = true;
-
-      _fetchPendingCount();
-
-      if (newIds.isNotEmpty && mounted) {
-        final l10n = AppLocalizations.of(context)!;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            backgroundColor: const Color(0xFFD97706),
-            behavior: SnackBarBehavior.floating,
-            duration: const Duration(seconds: 5),
-            content: Text(
-              l10n.pendingOrdersMessage(relevantPendingIds.length),
-              style: const TextStyle(fontWeight: FontWeight.w700),
+    _ordersChannel?.unsubscribe();
+    _ordersChannel = _orderService.subscribeToSellerOrders(
+      user.id,
+      onRelevantEvent: (isNewPending) {
+        _fetchPendingCount();
+        if (isNewPending && mounted) {
+          final l10n = AppLocalizations.of(context)!;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              backgroundColor: const Color(0xFFD97706),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 5),
+              content: Text(
+                l10n.pendingOrdersMessage(_pendingOrdersCount + 1),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              action: SnackBarAction(
+                label: 'Tableau de bord',
+                textColor: Colors.white,
+                onPressed: () async {
+                  if (mounted &&
+                      ModalRoute.of(context)?.settings.name !=
+                          '/driver_dashboard') {
+                    await Navigator.pushNamed(context, '/driver_dashboard');
+                    _fetchPendingCount();
+                  }
+                },
+              ),
             ),
-            action: SnackBarAction(
-              label: 'Dashboard',
-              textColor: Colors.white,
-              onPressed: () async {
-                if (mounted &&
-                    ModalRoute.of(context)?.settings.name !=
-                        '/driver_dashboard') {
-                  await Navigator.pushNamed(context, '/driver_dashboard');
-                  _fetchPendingCount();
-                }
-              },
-            ),
-          ),
-        );
-      }
-    });
+          );
+        }
+      },
+    );
   }
 
   void _initNotificationListener() {
@@ -156,8 +136,28 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     }
   }
 
-  void _showPayDebtDialog() {
-    showDialog(context: context, builder: (context) => const PayDebtDialog());
+  void _showPayDebtDialog() => _showPartyPaymentPicker('customer');
+
+  Future<void> _showPartyPaymentPicker(String partyType) async {
+    final selected = await showModalBottomSheet<DebtPartyItem>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => _PartyDebtPickerSheet(partyType: partyType),
+    );
+    if (selected == null || !mounted) return;
+    await showDialog<bool>(
+      context: context,
+      builder: (_) => RecordPaymentDialog(
+        partyId: selected.id,
+        partyName: selected.name,
+        partyPhone: selected.phone,
+        partyType: partyType,
+        totalDebt: selected.totalDebt,
+      ),
+    );
   }
 
   void _showLanguageDialog() {
@@ -165,12 +165,12 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Change Language / Changer la langue / تغيير اللغة'),
+        title: const Text('Choisir la langue'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: const Text('English'),
+              title: const Text('Anglais'),
               onTap: () {
                 localeProvider.setLocale(const Locale('en'));
                 Navigator.pop(context);
@@ -184,7 +184,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
               },
             ),
             ListTile(
-              title: const Text('العربية'),
+              title: const Text('Arabe'),
               onTap: () {
                 localeProvider.setLocale(const Locale('ar'));
                 Navigator.pop(context);
@@ -358,7 +358,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => const DebtorsListScreen(),
+                            builder: (_) => const CustomerDebtsListScreen(),
                           ),
                         );
                       },
@@ -373,12 +373,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     );
   }
 
-  void _showPaySupplierDialog() {
-    showDialog(
-      context: context,
-      builder: (context) => const PaySupplierDialog(),
-    );
-  }
+  void _showPaySupplierDialog() => _showPartyPaymentPicker('supplier');
 
   Widget _buildBigButton({
     required IconData icon,
@@ -403,6 +398,162 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
             borderRadius: BorderRadius.circular(16),
           ),
           elevation: 4,
+        ),
+      ),
+    );
+  }
+}
+
+class _PartyDebtPickerSheet extends StatefulWidget {
+  final String partyType;
+
+  const _PartyDebtPickerSheet({required this.partyType});
+
+  @override
+  State<_PartyDebtPickerSheet> createState() => _PartyDebtPickerSheetState();
+}
+
+class _PartyDebtPickerSheetState extends State<_PartyDebtPickerSheet> {
+  final _debtService = DebtService();
+  final _searchController = TextEditingController();
+  Timer? _debounce;
+  bool _isLoading = true;
+  String? _error;
+  List<DebtPartyItem> _items = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load([String? search]) async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      final res = await _debtService.getDebtsWorkspace(
+        partyType: widget.partyType,
+        filterMode: 'all',
+        search: search,
+        sortBy: 'debt_desc',
+        page: 1,
+        pageSize: 30,
+      );
+      if (mounted) {
+        setState(() {
+          _items = res.items;
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e.toString().replaceFirst('Exception: ', '');
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isCustomer = widget.partyType == 'customer';
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+        ),
+        child: SizedBox(
+          height: MediaQuery.of(context).size.height * 0.65,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                isCustomer
+                    ? 'Sélectionner un client'
+                    : 'Sélectionner un fournisseur',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _searchController,
+                decoration: InputDecoration(
+                  hintText: 'Rechercher par nom ou téléphone...',
+                  prefixIcon: const Icon(Icons.search),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                onChanged: (val) {
+                  _debounce?.cancel();
+                  _debounce = Timer(
+                    const Duration(milliseconds: 350),
+                    () => _load(val),
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              Expanded(
+                child: _isLoading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error != null
+                    ? Center(
+                        child: Text(
+                          _error!,
+                          style: const TextStyle(color: Colors.red),
+                          textAlign: TextAlign.center,
+                        ),
+                      )
+                    : _items.isEmpty
+                    ? const Center(child: Text('Aucun résultat trouvé.'))
+                    : ListView.separated(
+                        itemCount: _items.length,
+                        separatorBuilder: (_, __) => const Divider(height: 1),
+                        itemBuilder: (ctx, idx) {
+                          final item = _items[idx];
+                          return ListTile(
+                            title: Text(
+                              item.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            subtitle: item.phone != null
+                                ? Text(item.phone!)
+                                : null,
+                            trailing: Text(
+                              '${item.totalDebt.toStringAsFixed(2)} DA',
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                color: item.totalDebt > 0
+                                    ? (isCustomer
+                                          ? Colors.red.shade700
+                                          : Colors.orange.shade800)
+                                    : Colors.green.shade700,
+                              ),
+                            ),
+                            onTap: () => Navigator.pop(ctx, item),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );

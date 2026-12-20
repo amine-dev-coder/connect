@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/cash_register_service.dart';
 import '../utils/formatters.dart';
+import '../widgets/offline_banner.dart';
 
 class CashRegisterHistoryScreen extends StatefulWidget {
   final String registerId;
@@ -76,6 +77,7 @@ class _CashRegisterHistoryScreenState extends State<CashRegisterHistoryScreen> {
       ),
       body: Column(
         children: [
+          OfflineBanner(isAdmin: false, onReconnect: _loadData),
           _buildSummaryHeader(),
           Expanded(
             child: _isLoading

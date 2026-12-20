@@ -10,6 +10,7 @@ import '../models/product.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
 import 'persistent_cache_service.dart';
+import 'product_service.dart';
 
 class SupplierService {
   static final SupplierService _instance = SupplierService._internal();
@@ -367,6 +368,7 @@ class SupplierService {
         .from(DbConstants.suppliers)
         .stream(primaryKey: ['id'])
         .eq('id', id)
+        .where((data) => data.isNotEmpty)
         .map((data) => Supplier.fromJson(data.first));
   }
 
@@ -374,7 +376,11 @@ class SupplierService {
 
 
   Future<List<Product>> getAllProducts() async {
-    final response = await _supabase.from('products').select().order('name');
+    final response = await _supabase
+        .from('products')
+        .select(ProductService.publicColumns)
+        .eq('is_active', true)
+        .order('name');
     return (response as List).map((json) => Product.fromJson(json)).toList();
   }
 }

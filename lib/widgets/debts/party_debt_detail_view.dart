@@ -118,6 +118,13 @@ class _PartyDebtDetailViewState extends State<PartyDebtDetailView> {
     }
   }
 
+  List<DebtOpenRegister> get _scopedRegisters {
+    final raw = _details?.openRegisters ?? const <DebtOpenRegister>[];
+    if (_isAdmin) return raw;
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    return raw.where((r) => !r.isAdmin && r.driverId == uid).toList();
+  }
+
   Future<void> _openFifoPaymentDialog() async {
     final partyItem = _details?.party;
     final currentDebt = partyItem?.totalDebt ?? widget.party.totalDebt;
@@ -132,7 +139,7 @@ class _PartyDebtDetailViewState extends State<PartyDebtDetailView> {
         partyPhone: phone,
         partyType: widget.partyType,
         totalDebt: currentDebt,
-        openRegisters: _details?.openRegisters,
+        openRegisters: _scopedRegisters,
       ),
     );
     if (saved == true && mounted) {
@@ -154,7 +161,7 @@ class _PartyDebtDetailViewState extends State<PartyDebtDetailView> {
         partyPhone: phone,
         partyType: widget.partyType,
         totalDebt: currentDebt,
-        openRegisters: _details?.openRegisters,
+        openRegisters: _scopedRegisters,
         exclusiveInvoice: invoice,
       ),
     );

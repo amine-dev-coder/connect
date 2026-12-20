@@ -10,6 +10,48 @@ import 'package:intl/intl.dart';
 import '../l10n/app_localizations.dart';
 
 class ReceiptService {
+  static Map<String, Uint8List>? _cachedFontBytes;
+
+  static Future<Map<String, Uint8List>> _loadFontBytes() async {
+    if (_cachedFontBytes != null) return _cachedFontBytes!;
+    try {
+      final results = await Future.wait([
+        rootBundle.load('assets/fonts/arial.ttf'),
+        rootBundle.load('assets/fonts/arialbd.ttf'),
+        rootBundle.load('assets/fonts/ariali.ttf'),
+      ]);
+      _cachedFontBytes = {
+        'regular': results[0].buffer.asUint8List(),
+        'bold': results[1].buffer.asUint8List(),
+        'italic': results[2].buffer.asUint8List(),
+      };
+      return _cachedFontBytes!;
+    } catch (e) {
+      debugPrint('RECEIPT WARNING: Could not load bundled Arial TTF fonts: $e');
+      return const {};
+    }
+  }
+
+  static pw.ThemeData? _buildTheme(Map<String, Uint8List>? fonts) {
+    if (fonts == null ||
+        fonts['regular'] == null ||
+        fonts['bold'] == null ||
+        fonts['italic'] == null) {
+      return null;
+    }
+    return pw.ThemeData.withFont(
+      base: pw.Font.ttf(ByteData.sublistView(fonts['regular']!)),
+      bold: pw.Font.ttf(ByteData.sublistView(fonts['bold']!)),
+      italic: pw.Font.ttf(ByteData.sublistView(fonts['italic']!)),
+    );
+  }
+
+  static pw.TextDirection _textDir(String text) {
+    return RegExp(r'[\u0600-\u06FF]').hasMatch(text)
+        ? pw.TextDirection.rtl
+        : pw.TextDirection.ltr;
+  }
+
   static Future<File> generateReceipt({
     required String orderId,
     required Map<String, dynamic> profile,
@@ -29,6 +71,7 @@ class ReceiptService {
     String? preOrderType,
     DateTime? validUntil,
     String? allocationLabel,
+    DateTime? createdAt,
   }) async {
     String logoSvg = '';
     try {
@@ -36,6 +79,7 @@ class ReceiptService {
     } catch (e) {
       debugPrint('RECEIPT ERROR: Could not load logo SVG: $e');
     }
+    final fontBytes = await _loadFontBytes();
 
     final params = {
       'orderId': orderId,
@@ -55,8 +99,10 @@ class ReceiptService {
       'isPreOrder': isPreOrder,
       'preOrderType': preOrderType,
       'validUntilIso': validUntil?.toUtc().toIso8601String(),
+      'createdAtIso': createdAt?.toUtc().toIso8601String(),
       'allocationLabel': allocationLabel,
       'logoSvg': logoSvg,
+      'fonts': fontBytes,
     };
 
     final bytes = await compute(_generatePdfBytes, params);
@@ -93,8 +139,21 @@ class ReceiptService {
     final String? preOrderType = params['preOrderType'];
     final String? validUntilIso = params['validUntilIso'] as String?;
     final DateTime? validUntil = validUntilIso != null ? DateTime.tryParse(validUntilIso) : null;
+    final String? createdAtIso = params['createdAtIso'] as String?;
+    final DateTime effectiveAlgiersTime =
+        ((createdAtIso != null ? DateTime.tryParse(createdAtIso) : null) ??
+                DateTime.now())
+            .toUtc()
+            .add(const Duration(hours: 1));
     final String? allocationLabel = params['allocationLabel'] as String?;
     final String logoSvg = params['logoSvg'];
+    final rawFonts = params['fonts'];
+    final Map<String, Uint8List>? fontBytes = rawFonts is Map
+        ? rawFonts.map(
+            (k, v) => MapEntry(k.toString(), v as Uint8List),
+          )
+        : null;
+    final pdfTheme = _buildTheme(fontBytes);
 
     String formattedRef;
     if (orderId.startsWith('#')) {
@@ -121,7 +180,7 @@ class ReceiptService {
     // FORCE FRENCH LOCALE FOR RECEIPTS
     final l10n = await AppLocalizations.delegate.load(const Locale('fr'));
 
-    final pdf = pw.Document();
+    final pdf = pw.Document(theme: pdfTheme);
     final currencyFormat = NumberFormat.currency(
       symbol: 'DA',
       decimalDigits: 2,
@@ -211,7 +270,7 @@ class ReceiptService {
                                 style: const pw.TextStyle(fontSize: 22, color: PdfColors.grey700),
                               ),
                             pw.Text(
-                              'Date: ${dateFormat.format(DateTime.now())}',
+                              'Date: ${dateFormat.format(effectiveAlgiersTime)}',
                               style: pw.TextStyle(
                                 fontSize: 35,
                                 fontWeight: pw.FontWeight.bold,
@@ -268,17 +327,23 @@ class ReceiptService {
                               ),
                             ),
                             pw.SizedBox(height: 10),
-                            pw.Text(
-                              _sanitize(
-                                profile['name'] ??
-                                    (isSupplierReceipt
-                                        ? l10n.supplier
-                                        : l10n.client),
-                              ),
-                              style: pw.TextStyle(
-                                fontWeight: pw.FontWeight.bold,
-                                fontSize: 40,
-                              ),
+                            pw.Builder(
+                              builder: (_) {
+                                final nameText = _sanitize(
+                                  profile['name'] ??
+                                      (isSupplierReceipt
+                                          ? l10n.supplier
+                                          : l10n.client),
+                                );
+                                return pw.Text(
+                                  nameText,
+                                  textDirection: _textDir(nameText),
+                                  style: pw.TextStyle(
+                                    fontWeight: pw.FontWeight.bold,
+                                    fontSize: 40,
+                                  ),
+                                );
+                              },
                             ),
                             if (profile['phone'] != null &&
                                 profile['phone'].toString().isNotEmpty &&
@@ -292,9 +357,15 @@ class ReceiptService {
                                 profile['address'].toString().isNotEmpty &&
                                 profile['address'].toString().toLowerCase() !=
                                     'null')
-                              pw.Text(
-                                '${l10n.addressLabel} ${_sanitize(profile['address'])}',
-                                style: const pw.TextStyle(fontSize: 25),
+                              pw.Builder(
+                                builder: (_) {
+                                  final addrText = _sanitize(profile['address']);
+                                  return pw.Text(
+                                    '${l10n.addressLabel} $addrText',
+                                    textDirection: _textDir(addrText),
+                                    style: const pw.TextStyle(fontSize: 25),
+                                  );
+                                },
                               ),
                           ],
                         ),
@@ -332,24 +403,39 @@ class ReceiptService {
                         crossAxisAlignment: pw.CrossAxisAlignment.start,
                         children: [
                           // Article Name & Brand
-                          pw.Text(
-                            _sanitize(
-                                "${item['product_name']}${item['brand'] != null && item['brand'].toString().isNotEmpty ? ' ${item['brand']}' : ''}"),
-                            style: pw.TextStyle(
-                              fontSize: 35,
-                              fontWeight: pw.FontWeight.bold,
-                            ),
+                          pw.Builder(
+                            builder: (_) {
+                              final itemLabel = _sanitize(
+                                "${item['product_name']}${item['brand'] != null && item['brand'].toString().isNotEmpty ? ' ${item['brand']}' : ''}",
+                              );
+                              return pw.Text(
+                                itemLabel,
+                                textDirection: _textDir(itemLabel),
+                                style: pw.TextStyle(
+                                  fontSize: 35,
+                                  fontWeight: pw.FontWeight.bold,
+                                ),
+                              );
+                            },
                           ),
                           if (item['reference'] != null &&
                               item['reference'].toString().isNotEmpty)
-                            pw.Text(
-                              _sanitize(item['reference'].toString()),
-                              style: pw.TextStyle(
-                                fontSize: 28,
-                                fontWeight: pw.FontWeight.bold,
-                                color: PdfColors.grey800,
-                                fontStyle: pw.FontStyle.italic,
-                              ),
+                            pw.Builder(
+                              builder: (_) {
+                                final refText = _sanitize(
+                                  item['reference'].toString(),
+                                );
+                                return pw.Text(
+                                  refText,
+                                  textDirection: _textDir(refText),
+                                  style: pw.TextStyle(
+                                    fontSize: 28,
+                                    fontWeight: pw.FontWeight.bold,
+                                    color: PdfColors.grey800,
+                                    fontStyle: pw.FontStyle.italic,
+                                  ),
+                                );
+                              },
                             ),
                           pw.SizedBox(height: 5),
                           // Qty x Price     Total
@@ -589,7 +675,8 @@ class ReceiptService {
     required Map<String, dynamic> profile,
   }) async {
     final l10n = await AppLocalizations.delegate.load(const Locale('fr'));
-    final pdf = pw.Document();
+    final fontBytes = await _loadFontBytes();
+    final pdf = pw.Document(theme: _buildTheme(fontBytes));
     final currencyFormat = NumberFormat.currency(
       symbol: 'DA',
       decimalDigits: 2,
@@ -609,7 +696,9 @@ class ReceiptService {
       final paidAmount = order['paid_amount'] != null
           ? (order['paid_amount'] as num).toDouble()
           : null;
-      final orderId = order['id'].toString().substring(0, 8).toUpperCase();
+      final rawId = order['id'].toString();
+      final orderId = (rawId.length > 8 ? rawId.substring(0, 8) : rawId)
+          .toUpperCase();
 
       pdf.addPage(
         pw.Page(
@@ -788,40 +877,10 @@ class ReceiptService {
 
   static String _sanitize(dynamic input) {
     if (input == null) return '';
-    String str = input.toString();
-    str = str
-        .replaceAll('é', 'e')
-        .replaceAll('è', 'e')
-        .replaceAll('ê', 'e')
-        .replaceAll('à', 'a')
-        .replaceAll('â', 'a')
-        .replaceAll('î', 'i')
-        .replaceAll('ï', 'i')
-        .replaceAll('ô', 'o')
-        .replaceAll('û', 'u')
-        .replaceAll('ù', 'u')
-        .replaceAll('ç', 'c')
-        .replaceAll('É', 'E')
-        .replaceAll('È', 'E')
-        .replaceAll('Ê', 'E')
-        .replaceAll('À', 'A')
-        .replaceAll('Â', 'A')
-        .replaceAll('Î', 'I')
-        .replaceAll('Ï', 'I')
-        .replaceAll('Ô', 'O')
-        .replaceAll('Û', 'U')
-        .replaceAll('Ù', 'U')
-        .replaceAll('Ç', 'C');
-
-    final List<int> codeUnits = [];
-    for (int i = 0; i < str.length; i++) {
-      int codeUnit = str.codeUnitAt(i);
-      if (codeUnit >= 32 && codeUnit <= 126) {
-        codeUnits.add(codeUnit);
-      } else {
-        codeUnits.add(32);
-      }
-    }
-    return String.fromCharCodes(codeUnits).trim();
+    return input
+        .toString()
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 }

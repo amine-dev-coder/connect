@@ -4,6 +4,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/debt_service.dart';
 import '../services/receipt_service.dart';
+import '../services/storage_service.dart';
 
 class RecordPaymentDialog extends StatefulWidget {
   final String partyId;
@@ -62,6 +63,17 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
       ? widget.exclusiveInvoice!.remainingAmount
       : (widget.totalDebt > 0 ? widget.totalDebt : 0.0);
 
+  bool get _isAdmin {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    return uid != null && StorageService().getUserRoleForUser(uid) == 'admin';
+  }
+
+  List<DebtOpenRegister> _scopeRegisters(List<DebtOpenRegister> raw) {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    if (_isAdmin) return raw;
+    return raw.where((r) => !r.isAdmin && r.driverId == uid).toList();
+  }
+
   @override
   void initState() {
     super.initState();
@@ -69,7 +81,7 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
       _amountController.text = _defaultTargetAmount.toStringAsFixed(2);
     }
     if (widget.openRegisters != null) {
-      _registers = widget.openRegisters!;
+      _registers = _scopeRegisters(widget.openRegisters!);
       _pickDefaultRegister();
     } else {
       _fetchOpenRegisters();
@@ -89,10 +101,14 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
       _selectedRegisterId = ownDriver.first.id;
       return;
     }
-    final adminReg = _registers.where((r) => r.isAdmin);
-    _selectedRegisterId = adminReg.isNotEmpty
-        ? adminReg.first.id
-        : _registers.first.id;
+    if (_isAdmin) {
+      final adminReg = _registers.where((r) => r.isAdmin);
+      _selectedRegisterId = adminReg.isNotEmpty
+          ? adminReg.first.id
+          : _registers.first.id;
+    } else {
+      _selectedRegisterId = null;
+    }
   }
 
   Future<void> _fetchOpenRegisters() async {
@@ -104,7 +120,7 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
       );
       if (!mounted) return;
       setState(() {
-        _registers = details.openRegisters;
+        _registers = _scopeRegisters(details.openRegisters);
         _pickDefaultRegister();
       });
     } catch (_) {

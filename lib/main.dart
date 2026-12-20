@@ -146,7 +146,9 @@ class _MyAppState extends State<MyApp> {
       scaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(
           content: Text(
-            isConnected ? 'Back Online' : 'You are working offline',
+            isConnected
+                ? 'Connexion rétablie'
+                : 'Mode hors ligne activé',
           ),
           backgroundColor: isConnected ? Colors.green : Colors.orange,
           duration: const Duration(seconds: 4),
@@ -243,21 +245,51 @@ class _MyAppState extends State<MyApp> {
             locale: localeProvider.locale,
             home: const AuthWrapper(),
             onGenerateRoute: (settings) {
-              final role = StorageService().getUserRole();
+              final uid = Supabase.instance.client.auth.currentUser?.id;
+              final role = uid != null
+                  ? StorageService().getUserRoleForUser(uid)
+                  : null;
+              final routeName = settings.name ?? '/';
 
-              // Block ALL routes for admin except the dashboard and their cash register
-              if (role == AppConstants.roleAdmin &&
-                  settings.name != '/' &&
-                  settings.name != '/admin_dashboard' &&
-                  settings.name != '/admin_cash_register' &&
-                  settings.name != '/admin_sales_volume' &&
-                  settings.name != '/unified_cash_overview' &&
-                  settings.name != '/cash_register_history' &&
-                  settings.name != '/admin_audit_backup' &&
-                  settings.name != '/admin_directory') {
-                return MaterialPageRoute(
-                  builder: (context) => const AdminDashboardScreen(),
-                );
+              if (role == AppConstants.roleAdmin) {
+                const adminRoutes = {
+                  '/',
+                  '/admin_dashboard',
+                  '/admin_cash_register',
+                  '/admin_sales_volume',
+                  '/unified_cash_overview',
+                  '/cash_register_history',
+                  '/admin_audit_backup',
+                  '/admin_directory',
+                };
+                if (!adminRoutes.contains(routeName)) {
+                  return MaterialPageRoute(
+                    builder: (context) => const AdminDashboardScreen(),
+                  );
+                }
+              } else if (role == AppConstants.roleDriver) {
+                const driverRoutes = {
+                  '/',
+                  '/driver_home',
+                  '/driver_dashboard',
+                  '/driver_targets',
+                  '/today_sales',
+                  '/cash_register_history',
+                };
+                if (!driverRoutes.contains(routeName)) {
+                  return MaterialPageRoute(
+                    builder: (context) => const DriverHomeScreen(),
+                  );
+                }
+              } else {
+                const customerRoutes = {'/', '/dashboard'};
+                if (!customerRoutes.contains(routeName)) {
+                  return MaterialPageRoute(
+                    builder: (context) => role == AppConstants.roleCustomer
+                        ? const DashboardScreen()
+                        : const AuthWrapper(),
+                  );
+                }
               }
 
               // Define routes
@@ -299,11 +331,17 @@ class _MyAppState extends State<MyApp> {
                 case '/cash_register_history':
                   final args = settings.arguments as Map<String, dynamic>?;
                   if (args != null) {
-                    builder = (context) => CashRegisterHistoryScreen(
-                      registerId: args['registerId'],
-                      ownerName: args['ownerName'],
-                      driverId: args['driverId'],
-                    );
+                    if (role == AppConstants.roleDriver &&
+                        args['driverId'] != null &&
+                        args['driverId'] != uid) {
+                      builder = (context) => const DriverHomeScreen();
+                    } else {
+                      builder = (context) => CashRegisterHistoryScreen(
+                        registerId: args['registerId'],
+                        ownerName: args['ownerName'],
+                        driverId: args['driverId'],
+                      );
+                    }
                   }
                   break;
               }

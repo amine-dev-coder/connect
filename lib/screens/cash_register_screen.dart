@@ -5,6 +5,7 @@ import '../services/expense_category_service.dart';
 import '../models/expense_category.dart';
 import '../l10n/app_localizations.dart';
 import '../utils/formatters.dart';
+import '../widgets/offline_banner.dart';
 import 'cash_counting_screen.dart';
 import 'sync_status_screen.dart';
 import 'transfer_cash_screen.dart';
@@ -17,7 +18,8 @@ class CashRegisterScreen extends StatefulWidget {
   State<CashRegisterScreen> createState() => _CashRegisterScreenState();
 }
 
-class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBindingObserver {
+class _CashRegisterScreenState extends State<CashRegisterScreen>
+    with WidgetsBindingObserver {
   final _cashService = CashRegisterService();
   CashRegisterData? _register;
   bool _isLoading = true;
@@ -45,13 +47,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
     }
   }
 
-  Future<void> _loadRegister({int retryCount = 0, bool allowAutoCreate = true}) async {
+  Future<void> _loadRegister({
+    int retryCount = 0,
+    bool allowAutoCreate = true,
+  }) async {
     setState(() => _isLoading = true);
     try {
       var data = await _cashService.getActiveRegister();
 
       // Auto-open a fresh register only when allowed and no register was closed today.
-      if (allowAutoCreate && (data == null || (data.isClosed && !data.wasClosedToday))) {
+      if (allowAutoCreate &&
+          (data == null || (data.isClosed && !data.wasClosedToday))) {
         await _cashService.createNewRegister();
         data = await _cashService.getActiveRegister();
 
@@ -72,11 +78,16 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
       }
     } catch (e) {
       debugPrint('Error loading register: $e');
-      
+
       // Auto-retry logic for network interface handover (e.g., switching from 4G to Office Wi-Fi)
       final errorStr = e.toString();
-      if (retryCount < 1 && (errorStr.contains('SocketException') || errorStr.contains('ClientException') || errorStr.contains('HandshakeException'))) {
-        debugPrint('Network exception detected during load. Retrying in 2 seconds to allow network stack to stabilize...');
+      if (retryCount < 1 &&
+          (errorStr.contains('SocketException') ||
+              errorStr.contains('ClientException') ||
+              errorStr.contains('HandshakeException'))) {
+        debugPrint(
+          'Network exception detected during load. Retrying in 2 seconds to allow network stack to stabilize...',
+        );
         await Future.delayed(const Duration(seconds: 2));
         if (mounted) {
           return _loadRegister(retryCount: retryCount + 1);
@@ -97,13 +108,15 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
     final l10n = AppLocalizations.of(context)!;
     final titleController = TextEditingController();
     final amountController = TextEditingController();
-    
-    // Fetch categories
-    final categoryService = ExpenseCategoryService();
-    final Future<List<ExpenseCategory>> categoriesFuture = categoryService.getActiveCategories();
-    String? selectedCategoryId;
-    
-    final result = await showDialog<Map<String, dynamic>>(
+
+    try {
+      // Fetch categories
+      final categoryService = ExpenseCategoryService();
+      final Future<List<ExpenseCategory>> categoriesFuture = categoryService
+          .getActiveCategories();
+      String? selectedCategoryId;
+
+      final result = await showDialog<Map<String, dynamic>>(
       context: context,
       builder: (context) {
         return FutureBuilder<List<ExpenseCategory>>(
@@ -140,7 +153,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                                 labelText: 'Catégorie *', // Required
                                 border: OutlineInputBorder(),
                               ),
-                              initialValue: selectedCategoryId ?? snapshot.data!.first.id,
+                              initialValue:
+                                  selectedCategoryId ?? snapshot.data!.first.id,
                               items: snapshot.data!.map((c) {
                                 return DropdownMenuItem(
                                   value: c.id,
@@ -183,32 +197,46 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                     ),
                     ElevatedButton(
                       onPressed: () {
-                        final finalCategoryId = selectedCategoryId ?? (snapshot.hasData && snapshot.data!.isNotEmpty ? snapshot.data!.first.id : null);
-                        
+                        final finalCategoryId =
+                            selectedCategoryId ??
+                            (snapshot.hasData && snapshot.data!.isNotEmpty
+                                ? snapshot.data!.first.id
+                                : null);
+
                         if (finalCategoryId == null) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Veuillez sélectionner une catégorie')),
+                            const SnackBar(
+                              content: Text(
+                                'Veuillez sélectionner une catégorie',
+                              ),
+                            ),
                           );
                           return;
                         }
                         final amount = double.tryParse(amountController.text);
                         if (amount == null || amount <= 0) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Veuillez saisir un montant valide')),
+                            const SnackBar(
+                              content: Text(
+                                'Veuillez saisir un montant valide',
+                              ),
+                            ),
                           );
                           return;
                         }
-                        
+
                         if (amount > _register!.expectedBalance) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content: Text('Solde insuffisant dans la caisse pour effectuer cette dépense.'),
+                              content: Text(
+                                'Solde insuffisant dans la caisse pour effectuer cette dépense.',
+                              ),
                               backgroundColor: Colors.red,
                             ),
                           );
                           return;
                         }
-                        
+
                         Navigator.pop(context, {
                           'title': titleController.text.trim(),
                           'amount': amount,
@@ -219,33 +247,37 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                     ),
                   ],
                 );
-              }
+              },
             );
-          }
+          },
         );
       },
     );
 
-    if (result != null) {
-      try {
-        await _cashService.addTransaction(
-          _register!.id,
-          result['title'],
-          result['amount'],
-          false,
-          'expense',
-          false,
-          null,
-          result['categoryId'],
-        );
-        await _loadRegister();
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(l10n.errorAddingExpense(e.toString()))),
+      if (result != null) {
+        try {
+          await _cashService.addTransaction(
+            _register!.id,
+            result['title'],
+            result['amount'],
+            false,
+            'expense',
+            false,
+            null,
+            result['categoryId'],
           );
+          await _loadRegister();
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(l10n.errorAddingExpense(e.toString()))),
+            );
+          }
         }
       }
+    } finally {
+      titleController.dispose();
+      amountController.dispose();
     }
   }
 
@@ -255,84 +287,122 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
     final titleController = TextEditingController();
     final amountController = TextEditingController();
 
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.addMoney),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: titleController,
-              decoration: InputDecoration(
-                labelText: l10n.entryReason,
-                border: const OutlineInputBorder(),
+    try {
+      final result = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.addMoney),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: titleController,
+                decoration: InputDecoration(
+                  labelText: l10n.entryReason,
+                  border: const OutlineInputBorder(),
+                ),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: amountController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: l10n.amountDzd,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(l10n.cancel),
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: amountController,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: l10n.amountDzd,
-                border: const OutlineInputBorder(),
-              ),
+            ElevatedButton(
+              onPressed: () {
+                final normalized = amountController.text
+                    .trim()
+                    .replaceAll(' ', '')
+                    .replaceAll(',', '.');
+                final amount = double.tryParse(normalized);
+                if (amount != null &&
+                    amount > 0 &&
+                    titleController.text.trim().isNotEmpty) {
+                  Navigator.pop(context, {
+                    'title': titleController.text.trim(),
+                    'amount': amount,
+                  });
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Veuillez saisir un motif et un montant supérieur à 0.',
+                      ),
+                      backgroundColor: Colors.orange,
+                    ),
+                  );
+                }
+              },
+              child: Text(l10n.add),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(l10n.cancel),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final amount = double.tryParse(amountController.text);
-              if (amount != null && titleController.text.isNotEmpty) {
-                Navigator.pop(context, {
-                  'title': titleController.text,
-                  'amount': amount,
-                });
-              }
-            },
-            child: Text(l10n.add),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (result != null) {
-      try {
-        await _cashService.addTransaction(
-          _register!.id,
-          result['title'],
-          result['amount'],
-          true,
-          null, // This maps to type NULL in the DB thanks to forceNullType=true
-          true, // forceNullType: true
-          'money income', // Pass 'money income' as the category
-        );
-        await _loadRegister();
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('${l10n.error}: ${e.toString()}')),
+      if (result != null) {
+        try {
+          await _cashService.addTransaction(
+            _register!.id,
+            result['title'],
+            result['amount'],
+            true,
+            null, // This maps to type NULL in the DB thanks to forceNullType=true
+            true, // forceNullType: true
+            'money income', // Pass 'money income' as the category
           );
+          await _loadRegister();
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('${l10n.error}: ${e.toString()}')),
+            );
+          }
         }
       }
+    } finally {
+      titleController.dispose();
+      amountController.dispose();
     }
   }
 
   Future<void> _closeRegister() async {
     if (_register == null || _register!.isClosed) return;
 
+    double liveExpected;
+    try {
+      liveExpected = await _cashService.getLiveRegisterBalance(_register!.id);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Impossible de vérifier le solde en direct : $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (countingCtx) => CashCountingScreen(
           title: AppLocalizations.of(countingCtx)!.closingCashRegister,
           showExpectedBalance: true,
-          expectedBalance: _register!.expectedBalance,
+          expectedBalance: liveExpected,
           requireExactMatch: true,
           onConfirm: (total, counts, reason) async {
             // Step 2: Mandatory Transfer before actual closure
@@ -386,47 +456,54 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
     if (_register == null) {
       return Scaffold(
         appBar: AppBar(title: Text(l10n.cashRegister)),
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.error_outline, size: 64, color: Colors.red),
-              const SizedBox(height: 16),
-              Text(
-                'Impossible de charger le coffre.\nFailed to load cashbox.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey[700]),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 32),
-                  child: Text(
-                    _error!,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.red, fontSize: 12),
-                  ),
+        body: Column(
+          children: [
+            OfflineBanner(isAdmin: false, onReconnect: _loadRegister),
+            Expanded(
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.error_outline, size: 64, color: Colors.red),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Impossible de charger le coffre.\nFailed to load cashbox.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.grey[700]),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32),
+                        child: Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.red, fontSize: 12),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    ElevatedButton.icon(
+                      onPressed: _loadRegister,
+                      icon: const Icon(Icons.refresh),
+                      label: const Text('Réessayer / Retry'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextButton.icon(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) => const SyncStatusScreen(),
+                        ),
+                      ),
+                      icon: const Icon(Icons.sync_problem),
+                      label: const Text('Vérifier Sync / Check Sync'),
+                    ),
+                  ],
                 ),
-              ],
-              const SizedBox(height: 24),
-              ElevatedButton.icon(
-                onPressed: _loadRegister,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Réessayer / Retry'),
               ),
-              const SizedBox(height: 12),
-              TextButton.icon(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const SyncStatusScreen(),
-                  ),
-                ),
-                icon: const Icon(Icons.sync_problem),
-                label: const Text('Vérifier Sync / Check Sync'),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       );
     }
@@ -456,12 +533,16 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
         ],
       ),
       backgroundColor: Colors.grey[100],
-      body: RefreshIndicator(
-        onRefresh: _loadRegister,
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(16),
-          child: Column(
+      body: Column(
+        children: [
+          OfflineBanner(isAdmin: false, onReconnect: _loadRegister),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _loadRegister,
+              child: SingleChildScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(16),
+                child: Column(
             children: [
               // Header Summary
               Container(
@@ -648,6 +729,9 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
           ),
         ),
       ),
+    ),
+  ],
+),
       floatingActionButton: null,
       bottomNavigationBar: !reg.isClosed
           ? SafeArea(
@@ -664,8 +748,13 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.green,
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 12,
+                                horizontal: 4,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
                               elevation: 2,
                             ),
                             child: Column(
@@ -677,7 +766,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                                   fit: BoxFit.scaleDown,
                                   child: Text(
                                     l10n.addMoney,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
                                     textAlign: TextAlign.center,
                                   ),
                                 ),
@@ -692,20 +784,31 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.orange,
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 12,
+                                horizontal: 4,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
                               elevation: 2,
                             ),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.remove_circle_outline, size: 24),
+                                const Icon(
+                                  Icons.remove_circle_outline,
+                                  size: 24,
+                                ),
                                 const SizedBox(height: 4),
                                 FittedBox(
                                   fit: BoxFit.scaleDown,
                                   child: Text(
                                     l10n.addExpense,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
                                     textAlign: TextAlign.center,
                                   ),
                                 ),
@@ -720,8 +823,13 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.blue,
                               foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 12,
+                                horizontal: 4,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
                               elevation: 2,
                             ),
                             child: Column(
@@ -733,7 +841,10 @@ class _CashRegisterScreenState extends State<CashRegisterScreen> with WidgetsBin
                                   fit: BoxFit.scaleDown,
                                   child: Text(
                                     l10n.transferBtn,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
                                     textAlign: TextAlign.center,
                                   ),
                                 ),

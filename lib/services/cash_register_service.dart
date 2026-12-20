@@ -84,7 +84,7 @@ class CashRegisterAuditEntry {
       performedByName: json['performed_by_name']?.toString(),
       performedAt:
           DateTime.tryParse(json['performed_at']?.toString() ?? '') ??
-              DateTime.now(),
+          DateTime.now(),
       reason: json['reason']?.toString(),
       metadata: json['metadata'] is Map
           ? Map<String, dynamic>.from(json['metadata'] as Map)
@@ -298,7 +298,8 @@ class CashRegisterData {
           : [],
     );
     if (transJson == null && json['current_balance'] != null) {
-      data.overrideExpectedBalance = (json['current_balance'] as num).toDouble();
+      data.overrideExpectedBalance = (json['current_balance'] as num)
+          .toDouble();
     }
     return data;
   }
@@ -310,6 +311,25 @@ class CashRegisterService {
   final _cache = PersistentCacheService();
 
   static const String _archiveCacheKey = 'cash_archive_workspace_v1';
+  static const String _registerSelectCols =
+      'id, driver_id, date, created_at, closed_at, reopened_at, reopened_by, is_closed, actual_closing_balance, discrepancy_amount, discrepancy_reason, status, opening_balance, type, current_balance';
+  static const String _txSelectCols =
+      'id, register_id, title, amount, timestamp, is_inflow, type, category, expense_category_id';
+
+  Future<void> _invalidateRegisterCaches() async {
+    try {
+      await _cache.clearCache('admin_register_snapshot');
+      await _cache.clearCache('system_open_registers');
+      await _cache.clearCache(_archiveCacheKey);
+      final uid = _getCurrentUserId();
+      if (uid != null && uid.isNotEmpty) {
+        await _cache.clearCache('driver_dashboard_workspace_$uid');
+        await _cache.clearCache('driver_kpi_progress_$uid');
+      }
+    } catch (e) {
+      debugPrint('Register cache invalidation warning: $e');
+    }
+  }
   static const String tableRegisters = 'cash_registers';
   static const String tableTransactions = 'cash_transactions';
 
@@ -345,7 +365,7 @@ class CashRegisterService {
     try {
       final response = await _supabase
           .from(tableRegisters)
-          .select()
+          .select(_registerSelectCols)
           .eq('driver_id', uid)
           .eq('date', dateStr)
           .maybeSingle();
@@ -353,9 +373,10 @@ class CashRegisterService {
       if (response != null) {
         final List remoteTrans = await _supabase
             .from(tableTransactions)
-            .select()
+            .select(_txSelectCols)
             .eq('register_id', response['id'])
-            .order('timestamp', ascending: false);
+            .order('timestamp', ascending: false)
+            .limit(200);
 
         return CashRegisterData.fromJson(response, remoteTrans);
       }
@@ -366,7 +387,7 @@ class CashRegisterService {
     return null;
   }
 
-  /// Returns the open register first (even from a prior day), or falls back to the latest register.
+  /// Returns the open driver register first (even from a prior day), or falls back to the latest driver register.
   Future<CashRegisterData?> getActiveRegister() async {
     final uid = _getCurrentUserId();
     if (uid == null) {
@@ -380,8 +401,9 @@ class CashRegisterService {
     try {
       var response = await _supabase
           .from(tableRegisters)
-          .select()
+          .select(_registerSelectCols)
           .eq('driver_id', uid)
+          .eq('type', 'driver')
           .eq('is_closed', false)
           .order('date', ascending: false)
           .order('created_at', ascending: false)
@@ -390,8 +412,9 @@ class CashRegisterService {
 
       response ??= await _supabase
           .from(tableRegisters)
-          .select()
+          .select(_registerSelectCols)
           .eq('driver_id', uid)
+          .eq('type', 'driver')
           .order('date', ascending: false)
           .order('created_at', ascending: false)
           .limit(1)
@@ -400,16 +423,45 @@ class CashRegisterService {
       if (response != null) {
         final List remoteTrans = await _supabase
             .from(tableTransactions)
-            .select()
+            .select(_txSelectCols)
             .eq('register_id', response['id'])
-            .order('timestamp', ascending: false);
+            .order('timestamp', ascending: false)
+            .limit(200);
 
         return CashRegisterData.fromJson(response, remoteTrans);
       }
+      return null;
     } catch (e) {
       debugPrint('Error fetching active register: $e');
+      rethrow;
     }
-    return null;
+  }
+
+  /// Fetches the authoritative live expected balance for [registerId].
+  Future<double> getLiveRegisterBalance(String registerId) async {
+    await _checkConnectivity();
+    final reg = await _supabase
+        .from(tableRegisters)
+        .select('opening_balance, is_closed')
+        .eq('id', registerId)
+        .single()
+        .timeout(const Duration(seconds: 8));
+    if (reg['is_closed'] == true) {
+      throw Exception('Cette caisse a déjà été clôturée.');
+    }
+    final double opening = (reg['opening_balance'] as num?)?.toDouble() ?? 0.0;
+    final List rows = await _supabase
+        .from(tableTransactions)
+        .select('amount, is_inflow')
+        .eq('register_id', registerId)
+        .timeout(const Duration(seconds: 8));
+    double delta = 0.0;
+    for (final row in rows) {
+      final amt = (row['amount'] as num?)?.toDouble() ?? 0.0;
+      final isInflow = row['is_inflow'] == true;
+      delta += isInflow ? amt : -amt;
+    }
+    return ((opening + delta) * 100).roundToDouble() / 100;
   }
 
   /// Alias for getActiveRegister for backwards compatibility in external logic.
@@ -426,7 +478,7 @@ class CashRegisterService {
 
   /// Returns balance plus closure status of the latest driver register.
   Future<({double balance, bool isClosed, bool closedToday, bool exists})>
-      getCurrentCashSummary() async {
+  getCurrentCashSummary() async {
     final register = await getActiveRegister();
     if (register == null) {
       return (balance: 0.0, isClosed: true, closedToday: false, exists: false);
@@ -440,7 +492,8 @@ class CashRegisterService {
   }
 
   /// Lightweight Admin register ID + balance summary without pulling `cash_transactions`.
-  Future<({String? registerId, double balance})?> getAdminRegisterSummary() async {
+  Future<({String? registerId, double balance})?>
+  getAdminRegisterSummary() async {
     final uid = _getCurrentUserId();
     if (uid == null) {
       throw Exception('Erreur d\'authentification. Veuillez vous reconnecter.');
@@ -491,7 +544,9 @@ class CashRegisterService {
   }
 
   /// Returns the shared permanent Admin register if one has been initialized, or null.
-  Future<CashRegisterData?> getAdminRegister({bool includeTransactions = true}) async {
+  Future<CashRegisterData?> getAdminRegister({
+    bool includeTransactions = true,
+  }) async {
     final uid = _getCurrentUserId();
     if (uid == null) {
       throw Exception('Erreur d\'authentification. Veuillez vous reconnecter.');
@@ -500,7 +555,9 @@ class CashRegisterService {
     if (!await _connectivity.isConnected()) {
       final cached = await getCachedAdminRegister();
       if (cached != null) return cached;
-      throw Exception('Mode hors-ligne : caisse Admin non disponible en cache.');
+      throw Exception(
+        'Mode hors-ligne : caisse Admin non disponible en cache.',
+      );
     }
 
     try {
@@ -520,7 +577,9 @@ class CashRegisterService {
         if (includeTransactions) {
           remoteTrans = await _supabase
               .from(tableTransactions)
-              .select('id, register_id, title, amount, timestamp, is_inflow, type, category, expense_category_id')
+              .select(
+                'id, register_id, title, amount, timestamp, is_inflow, type, category, expense_category_id',
+              )
               .eq('register_id', response['id'])
               .order('timestamp', ascending: false)
               .limit(200);
@@ -583,6 +642,7 @@ class CashRegisterService {
         'create_cash_register',
         params: {'arg_driver_id': uid},
       );
+      await _invalidateRegisterCaches();
     } catch (e) {
       debugPrint('Error creating register: $e');
       rethrow;
@@ -601,16 +661,22 @@ class CashRegisterService {
   ]) async {
     await _checkConnectivity();
     try {
-      await _supabase.from(tableTransactions).insert({
-        'register_id': registerId,
-        'amount': amount,
-        'is_inflow': isInflow,
-        'title': title,
-        'category': forceNullType ? null : (category ?? type),
-        'order_id': null,
-        'type': forceNullType ? null : type,
-        'expense_category_id': expenseCategoryId,
-      });
+      await _supabase.rpc(
+        'add_cash_transaction',
+        params: {
+          'arg_register_id': registerId,
+          'arg_amount': amount,
+          'arg_is_inflow': isInflow,
+          'arg_title': title,
+          'arg_category': forceNullType
+              ? (category ?? type ?? '')
+              : (category ?? type ?? 'other'),
+          'arg_order_id': null,
+          'arg_force_null_type': forceNullType,
+          'arg_expense_category_id': expenseCategoryId,
+        },
+      );
+      await _invalidateRegisterCaches();
     } catch (e) {
       debugPrint('Error adding transaction: $e');
       rethrow;
@@ -624,14 +690,21 @@ class CashRegisterService {
   ) async {
     await _checkConnectivity();
     try {
-      await _supabase.from(tableTransactions).insert({
-        'register_id': registerId,
-        'order_id': orderId,
-        'amount': amount,
-        'is_inflow': true,
-        'title': 'Encaissement Commande #${orderId.substring(0, 8)}',
-        'category': 'sale',
-      });
+      final shortRef = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
+      await _supabase.rpc(
+        'add_cash_transaction',
+        params: {
+          'arg_register_id': registerId,
+          'arg_amount': amount,
+          'arg_is_inflow': true,
+          'arg_title': 'Encaissement Commande #$shortRef',
+          'arg_category': 'sale',
+          'arg_order_id': orderId,
+          'arg_force_null_type': false,
+          'arg_expense_category_id': null,
+        },
+      );
+      await _invalidateRegisterCaches();
     } catch (e) {
       debugPrint('Error recording order income: $e');
       rethrow;
@@ -661,7 +734,16 @@ class CashRegisterService {
         'La caisse est fermée pour aujourd\'hui. / Register is closed for today.',
       );
     }
-    await addTransaction(reg.id, title, amount, isInflow, type, forceNullType, category, expenseCategoryId);
+    await addTransaction(
+      reg.id,
+      title,
+      amount,
+      isInflow,
+      type,
+      forceNullType,
+      category,
+      expenseCategoryId,
+    );
   }
 
   /// Ensures the current user has an open register if none was already closed today.
@@ -735,6 +817,7 @@ class CashRegisterService {
           'arg_counted_amount': (countedAmount * 100).roundToDouble() / 100,
         },
       );
+      await _invalidateRegisterCaches();
     } catch (e) {
       debugPrint('Error in strict driver register closure: $e');
       rethrow;
@@ -772,6 +855,7 @@ class CashRegisterService {
           'arg_target_title': 'Remise Entrante (Clôture Exceptionnelle)',
         },
       );
+      await _invalidateRegisterCaches();
     } catch (e) {
       debugPrint('Error in admin exceptional register closure: $e');
       rethrow;
@@ -786,11 +870,9 @@ class CashRegisterService {
     try {
       await _supabase.rpc(
         'reopen_cash_register',
-        params: {
-          'arg_register_id': registerId,
-          'arg_reason': reason,
-        },
+        params: {'arg_register_id': registerId, 'arg_reason': reason},
       );
+      await _invalidateRegisterCaches();
     } catch (e) {
       debugPrint('Error reopening register: $e');
       rethrow;
@@ -873,10 +955,12 @@ class CashRegisterService {
     int txLimit = 200,
   }) async {
     await _checkConnectivity();
-    final res = await _supabase.rpc(
-      'get_cash_register_details',
-      params: {'p_register_id': registerId, 'p_tx_limit': txLimit},
-    ).timeout(const Duration(seconds: 12));
+    final res = await _supabase
+        .rpc(
+          'get_cash_register_details',
+          params: {'p_register_id': registerId, 'p_tx_limit': txLimit},
+        )
+        .timeout(const Duration(seconds: 12));
 
     if (res is! Map) {
       throw Exception('Réponse invalide pour les détails de la caisse.');
@@ -888,24 +972,11 @@ class CashRegisterService {
         .toList();
     final logs = ((map['audit_logs'] as List?) ?? const [])
         .whereType<Map>()
-        .map((e) => CashRegisterAuditEntry.fromJson(Map<String, dynamic>.from(e)))
+        .map(
+          (e) => CashRegisterAuditEntry.fromJson(Map<String, dynamic>.from(e)),
+        )
         .toList();
     return CashRegisterDetailsBundle(transactions: txs, auditLogs: logs);
-  }
-
-  Future<double?> getLiveRegisterBalance(String registerId) async {
-    await _checkConnectivity();
-    final row = await _supabase
-        .from(tableRegisters)
-        .select('current_balance, is_closed')
-        .eq('id', registerId)
-        .maybeSingle()
-        .timeout(const Duration(seconds: 8));
-    if (row == null) return null;
-    if (row['is_closed'] == true) {
-      throw Exception('Cette caisse a déjà été clôturée.');
-    }
-    return (row['current_balance'] as num?)?.toDouble();
   }
 
   Future<List<CashRegisterData>> getAllRegisters() async {
@@ -913,8 +984,9 @@ class CashRegisterService {
     try {
       final response = await _supabase
           .from(tableRegisters)
-          .select('*, profiles!cash_registers_driver_id_fkey(name, role)')
-          .order('date', ascending: false);
+          .select('$_registerSelectCols, profiles!cash_registers_driver_id_fkey(name, role)')
+          .order('date', ascending: false)
+          .limit(200);
 
       final List<CashRegisterData> results = [];
       for (var reg in response as List) {
@@ -982,13 +1054,17 @@ class CashRegisterService {
   ) async {
     await _checkConnectivity();
     try {
-      await _supabase.rpc('process_cash_transfer', params: {
-        'arg_source_register_id': sourceRegisterId,
-        'arg_target_register_id': targetRegisterId,
-        'arg_amount': (amount * 100).roundToDouble() / 100,
-        'arg_source_title': sourceTitle,
-        'arg_target_title': targetTitle,
-      });
+      await _supabase.rpc(
+        'process_cash_transfer',
+        params: {
+          'arg_source_register_id': sourceRegisterId,
+          'arg_target_register_id': targetRegisterId,
+          'arg_amount': (amount * 100).roundToDouble() / 100,
+          'arg_source_title': sourceTitle,
+          'arg_target_title': targetTitle,
+        },
+      );
+      await _invalidateRegisterCaches();
     } catch (e) {
       debugPrint('Error transferring cash: $e');
       rethrow;
@@ -1006,7 +1082,8 @@ class CashRegisterService {
           final data = CashRegisterData(
             id: reg['register_id']?.toString() ?? '',
             driverId: reg['driver_id']?.toString() ?? '',
-            date: DateTime.tryParse(reg['register_date']?.toString() ?? '') ??
+            date:
+                DateTime.tryParse(reg['register_date']?.toString() ?? '') ??
                 DateTime.now(),
             driverName: reg['driver_name']?.toString(),
             driverRole: reg['driver_role']?.toString(),
@@ -1035,7 +1112,9 @@ class CashRegisterService {
       // Use the O(1) view instead of N+1 joins
       final response = await _supabase
           .from('view_open_registers_balances')
-          .select('register_id, driver_id, register_date, driver_name, driver_role, expected_balance')
+          .select(
+            'register_id, driver_id, register_date, driver_name, driver_role, expected_balance',
+          )
           .order('register_date', ascending: false);
 
       final rawList = (response as List)
@@ -1062,7 +1141,8 @@ class CashRegisterService {
           driverRole: reg['driver_role'],
           isClosed: false,
         );
-        data.overrideExpectedBalance = (reg['expected_balance'] as num).toDouble();
+        data.overrideExpectedBalance = (reg['expected_balance'] as num)
+            .toDouble();
         results.add(data);
       }
       return results;
@@ -1083,9 +1163,10 @@ class CashRegisterService {
     try {
       final response = await _supabase
           .from(tableTransactions)
-          .select()
+          .select(_txSelectCols)
           .eq('register_id', registerId)
-          .order('timestamp');
+          .order('timestamp')
+          .limit(200);
 
       return (response as List)
           .map((t) => CashTransaction.fromJson(t))
@@ -1095,5 +1176,4 @@ class CashRegisterService {
       rethrow;
     }
   }
-
 }

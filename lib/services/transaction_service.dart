@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 import '../models/transaction_item.dart';
+import '../utils/constants.dart';
 import 'cash_register_service.dart';
 import 'database_service.dart';
 import 'connectivity_service.dart';
@@ -26,13 +27,13 @@ class ReturnItemRequest {
   });
 
   Map<String, dynamic> toJson() => {
-        'id': originalItemId,
-        'product_name': productName,
-        'product_brand': productBrand,
-        'product_reference': productReference,
-        'return_qty': returnQty,
-        'unit_price': unitPrice,
-      };
+    'id': originalItemId,
+    'product_name': productName,
+    'product_brand': productBrand,
+    'product_reference': productReference,
+    'return_qty': returnQty,
+    'unit_price': unitPrice,
+  };
 }
 
 class TransactionService {
@@ -75,11 +76,14 @@ class TransactionService {
     final cleanDiscount = _round2(discount < 0 ? 0 : discount);
     final cleanDebtBefore = _round2(debtBefore);
 
-    final bool isInvoiceWithExcess = (type == 'sale' || type == 'purchase') &&
+    final bool isInvoiceWithExcess =
+        (type == 'sale' || type == 'purchase') &&
         partyId.isNotEmpty &&
         cleanPaid > cleanAmount;
     final double invoicePaid = isInvoiceWithExcess ? cleanAmount : cleanPaid;
-    final double excessPaid = isInvoiceWithExcess ? _round2(cleanPaid - cleanAmount) : 0.0;
+    final double excessPaid = isInvoiceWithExcess
+        ? _round2(cleanPaid - cleanAmount)
+        : 0.0;
     final cleanDebtAfter = isInvoiceWithExcess
         ? cleanDebtBefore
         : _round2(debtAfter);
@@ -87,10 +91,10 @@ class TransactionService {
     final String defaultSource = orderId != null
         ? 'order_delivery'
         : (type == 'purchase'
-            ? 'driver_purchase'
-            : (type == 'customer_payment' || type == 'supplier_payment'
-                ? 'manual_payment'
-                : 'direct_sale'));
+              ? 'driver_purchase'
+              : (type == 'customer_payment' || type == 'supplier_payment'
+                    ? 'manual_payment'
+                    : 'direct_sale'));
 
     debugPrint('🚀 [TX_DEBUG] recordTransaction START');
     debugPrint('🚀 [TX_DEBUG] Type: $type, Party: $partyId ($partyType)');
@@ -121,17 +125,88 @@ class TransactionService {
             type == 'customer_payment' ||
             type == 'supplier_payment' ||
             type == 'sale_return' ||
-            type == 'purchase_return')) {
+            type == 'purchase_return' ||
+            (isInvoiceWithExcess && excessPaid > 0))) {
       throw Exception(
-        'Connexion internet requise pour cette opération ($type) afin de garantir l\'intégrité FIFO et caisse.',
+        isInvoiceWithExcess && excessPaid > 0
+            ? 'Connexion internet requise pour un paiement excédentaire (imputation FIFO sur anciennes factures).'
+            : 'Connexion internet requise pour cette opération ($type) afin de garantir l\'intégrité FIFO et caisse.',
       );
     }
+
+    final rpcItems = items
+        .map(
+          (item) => {
+            'product_id': item.productId,
+            'product_name': item.name,
+            'product_brand': item.productBrand,
+            'product_reference': item.productReference,
+            'quantity': item.quantity,
+            'unit_price': _round2(item.unitPrice),
+            'discount_percent': _round2(item.discount ?? 0),
+            'total_price': _round2(item.totalPrice),
+          },
+        )
+        .toList();
 
     if (isConnected) {
       try {
         // Ensure today's register exists before atomic cash triggers run
-        if (cleanPaid > 0 && (paymentMethod == 'cash' || paymentMethod == 'Espèces')) {
+        if (cleanPaid > 0 &&
+            (paymentMethod == 'cash' || paymentMethod == 'Espèces')) {
           await CashRegisterService().ensureOpenRegister();
+        }
+
+        if (type == 'sale' && orderId == null) {
+          final clientRequestId = const Uuid().v4();
+          final rpcRes = await _supabase.rpc(
+            'process_sale_transaction',
+            params: {
+              'p_customer_id': partyId,
+              'p_items': rpcItems,
+              'p_discount': cleanDiscount,
+              'p_amount_paid': cleanPaid,
+              'p_payment_method': paymentMethod,
+              'p_notes': notes,
+              'p_source': defaultSource,
+              'p_client_request_id': clientRequestId,
+            },
+          );
+          final txId = (rpcRes is Map)
+              ? rpcRes['transaction_id']?.toString()
+              : null;
+          if (txId == null || txId.isEmpty) {
+            throw Exception(
+              'Échec de l\'enregistrement de la vente (ID manquant).',
+            );
+          }
+          return txId;
+        }
+
+        if (type == 'purchase' && orderId == null) {
+          final clientRequestId = const Uuid().v4();
+          final rpcRes = await _supabase.rpc(
+            'process_purchase_transaction',
+            params: {
+              'p_supplier_id': partyId,
+              'p_items': rpcItems,
+              'p_discount': cleanDiscount,
+              'p_amount_paid': cleanPaid,
+              'p_payment_method': paymentMethod,
+              'p_notes': notes,
+              'p_source': defaultSource,
+              'p_client_request_id': clientRequestId,
+            },
+          );
+          final txId = (rpcRes is Map)
+              ? rpcRes['transaction_id']?.toString()
+              : null;
+          if (txId == null || txId.isEmpty) {
+            throw Exception(
+              'Échec de l\'enregistrement de l\'achat (ID manquant).',
+            );
+          }
+          return txId;
         }
 
         debugPrint('🚀 [TX_DEBUG] Attempting Supabase Insert...');
@@ -203,25 +278,41 @@ class TransactionService {
 
     // Offline / Sync Queue Path (valid UUIDv4 preserves FK integrity across queues)
     final localHeaderId = const Uuid().v4();
-    final queuedTxData = Map<String, dynamic>.from(transactionData)
-      ..['id'] = localHeaderId;
 
-    // 1. Queue for Supabase Sync
-    await _db.addToSyncQueue(
-      'transactions',
-      localHeaderId,
-      'INSERT',
-      queuedTxData,
-    );
+    // 1. Queue atomic RPC for direct offline sales, or fallback header+items
+    if (type == 'sale' && orderId == null) {
+      await _db.addToSyncQueue(
+        'rpc:process_sale_transaction',
+        localHeaderId,
+        'RPC',
+        {
+          'p_customer_id': partyId,
+          'p_items': rpcItems,
+          'p_discount': cleanDiscount,
+          'p_amount_paid': invoicePaid,
+          'p_payment_method': paymentMethod,
+          'p_notes': notes,
+          'p_source': defaultSource,
+          'p_client_request_id': localHeaderId,
+          '_driver_id': sellerId,
+          '_created_at': transactionData['created_at'],
+        },
+      );
+    } else {
+      final queuedTxData = Map<String, dynamic>.from(transactionData)
+        ..['id'] = localHeaderId;
 
-    if (items.isNotEmpty) {
-      for (var item in items) {
-        final localItemId = const Uuid().v4();
-        await _db.addToSyncQueue(
-          'transaction_items',
-          localItemId,
-          'INSERT',
-          {
+      await _db.addToSyncQueue(
+        'transactions',
+        localHeaderId,
+        'INSERT',
+        queuedTxData,
+      );
+
+      if (items.isNotEmpty) {
+        for (var item in items) {
+          final localItemId = const Uuid().v4();
+          await _db.addToSyncQueue('transaction_items', localItemId, 'INSERT', {
             'id': localItemId,
             'transaction_id': localHeaderId,
             'product_id': item.productId,
@@ -232,12 +323,12 @@ class TransactionService {
             'discount_percent': _round2(item.discount ?? 0),
             'product_reference': item.productReference,
             'product_brand': item.productBrand,
-          },
-        );
+          });
+        }
       }
     }
 
-    // 2. Save to Local Cache (for immediate local reporting)
+    // 2. Save to Local Cache & update local SQLite stock/debt
     try {
       final db = await _db.database;
       await db.insert('transactions', {
@@ -273,6 +364,20 @@ class TransactionService {
           'product_reference': item.productReference,
           'product_brand': item.productBrand,
         });
+        if (type == 'sale' && item.quantity > 0) {
+          await db.rawUpdate(
+            'UPDATE ${AppConstants.tableProducts} SET stock_actuel = COALESCE(stock_actuel, 0) - ? WHERE id = ?',
+            [item.quantity, item.productId],
+          );
+        }
+      }
+      if (type == 'sale' && partyId.isNotEmpty) {
+        await db.update(
+          DbConstants.profiles,
+          {'total_debt': cleanDebtAfter},
+          where: 'id = ?',
+          whereArgs: [partyId],
+        );
       }
       debugPrint('✅ Local cache saved for offline transaction');
     } catch (e) {
@@ -305,7 +410,7 @@ class TransactionService {
     final prefix = type == 'sale' ? '#FAC-' : '#ACH-';
     final cleanId = txId.replaceAll('-', '').toUpperCase();
     final shortRef = cleanId.length > 8 ? cleanId.substring(0, 8) : cleanId;
-    await DebtService().recordPayment(
+    final ok = await DebtService().recordPayment(
       partyId: partyId,
       partyType: partyType,
       paymentAmount: excessPaid,
@@ -313,6 +418,9 @@ class TransactionService {
       notes: 'Règlement excédent lors de $prefix$shortRef (imputation FIFO)',
       driverId: sellerId ?? '',
     );
+    if (!ok) {
+      throw Exception('Échec de l\'imputation FIFO du paiement excédentaire.');
+    }
   }
 
   Future<double> getTodaySaleRevenue(String sellerId) async {
@@ -325,7 +433,9 @@ class TransactionService {
     final startIso = startOfDay.toUtc().toIso8601String();
     final endIso = endOfDay.toUtc().toIso8601String();
 
-    debugPrint('💰 [REVENUE_DEBUG] Fetching for seller: $sellerId (Item-Centric)');
+    debugPrint(
+      '💰 [REVENUE_DEBUG] Fetching for seller: $sellerId (Item-Centric)',
+    );
 
     double totalRevenue = 0.0;
     final isConnected = await _connectivity.isConnected();
@@ -354,14 +464,17 @@ class TransactionService {
     // OFFLINE / FALLBACK: Sum items locally
     try {
       final db = await _db.database;
-      final localSales = await db.rawQuery('''
+      final localSales = await db.rawQuery(
+        '''
         SELECT 
           t.created_at,
           t.discount,
           (SELECT SUM(total_price) FROM transaction_items WHERE transaction_id = t.id) as gross_total
         FROM transactions t
         WHERE t.category = 'sale' AND t.created_by = ?
-      ''', [sellerId]);
+      ''',
+        [sellerId],
+      );
 
       for (var tx in localSales) {
         final createdAtStr = tx['created_at'] as String;
@@ -369,7 +482,9 @@ class TransactionService {
 
         if (createdAt != null) {
           final localCreatedAt = createdAt.toLocal();
-          if (localCreatedAt.isAfter(startOfDay.subtract(const Duration(milliseconds: 1))) &&
+          if (localCreatedAt.isAfter(
+                startOfDay.subtract(const Duration(milliseconds: 1)),
+              ) &&
               localCreatedAt.isBefore(endOfDay)) {
             final grossTotal = (tx['gross_total'] as num?)?.toDouble() ?? 0.0;
             totalRevenue += grossTotal;
@@ -455,10 +570,13 @@ class TransactionService {
 
       for (var tx in localRows) {
         final createdAtStr = tx['created_at'] as String?;
-        final createdAt = createdAtStr != null ? DateTime.tryParse(createdAtStr) : null;
+        final createdAt = createdAtStr != null
+            ? DateTime.tryParse(createdAtStr)
+            : null;
         if (createdAt == null) continue;
         final localCreatedAt = createdAt.toLocal();
-        if (!localCreatedAt.isBefore(startOfDay) && localCreatedAt.isBefore(endOfDay)) {
+        if (!localCreatedAt.isBefore(startOfDay) &&
+            localCreatedAt.isBefore(endOfDay)) {
           final amt = (tx['total_amount'] as num?)?.toDouble() ?? 0.0;
           sum += (tx['category'] == 'sale_return') ? -amt : amt;
         }
@@ -469,7 +587,9 @@ class TransactionService {
     return sum;
   }
 
-  Future<List<Map<String, dynamic>>> getTodaySalesTransactions(String sellerId) async {
+  Future<List<Map<String, dynamic>>> getTodaySalesTransactions(
+    String sellerId,
+  ) async {
     final now = DateTime.now();
     final startOfDay = DateTime(now.year, now.month, now.day);
     final endOfDay = startOfDay.add(const Duration(days: 1));
@@ -480,36 +600,99 @@ class TransactionService {
     final isConnected = await _connectivity.isConnected();
     List<Map<String, dynamic>> salesList = [];
     final profileService = ProfileService();
+    final Map<String, String> nameByPartyId = {};
+
+    Future<void> warmPartyNames(Iterable<dynamic> rawIds) async {
+      final missing = rawIds
+          .map((e) => e?.toString() ?? '')
+          .where((id) => id.isNotEmpty && !nameByPartyId.containsKey(id))
+          .toSet()
+          .toList();
+      if (missing.isEmpty) return;
+
+      try {
+        final db = await _db.database;
+        final placeholders = List.filled(missing.length, '?').join(',');
+        final localRows = await db.query(
+          DbConstants.profiles,
+          columns: ['id', 'name'],
+          where: 'id IN ($placeholders)',
+          whereArgs: missing,
+        );
+        for (final r in localRows) {
+          final id = r['id']?.toString();
+          final name = r['name']?.toString();
+          if (id != null && name != null && name.isNotEmpty) {
+            nameByPartyId[id] = name;
+          }
+        }
+      } catch (_) {}
+
+      final stillMissing =
+          missing.where((id) => !nameByPartyId.containsKey(id)).toList();
+      if (stillMissing.isNotEmpty && isConnected) {
+        try {
+          final remoteRows = await _supabase
+              .from(DbConstants.profiles)
+              .select('id, name')
+              .inFilter('id', stillMissing);
+          for (final r in remoteRows as List) {
+            final id = r['id']?.toString();
+            final name = r['name']?.toString();
+            if (id != null && name != null && name.isNotEmpty) {
+              nameByPartyId[id] = name;
+            }
+          }
+        } catch (_) {}
+      }
+
+      for (final id in stillMissing) {
+        if (!nameByPartyId.containsKey(id)) {
+          final p = await profileService.getProfileOffline(id);
+          nameByPartyId[id] = p?.name ?? 'Client Inconnu';
+        }
+      }
+    }
+
+    String shortRef(dynamic raw) {
+      final s = raw?.toString() ?? '';
+      return s.length > 8 ? s.substring(0, 8) : s;
+    }
 
     bool remoteLoaded = false;
     if (isConnected) {
       try {
         final response = await _supabase
             .from('transactions')
-            .select('*')
+            .select(
+              'id, source, order_id, total_amount, amount_paid, party_id, created_at',
+            )
             .or('driver_id.eq.$sellerId,created_by.eq.$sellerId')
             .eq('category', 'sale')
             .eq('is_cancelled', false)
             .gte('created_at', startIso)
             .lt('created_at', endIso)
-            .order('created_at', ascending: false);
+            .order('created_at', ascending: false)
+            .limit(200);
 
-        for (var row in response as List) {
+        final remoteRows = List<Map<String, dynamic>>.from(response as List);
+        await warmPartyNames(remoteRows.map((r) => r['party_id']));
+
+        for (final row in remoteRows) {
           final isOrder = row['source'] == 'order_delivery';
-          final reference = isOrder ? (row['order_id'] ?? row['id']) : row['id'];
+          final reference = isOrder
+              ? (row['order_id'] ?? row['id'])
+              : row['id'];
           final totalAmount = (row['total_amount'] as num?)?.toDouble() ?? 0.0;
           final amountPaid = (row['amount_paid'] as num?)?.toDouble() ?? 0.0;
-          
-          String customerName = 'Client Inconnu';
-          if (row['party_id'] != null) {
-            final profile = await profileService.getProfileOffline(row['party_id']);
-            if (profile != null) customerName = profile.name;
-          }
+          final pid = row['party_id']?.toString();
+          final customerName =
+              (pid != null ? nameByPartyId[pid] : null) ?? 'Client Inconnu';
 
           salesList.add({
             'id': row['id'],
             'type': isOrder ? 'order' : 'direct_sale',
-            'reference': reference.toString().substring(0, 8),
+            'reference': shortRef(reference),
             'customer_name': customerName,
             'total_amount': totalAmount,
             'amount_paid': amountPaid,
@@ -527,6 +710,15 @@ class TransactionService {
       final db = await _db.database;
       final localSales = await db.query(
         'transactions',
+        columns: [
+          'id',
+          'source',
+          'order_id',
+          'total_amount',
+          'amount_paid',
+          'party_id',
+          'created_at',
+        ],
         where: remoteLoaded
             ? 'category = ? AND (created_by = ? OR driver_id = ?) AND is_synced = 0'
             : 'category = ? AND (created_by = ? OR driver_id = ?)',
@@ -534,46 +726,47 @@ class TransactionService {
         orderBy: 'created_at DESC',
       );
 
-      for (var row in localSales) {
+      final todayLocalSales = <Map<String, dynamic>>[];
+      for (final row in localSales) {
         final createdAtStr = row['created_at'] as String?;
-        if (createdAtStr != null) {
-          final createdAt = DateTime.tryParse(createdAtStr);
-          if (createdAt != null) {
-            final localCreatedAt = createdAt.toLocal();
-            if (localCreatedAt.isAfter(startOfDay.subtract(const Duration(milliseconds: 1))) &&
-                localCreatedAt.isBefore(endOfDay)) {
-              
-              final isOrder = row['source'] == 'order_delivery';
-              final reference = isOrder ? (row['order_id'] ?? row['id']) : row['id'];
-              final totalAmount = (row['total_amount'] as num?)?.toDouble() ?? 0.0;
-              final amountPaid = (row['amount_paid'] as num?)?.toDouble() ?? 0.0;
-              
-              String customerName = 'Client Inconnu';
-              if (row['party_id'] != null) {
-                 final profile = await profileService.getProfileOffline(row['party_id'] as String);
-                 if (profile != null) {
-                    customerName = profile.name;
-                 }
-              }
-
-              salesList.add({
-                'id': row['id'],
-                'type': isOrder ? 'order' : 'direct_sale',
-                'reference': reference.toString().substring(0, 8),
-                'customer_name': customerName,
-                'total_amount': totalAmount,
-                'amount_paid': amountPaid,
-                'remaining_debt': totalAmount - amountPaid,
-                'created_at': row['created_at'],
-              });
-            }
-          }
+        if (createdAtStr == null) continue;
+        final createdAt = DateTime.tryParse(createdAtStr);
+        if (createdAt == null) continue;
+        final localCreatedAt = createdAt.toLocal();
+        if (localCreatedAt.isAfter(
+              startOfDay.subtract(const Duration(milliseconds: 1)),
+            ) &&
+            localCreatedAt.isBefore(endOfDay)) {
+          todayLocalSales.add(row);
         }
+      }
+
+      await warmPartyNames(todayLocalSales.map((r) => r['party_id']));
+
+      for (final row in todayLocalSales) {
+        final isOrder = row['source'] == 'order_delivery';
+        final reference = isOrder ? (row['order_id'] ?? row['id']) : row['id'];
+        final totalAmount = (row['total_amount'] as num?)?.toDouble() ?? 0.0;
+        final amountPaid = (row['amount_paid'] as num?)?.toDouble() ?? 0.0;
+        final pid = row['party_id']?.toString();
+        final customerName =
+            (pid != null ? nameByPartyId[pid] : null) ?? 'Client Inconnu';
+
+        salesList.add({
+          'id': row['id'],
+          'type': isOrder ? 'order' : 'direct_sale',
+          'reference': shortRef(reference),
+          'customer_name': customerName,
+          'total_amount': totalAmount,
+          'amount_paid': amountPaid,
+          'remaining_debt': totalAmount - amountPaid,
+          'created_at': row['created_at'],
+        });
       }
     } catch (e) {
       debugPrint('Error fetching local sales transactions: $e');
     }
-    
+
     return salesList;
   }
 
@@ -613,10 +806,12 @@ class TransactionService {
           'p_items': items.map((e) => e.toJson()).toList(),
           'p_apply_to_debt': applyToDebt,
           'p_pre_order_id': null,
-          'p_notes': (notes != null && notes.trim().isNotEmpty) ? notes.trim() : null,
+          'p_notes': (notes != null && notes.trim().isNotEmpty)
+              ? notes.trim()
+              : null,
         },
       );
-      
+
       return response.toString();
     } catch (e) {
       debugPrint('Error processing return: $e');

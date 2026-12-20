@@ -5,6 +5,7 @@ import '../utils/formatters.dart';
 import '../services/transaction_service.dart';
 import '../services/cash_register_service.dart';
 import '../services/receipt_service.dart';
+import '../widgets/offline_banner.dart';
 
 class ReturnProcessingScreen extends StatefulWidget {
   final Map<String, dynamic> transaction;
@@ -250,11 +251,15 @@ class _ReturnProcessingScreenState extends State<ReturnProcessingScreen> {
       appBar: AppBar(
         title: Text(widget.isSaleReturn ? 'Retour Vente' : 'Retour Achat'),
       ),
-      body: _isProcessing
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                Expanded(
+      body: Column(
+        children: [
+          const OfflineBanner(isAdmin: false),
+          Expanded(
+            child: _isProcessing
+                ? const Center(child: CircularProgressIndicator())
+                : Column(
+                    children: [
+                      Expanded(
                   child: ListView.builder(
                     itemCount: _returnItems.length,
                     itemBuilder: (context, index) {
@@ -342,9 +347,17 @@ class _ReturnProcessingScreenState extends State<ReturnProcessingScreen> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Theme.of(context).colorScheme.surface,
+                    border: Border(
+                      top: BorderSide(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .outlineVariant
+                            .withValues(alpha: 0.4),
+                      ),
+                    ),
                     boxShadow: [
-                      BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, -5))
+                      BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 10, offset: const Offset(0, -5))
                     ],
                   ),
                   child: SafeArea(
@@ -377,6 +390,9 @@ class _ReturnProcessingScreenState extends State<ReturnProcessingScreen> {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
     );
   }
 }

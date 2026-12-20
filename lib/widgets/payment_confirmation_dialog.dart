@@ -255,9 +255,17 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.blue.shade50,
+                    color: Theme.of(context)
+                        .colorScheme
+                        .primaryContainer
+                        .withValues(alpha: 0.35),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.blue.shade200),
+                    border: Border.all(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.35),
+                    ),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -299,9 +307,9 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
                           padding: const EdgeInsets.only(top: 4),
                           child: Row(
                             children: [
-                              const Icon(Icons.phone, size: 14, color: Colors.black54),
+                              Icon(Icons.phone, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                               const SizedBox(width: 8),
-                              Text(_lockedClient!.phone!, style: const TextStyle(color: Colors.black87)),
+                              Text(_lockedClient!.phone!, style: TextStyle(color: Theme.of(context).colorScheme.onSurface)),
                             ],
                           ),
                         ),
@@ -310,9 +318,9 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
                           padding: const EdgeInsets.only(top: 4),
                           child: Row(
                             children: [
-                              const Icon(Icons.location_on, size: 14, color: Colors.black54),
+                              Icon(Icons.location_on, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                               const SizedBox(width: 8),
-                              Expanded(child: Text(_lockedClient!.address!, style: const TextStyle(color: Colors.black87))),
+                              Expanded(child: Text(_lockedClient!.address!, style: TextStyle(color: Theme.of(context).colorScheme.onSurface))),
                             ],
                           ),
                         ),
@@ -321,7 +329,7 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
                           padding: const EdgeInsets.only(top: 8),
                           child: Row(
                             children: [
-                              const Text('Dette actuelle:', style: TextStyle(color: Colors.black54, fontSize: 13)),
+                              Text('Dette actuelle:', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13)),
                               const SizedBox(width: 8),
                               Text(formatCurrency(_selectedCustomerDebt!), style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
                             ],
@@ -336,9 +344,9 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: Theme.of(context).colorScheme.surface,
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade300),
+                    border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -490,10 +498,10 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
                   Container(
                     constraints: const BoxConstraints(maxHeight: 250),
                     decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(color: Colors.grey.shade300),
+                      color: Theme.of(context).colorScheme.surface,
+                      border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
                       borderRadius: BorderRadius.circular(8),
-                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, 4))],
+                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 10, offset: const Offset(0, 4))],
                     ),
                     child: _isSearching
                         ? const Padding(padding: EdgeInsets.all(16.0), child: Center(child: CircularProgressIndicator()))
@@ -567,15 +575,27 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade50,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .surfaceContainerHighest
+                      .withValues(alpha: 0.45),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey.shade200),
+                  border: Border.all(
+                    color: Theme.of(context).colorScheme.outlineVariant,
+                  ),
                 ),
                 child: Column(
                   children: [
                     Row(
                       children: [
-                        const Expanded(child: Text('Total (nouvelle facture) :', style: TextStyle(color: Colors.black87))),
+                        Expanded(
+                          child: Text(
+                            'Total (nouvelle facture) :',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.onSurface,
+                            ),
+                          ),
+                        ),
                         Text(formatCurrency(widget.totalAmount), style: const TextStyle(fontWeight: FontWeight.bold)),
                       ],
                     ),

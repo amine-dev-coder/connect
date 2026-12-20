@@ -286,6 +286,50 @@ class SyncService {
                         ),
                       )
                       .catchError((_) => 0);
+                } else if (tableName == DbConstants.profiles) {
+                  // Remap temporary customer/supplier IDs in local SQLite tables
+                  await _db.database
+                      .then((db) async {
+                        await db.update(
+                          DbConstants.orders,
+                          {'customer_id': newId},
+                          where: 'customer_id = ?',
+                          whereArgs: [oldId],
+                        );
+                        await db.update(
+                          'transactions',
+                          {'party_id': newId},
+                          where: 'party_id = ?',
+                          whereArgs: [oldId],
+                        );
+                        await db.update(
+                          'pre_orders',
+                          {'party_id': newId},
+                          where: 'party_id = ?',
+                          whereArgs: [oldId],
+                        );
+                      })
+                      .catchError((_) {});
+
+                  // Remap temporary profile IDs in all dependent PENDING queue items
+                  const profileFkMappings = <MapEntry<String, String>>[
+                    MapEntry(DbConstants.orders, 'customer_id'),
+                    MapEntry('transactions', 'party_id'),
+                    MapEntry('pre_orders', 'party_id'),
+                    MapEntry('rpc:confirm_order_delivery', 'p_customer_id'),
+                    MapEntry('rpc:process_sale_transaction', 'p_customer_id'),
+                    MapEntry('rpc:process_purchase_transaction', 'p_supplier_id'),
+                    MapEntry('rpc:process_payment_allocation', 'p_party_id'),
+                    MapEntry('rpc:execute_exclusive_payment', 'p_party_id'),
+                  ];
+                  for (final mapping in profileFkMappings) {
+                    await _remapQueuedFk(
+                      mapping.key,
+                      mapping.value,
+                      oldId,
+                      newId,
+                    );
+                  }
                 }
 
                 // 🔄 GENERIC: Update all other PENDING items in the queue for the SAME table
@@ -398,11 +442,18 @@ class SyncService {
 
       if (action == 'RPC' && tableName.toString().startsWith('rpc:')) {
         final rpcName = tableName.toString().substring(4);
-        final rpcParams = Map<String, dynamic>.from(data);
-        if (rpcParams['p_order_id'] is String) {
-          rpcParams['p_order_id'] = _resolveOfflineUuid(
-            rpcParams['p_order_id'] as String,
-          );
+        final rpcParams = Map<String, dynamic>.from(data)
+          ..removeWhere((k, _) => k.startsWith('_'));
+        for (final key in const [
+          'p_order_id',
+          'p_customer_id',
+          'p_supplier_id',
+          'p_party_id',
+        ]) {
+          final val = rpcParams[key];
+          if (val is String && _isTempId(val)) {
+            rpcParams[key] = _resolveOfflineUuid(val);
+          }
         }
         final rpcRes = await _supabase.rpc(rpcName, params: rpcParams);
         if (rpcRes is Map<String, dynamic>) {
@@ -427,6 +478,9 @@ class SyncService {
           'order_id',
           'converted_transaction_id',
           'register_id',
+          'party_id',
+          'customer_id',
+          'supplier_id',
         ]) {
           if (syncData[fkKey] is String &&
               _isTempId(syncData[fkKey] as String)) {

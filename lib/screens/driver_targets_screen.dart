@@ -5,6 +5,7 @@ import '../l10n/app_localizations.dart';
 import '../services/kpi_target_service.dart';
 import '../services/sync_service.dart';
 import '../utils/formatters.dart';
+import '../widgets/offline_banner.dart';
 
 class DriverTargetsScreen extends StatefulWidget {
   const DriverTargetsScreen({super.key});
@@ -85,63 +86,77 @@ class _DriverTargetsScreenState extends State<DriverTargetsScreen> {
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Text('${l10n.error}: $_error'))
-              : _progress == null || !_progress!.hasAnyTarget
-                  ? _buildEmptyState(l10n)
-                  : RefreshIndicator(
-                      onRefresh: _loadProgress,
-                      child: ListView(
-                        padding: const EdgeInsets.all(16),
-                        children: [
-                          if (_progress!.hasPendingSync || _progress!.isFromCache)
-                            _buildStatusChips(l10n, _progress!),
-                          if (_progress!.activeException != null) ...[
-                            _buildChallengeBanner(l10n, _progress!.activeException!),
-                            const SizedBox(height: 16),
-                          ],
-                          if (_progress!.revenue.hasMonthTarget || _progress!.revenue.monthActual > 0)
-                            _buildMetricCard(
-                              title: l10n.monthlyRevenueTarget,
-                              metric: _progress!.revenue,
-                              daysRemaining: _progress!.daysRemaining,
-                              accentColor: const Color(0xFF2563EB),
-                              icon: Icons.trending_up,
-                              l10n: l10n,
-                            ),
-                          if (_progress!.collections.hasMonthTarget || _progress!.collections.monthActual > 0) ...[
-                            const SizedBox(height: 16),
-                            _buildMetricCard(
-                              title: l10n.monthlyCollectionsTarget,
-                              metric: _progress!.collections,
-                              daysRemaining: _progress!.daysRemaining,
-                              accentColor: const Color(0xFF059669),
-                              icon: Icons.payments_outlined,
-                              l10n: l10n,
-                            ),
-                          ],
-                          const SizedBox(height: 24),
-                          Text(
-                            '${l10n.annualBreakdown} (${_progress!.year})',
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
+      body: Column(
+        children: [
+          OfflineBanner(isAdmin: false, onReconnect: _loadProgress),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? Center(child: Text('${l10n.error}: $_error'))
+                    : _progress == null || !_progress!.hasAnyTarget
+                        ? _buildEmptyState(l10n)
+                        : RefreshIndicator(
+                            onRefresh: _loadProgress,
+                            child: ListView(
+                              padding: const EdgeInsets.all(16),
+                              children: [
+                                if (_progress!.hasPendingSync ||
+                                    _progress!.isFromCache)
+                                  _buildStatusChips(l10n, _progress!),
+                                if (_progress!.activeException != null) ...[
+                                  _buildChallengeBanner(
+                                    l10n,
+                                    _progress!.activeException!,
+                                  ),
+                                  const SizedBox(height: 16),
+                                ],
+                                if (_progress!.revenue.hasMonthTarget ||
+                                    _progress!.revenue.monthActual > 0)
+                                  _buildMetricCard(
+                                    title: l10n.monthlyRevenueTarget,
+                                    metric: _progress!.revenue,
+                                    daysRemaining: _progress!.daysRemaining,
+                                    accentColor: const Color(0xFF2563EB),
+                                    icon: Icons.trending_up,
+                                    l10n: l10n,
+                                  ),
+                                if (_progress!.collections.hasMonthTarget ||
+                                    _progress!.collections.monthActual > 0) ...[
+                                  const SizedBox(height: 16),
+                                  _buildMetricCard(
+                                    title: l10n.monthlyCollectionsTarget,
+                                    metric: _progress!.collections,
+                                    daysRemaining: _progress!.daysRemaining,
+                                    accentColor: const Color(0xFF059669),
+                                    icon: Icons.payments_outlined,
+                                    l10n: l10n,
+                                  ),
+                                ],
+                                const SizedBox(height: 24),
+                                Text(
+                                  '${l10n.annualBreakdown} (${_progress!.year})',
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                ..._progress!.monthlyBreakdown
+                                    .where((m) =>
+                                        m.revenueTarget > 0 ||
+                                        m.collectionsTarget > 0 ||
+                                        m.revenueActual > 0 ||
+                                        m.collectionsActual > 0 ||
+                                        m.monthNum ==
+                                            _progress!.asOfDate.month)
+                                    .map((m) => _buildMonthlyHistoryTile(m, l10n)),
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          ..._progress!.monthlyBreakdown
-                              .where((m) =>
-                                  m.revenueTarget > 0 ||
-                                  m.collectionsTarget > 0 ||
-                                  m.revenueActual > 0 ||
-                                  m.collectionsActual > 0 ||
-                                  m.monthNum == _progress!.asOfDate.month)
-                              .map((m) => _buildMonthlyHistoryTile(m, l10n)),
-                        ],
-                      ),
-                    ),
+          ),
+        ],
+      ),
     );
   }
 

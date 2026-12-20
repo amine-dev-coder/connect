@@ -228,6 +228,14 @@ class KpiTargetService {
     return null;
   }
 
+  Future<Map<String, dynamic>?> getCachedDashboardWorkspace(String userId) async {
+    final cached = await _cache.getCache('driver_dashboard_workspace_$userId');
+    if (cached is Map) {
+      return Map<String, dynamic>.from(cached);
+    }
+    return null;
+  }
+
   Future<DriverKpiProgress> parseProgressWithPending(
     Map<String, dynamic> payload, {
     String? driverId,
@@ -359,13 +367,45 @@ class KpiTargetService {
           if (rowDriver != null && rowDriver != driverId) continue;
 
           final totalAmount = (data['p_total_amount'] as num?)?.toDouble() ?? 0.0;
+          final discount = (data['p_discount'] as num?)?.toDouble() ?? 0.0;
+          final netTotal = (totalAmount - discount).clamp(0.0, totalAmount);
           final paidAmount = (data['p_paid_amount'] as num?)?.toDouble() ?? 0.0;
 
           count++;
-          todayRev += totalAmount;
-          monthRev += totalAmount;
+          todayRev += netTotal;
+          monthRev += netTotal;
           todayCol += paidAmount;
           monthCol += paidAmount;
+        } else if (tableName == 'rpc:process_sale_transaction') {
+          final rowDriver = data['_driver_id']?.toString();
+          if (rowDriver != null && rowDriver != driverId) continue;
+
+          final rawItems = data['p_items'];
+          double subtotal = 0.0;
+          if (rawItems is List) {
+            for (final it in rawItems) {
+              if (it is Map) {
+                subtotal += (it['total_price'] as num?)?.toDouble() ?? 0.0;
+              }
+            }
+          }
+          final discount = (data['p_discount'] as num?)?.toDouble() ?? 0.0;
+          final netTotal = (subtotal - discount).clamp(0.0, subtotal);
+          final paidAmount = (data['p_amount_paid'] as num?)?.toDouble() ?? 0.0;
+
+          final createdStr = data['_created_at']?.toString() ?? row['created_at']?.toString();
+          final parsed = createdStr != null ? DateTime.tryParse(createdStr)?.toLocal() : nowLocal;
+          final txDate = parsed ?? nowLocal;
+          if (txDate.year != nowLocal.year || txDate.month != nowLocal.month) continue;
+
+          final isToday = DateTime(txDate.year, txDate.month, txDate.day) == todayDate;
+          count++;
+          monthRev += netTotal;
+          monthCol += paidAmount;
+          if (isToday) {
+            todayRev += netTotal;
+            todayCol += paidAmount;
+          }
         }
       }
 

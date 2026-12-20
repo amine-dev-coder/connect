@@ -94,23 +94,19 @@ class OrderService {
           final db = await _db.database;
           final batch = db.batch();
           for (final order in orders) {
-            batch.insert(
-              'orders',
-              {
-                'id': order.id,
-                'customer_id': order.customerId,
-                'driver_id': order.driverId,
-                'total_amount': order.totalAmount,
-                'paid_amount': order.paidAmount,
-                'status': order.status.toMap,
-                'created_at': order.createdAt.toIso8601String(),
-                'delivered_at': order.deliveredAt?.toIso8601String(),
-                'delivered_by': order.deliveredBy,
-                'delivery_date': order.deliveryDate,
-                'is_synced': 1,
-              },
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            batch.insert('orders', {
+              'id': order.id,
+              'customer_id': order.customerId,
+              'driver_id': order.driverId,
+              'total_amount': order.totalAmount,
+              'paid_amount': order.paidAmount,
+              'status': order.status.toMap,
+              'created_at': order.createdAt.toIso8601String(),
+              'delivered_at': order.deliveredAt?.toIso8601String(),
+              'delivered_by': order.deliveredBy,
+              'delivery_date': order.deliveryDate,
+              'is_synced': 1,
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
           await batch.commit(noResult: true);
         }
@@ -170,23 +166,19 @@ class OrderService {
           final db = await _db.database;
           final batch = db.batch();
           for (final order in orders) {
-            batch.insert(
-              'orders',
-              {
-                'id': order.id,
-                'customer_id': order.customerId,
-                'driver_id': order.driverId,
-                'total_amount': order.totalAmount,
-                'paid_amount': order.paidAmount,
-                'status': order.status.toMap,
-                'created_at': order.createdAt.toIso8601String(),
-                'delivered_at': order.deliveredAt?.toIso8601String(),
-                'delivered_by': order.deliveredBy,
-                'delivery_date': order.deliveryDate,
-                'is_synced': 1,
-              },
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+            batch.insert('orders', {
+              'id': order.id,
+              'customer_id': order.customerId,
+              'driver_id': order.driverId,
+              'total_amount': order.totalAmount,
+              'paid_amount': order.paidAmount,
+              'status': order.status.toMap,
+              'created_at': order.createdAt.toIso8601String(),
+              'delivered_at': order.deliveredAt?.toIso8601String(),
+              'delivered_by': order.deliveredBy,
+              'delivery_date': order.deliveryDate,
+              'is_synced': 1,
+            }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
           await batch.commit(noResult: true);
         }
@@ -337,12 +329,43 @@ class OrderService {
   }
 
   Stream<List<Map<String, dynamic>>> getSellerOrdersStream(String sellerId) {
-    // Broaden stream to all non-delivered orders to ensure visibility of new customer orders
     return _client
         .from('orders')
         .stream(primaryKey: ['id'])
-        .neq('status', OrderStatus.delivered.toMap)
+        .eq('status', OrderStatus.pending.toMap)
         .order('created_at', ascending: false);
+  }
+
+  /// Subscribes to lightweight Postgres change events on `public.orders`
+  /// without pulling an initial full-table snapshot of historical orders.
+  RealtimeChannel subscribeToSellerOrders(
+    String sellerId, {
+    required void Function(bool isNewPending) onRelevantEvent,
+  }) {
+    final channel = _client.channel('driver_orders_$sellerId');
+    channel
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'orders',
+          callback: (payload) {
+            final record = payload.newRecord.isNotEmpty
+                ? payload.newRecord
+                : payload.oldRecord;
+            final drv = record['driver_id']?.toString();
+            final prevDrv = payload.oldRecord['driver_id']?.toString();
+            if (drv != null && drv != sellerId && prevDrv != sellerId) {
+              return;
+            }
+            final isNewPending =
+                payload.eventType == PostgresChangeEvent.insert &&
+                record['status']?.toString() == 'pending' &&
+                (drv == null || drv == sellerId);
+            onRelevantEvent(isNewPending);
+          },
+        )
+        .subscribe();
+    return channel;
   }
 
   // ✅✅✅ FIXED METHOD - Correctly handles JSONB 'items' column in orders table ✅✅✅
@@ -461,18 +484,82 @@ class OrderService {
     List<Map<String, dynamic>> items,
     double totalAmount,
   ) async {
-    final data = {'items': items, 'total_amount': totalAmount};
+    if (items.isEmpty) {
+      throw Exception('La commande doit contenir au moins un article.');
+    }
+    for (final it in items) {
+      final q = (it['quantity'] as num?)?.toInt() ?? 0;
+      if (q < 1) {
+        throw Exception(
+          'Quantité invalide : chaque article doit avoir qty >= 1.',
+        );
+      }
+    }
+
+    final localRows = await _db.query(
+      'orders',
+      where: 'id = ?',
+      whereArgs: [orderId],
+    );
+    if (localRows.isNotEmpty) {
+      final localStatus =
+          localRows.first['status']?.toString().toLowerCase() ?? 'pending';
+      if (localStatus == 'delivered' || localStatus == 'cancelled') {
+        throw Exception(
+          'Impossible de modifier une commande déjà livrée ou annulée.',
+        );
+      }
+    }
+
+    final normalizedItems = items.map((it) {
+      final copy = Map<String, dynamic>.from(it);
+      final qty = (copy['quantity'] as num?)?.toInt() ?? 1;
+      final disc = ((copy['discount_percent'] as num?)?.toDouble() ?? 0.0)
+          .clamp(0.0, 100.0);
+      final unit =
+          (copy['unit_price'] as num?)?.toDouble() ??
+          (qty > 0
+              ? (((copy['total_price'] as num?)?.toDouble() ?? 0.0) / qty)
+              : 0.0);
+      final lineTotal =
+          ((unit * qty * (1.0 - disc / 100.0)) * 100).roundToDouble() / 100.0;
+      copy['quantity'] = qty;
+      copy['unit_price'] = unit;
+      copy['discount_percent'] = disc;
+      copy['total_price'] = lineTotal;
+      return copy;
+    }).toList();
+
+    final safeTotal = normalizedItems.fold<double>(
+      0.0,
+      (sum, it) => sum + ((it['total_price'] as num?)?.toDouble() ?? 0.0),
+    );
+    final roundedTotal = (safeTotal * 100).roundToDouble() / 100.0;
+    final data = {'items': normalizedItems, 'total_amount': roundedTotal};
 
     final connected = await _connectivity.isConnected();
     if (connected) {
       try {
+        final remoteCheck = await _client
+            .from('orders')
+            .select('status')
+            .eq('id', orderId)
+            .maybeSingle();
+        final remoteStatus =
+            remoteCheck?['status']?.toString().toLowerCase() ?? '';
+        if (remoteStatus == 'delivered' || remoteStatus == 'cancelled') {
+          throw Exception(
+            'Impossible de modifier une commande déjà livrée ou annulée.',
+          );
+        }
+
         await _client.from('orders').update(data).eq('id', orderId);
         await _db.database.then(
           (db) => db.update(
             'orders',
             {
-              'total_amount': totalAmount,
-              'items_json': json.encode(items),
+              'total_amount': roundedTotal,
+              'items_json': json.encode(normalizedItems),
               'is_synced': 1,
             },
             where: 'id = ?',
@@ -481,6 +568,10 @@ class OrderService {
         );
         return;
       } catch (e) {
+        if (e.toString().contains('livrée') ||
+            e.toString().contains('annulée')) {
+          rethrow;
+        }
         debugPrint('Remote update failed, falling back to offline: $e');
       }
     }
@@ -490,8 +581,8 @@ class OrderService {
       (db) => db.update(
         'orders',
         {
-          'total_amount': totalAmount,
-          'items_json': json.encode(items),
+          'total_amount': roundedTotal,
+          'items_json': json.encode(normalizedItems),
           'is_synced': 0,
         },
         where: 'id = ?',
@@ -566,6 +657,7 @@ class OrderService {
     final customerId = (rpcRes is Map ? rpcRes['customer_id'] : null)
         ?.toString();
 
+    final shortOrderRef = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
     if (customerId != null && customerId.isNotEmpty) {
       try {
         await _client.rpc(
@@ -574,7 +666,7 @@ class OrderService {
             'user_id': customerId,
             'title': 'Livraison en cours 🚚',
             'body':
-                'Votre commande #${orderId.substring(0, 8)} est en cours de livraison.',
+                'Votre commande #$shortOrderRef est en cours de livraison.',
             'data': {'order_id': orderId, 'type': 'order_delivering'},
           },
         );

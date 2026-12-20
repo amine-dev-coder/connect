@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/formatters.dart';
 import '../services/transaction_service.dart';
+import '../widgets/offline_banner.dart';
 import 'order_details_screen.dart';
 
 class TodaySalesScreen extends StatefulWidget {
@@ -69,9 +70,16 @@ class _TodaySalesScreenState extends State<TodaySalesScreen> {
           ),
         ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : _buildContent(),
+      body: Column(
+        children: [
+          OfflineBanner(isAdmin: false, onReconnect: _loadSalesData),
+          Expanded(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _buildContent(),
+          ),
+        ],
+      ),
     );
   }
 

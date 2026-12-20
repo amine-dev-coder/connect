@@ -8,6 +8,7 @@ import '../l10n/app_localizations.dart';
 import '../models/supplier.dart';
 import '../models/purchase.dart';
 import '../models/product.dart';
+import '../services/storage_service.dart';
 import '../services/supplier_service.dart';
 import '../models/transaction_item.dart';
 import '../models/pre_order.dart';
@@ -16,11 +17,14 @@ import '../services/transaction_service.dart';
 import '../services/pre_order_service.dart';
 import '../services/receipt_service.dart';
 import '../services/cash_register_service.dart';
+import '../services/connectivity_service.dart';
+import '../services/stock_service.dart';
 
 import '../utils/formatters.dart';
 import '../widgets/supplier_purchase_payment_dialog.dart';
 import '../widgets/supplier_creation_dialog.dart';
 import '../widgets/hardware_barcode_listener.dart';
+import '../widgets/offline_banner.dart';
 import '../widgets/pre_order_save_dialog.dart';
 import '../services/product_service.dart' as import_product_service;
 import 'product_form_screen.dart';
@@ -270,7 +274,23 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
     }
   }
 
+  bool get _isAdmin {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    return uid != null && StorageService().getUserRoleForUser(uid) == 'admin';
+  }
+
   Future<void> _createNewProduct() async {
+    if (!_isAdmin) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Création produit réservée à l\'administrateur.',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
     final Product? newProduct = await Navigator.push(
       context,
       MaterialPageRoute(builder: (ctx) => const ProductFormScreen()),
@@ -314,7 +334,22 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
       return;
     }
 
-    // 1. Fetch previous debt if not pre-order (PreOrders don't impact debt immediately but good for info, though we only show dialog for normal purchase)
+    // Online guard for financial purchase mutations
+    if (!widget.isPreOrder && !await ConnectivityService().isConnected()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Connexion internet requise pour enregistrer un achat.',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
+    }
+
+    // 1. Fetch previous debt if not pre-order
     double previousDebt = 0;
     try {
       previousDebt = await SupplierService().getDebt(_selectedSupplier!.id);
@@ -341,16 +376,31 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
       paidAmount = (result['paid'] ?? 0.0).toDouble();
       discount = (result['discount'] ?? 0.0).toDouble();
 
-      // CASH BALANCE VALIDATION FOR PURCHASE
+      // CASH REGISTER OPEN + BALANCE VALIDATION FOR PURCHASE
       if (paidAmount > 0) {
         try {
           final cashService = CashRegisterService();
-          final currentBalance = await cashService.getCurrentBalance();
-          if (currentBalance < paidAmount) {
+          final summary = await cashService.getCurrentCashSummary();
+          if (!summary.exists || summary.isClosed) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                    'Aucune caisse ouverte trouvée. Veuillez ouvrir votre caisse avant de payer en espèces.',
+                  ),
+                  backgroundColor: Colors.red,
+                ),
+              );
+            }
+            return;
+          }
+          if (summary.balance < paidAmount) {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('Solde insuffisant dans la caisse. Solde actuel: ${formatCurrency(currentBalance)}'),
+                  content: Text(
+                    'Solde insuffisant dans la caisse. Solde actuel: ${formatCurrency(summary.balance)}',
+                  ),
                   backgroundColor: Colors.red,
                 ),
               );
@@ -459,7 +509,7 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
                   'quantity': item.quantity,
                   'total_price': item.totalPrice,
                   'unit_price': item.unitPrice,
-                  'discount': item.discountPercent > 0 ? (item.unitPrice * (item.discountPercent / 100) * item.quantity) : 0.0,
+                  'discount_percent': item.discountPercent,
                   'reference': item.productReference,
                   'brand': item.productBrand,
                 }).toList(),
@@ -485,10 +535,14 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
         }
 
         if (generatedPdfPath != null) {
+          final cleanPoHex = savedId.replaceAll('-', '');
+          final shortPoHex =
+              (cleanPoHex.length > 8 ? cleanPoHex.substring(0, 8) : cleanPoHex)
+                  .toUpperCase();
           try {
             await Share.shareXFiles(
               [XFile(generatedPdfPath)],
-              text: 'Bon de Commande #BC-${savedId.replaceAll('-', '').substring(0, 8).toUpperCase()}',
+              text: 'Bon de Commande #BC-$shortPoHex',
             );
           } catch (e) {
             debugPrint('Error sharing PreOrder PDF: $e');
@@ -508,14 +562,64 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
       final debtAfter = ((previousDebt + (netTotal - cleanPaid)) * 100).roundToDouble() / 100;
 
       String? transactionId;
+      String? receiptRef;
+      double receiptSubtotal = _totalAmount;
+      double receiptDiscount = clampedDiscount;
+      double receiptPaid = cleanPaid;
+      double receiptDebtBefore = previousDebt;
+      double receiptDebtAfter = debtAfter;
+
       if (widget.sourcePreOrderId != null) {
-        final convRes = await PreOrderService().convertPreOrderAtomic(
+        // Persist edited items and discount BEFORE atomic conversion
+        final preOrderService = PreOrderService();
+        final poItems = finalItems
+            .map((i) => PreOrderItem(
+                  preOrderId: widget.sourcePreOrderId!,
+                  productId: i.productId,
+                  name: i.productName,
+                  quantity: i.quantity.toDouble(),
+                  unitPrice: i.unitPrice,
+                  totalPrice: i.totalPrice,
+                  discountPercent: i.discountPercent,
+                  productReference: i.reference,
+                  productBrand: i.brand,
+                ))
+            .toList();
+        final updatedPo = PreOrder(
+          id: widget.sourcePreOrderId!,
+          type: 'bon_commande',
+          partyId: _selectedSupplier!.id,
+          partyType: 'supplier',
+          status: _preOrderStatus,
+          totalAmount: netTotal,
+          discount: clampedDiscount,
+          notes: _preOrderNotes,
+          validUntil: _validUntil,
+          createdAt: DateTime.now().toUtc(),
+          createdBy: user.id,
+        );
+        await preOrderService.savePreOrderAtomic(
+          updatedPo,
+          poItems,
+          isEdit: true,
+        );
+
+        final convRes = await preOrderService.convertPreOrderAtomic(
           preOrderId: widget.sourcePreOrderId!,
           amountPaid: cleanPaid,
           paymentMethod: 'Espèces',
           allowRefusedOrCancelled: true,
         );
         transactionId = convRes['transaction_id']?.toString();
+        receiptRef = convRes['tx_doc_ref']?.toString();
+        final rpcNet = (convRes['total_amount'] as num?)?.toDouble();
+        receiptDiscount = (convRes['discount'] as num?)?.toDouble() ?? clampedDiscount;
+        if (rpcNet != null) {
+          receiptSubtotal = ((rpcNet + receiptDiscount) * 100).roundToDouble() / 100;
+        }
+        receiptPaid = (convRes['amount_paid'] as num?)?.toDouble() ?? cleanPaid;
+        receiptDebtBefore = (convRes['debt_before'] as num?)?.toDouble() ?? previousDebt;
+        receiptDebtAfter = (convRes['debt_after'] as num?)?.toDouble() ?? debtAfter;
       } else {
         final transactionItems = finalItems.map((item) {
           return TransactionItem(
@@ -523,7 +627,7 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
             productId: item.productId,
             name: item.productName,
             quantity: item.quantity,
-            unitPrice: item.discount, // LEDGER tracks REAL COST
+            unitPrice: item.unitPrice,
             totalPrice: item.totalPrice,
             discount: item.discountPercent,
           );
@@ -544,10 +648,13 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
       }
 
       if (transactionId == null) {
-        throw Exception('Transaction creation failed.');
+        throw Exception('Échec de la création de la transaction.');
       }
 
-      final displayId = transactionId.substring(0, 8).toUpperCase();
+      final displayId = receiptRef ??
+          (transactionId.length > 8
+              ? transactionId.substring(0, 8).toUpperCase()
+              : transactionId.toUpperCase());
 
       // 5. Generate Receipt PDF
       final pdfFile = await ReceiptService.generateReceipt(
@@ -569,10 +676,11 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
             'brand': item.brand,
           };
         }).toList(),
-        totalAmount: _totalAmount,
-        paidAmount: paidAmount,
-        previousDebt: previousDebt,
-        discount: discount,
+        totalAmount: receiptSubtotal,
+        paidAmount: receiptPaid,
+        previousDebt: receiptDebtBefore,
+        discount: receiptDiscount,
+        exactDebtAfter: receiptDebtAfter,
         isSupplierReceipt: true,
       );
 
@@ -652,7 +760,7 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
     } catch (e) {
       debugPrint('PURCHASE PROCESS ERROR: $e');
       if (mounted) {
-        String errorMsg = 'Error: $e';
+        String errorMsg = 'Erreur : $e';
         if (e.toString().contains('Cost tracking not configured')) {
           errorMsg = AppLocalizations.of(context)!.dbErrorCostTracking;
         }
@@ -737,6 +845,7 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
         ),
         body: Column(
           children: [
+            const OfflineBanner(isAdmin: false),
             // Supplier Search Bar
             Padding(
               padding: const EdgeInsets.all(16.0),
@@ -827,11 +936,13 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
                         border: OutlineInputBorder(),
                         prefixIcon: Icon(Icons.event),
                       ),
-                      child: Text(
-                        _validUntil != null
-                            ? _validUntil!.toLocal().toString().substring(0, 10)
-                            : 'Sélectionner une date',
-                      ),
+                      child: Text(() {
+                        if (_validUntil == null) {
+                          return 'Sélectionner une date';
+                        }
+                        final iso = _validUntil!.toLocal().toString();
+                        return iso.length >= 10 ? iso.substring(0, 10) : iso;
+                      }()),
                     ),
                   ),
                 ],
@@ -868,18 +979,20 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
                               textStyle: const TextStyle(fontSize: 16),
                             ),
                           ),
-                          const SizedBox(height: 12),
-                          ElevatedButton.icon(
-                            onPressed: _createNewProduct,
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add New Product'),
-                            style: ElevatedButton.styleFrom(
-                              padding: const EdgeInsets.all(16),
-                              textStyle: const TextStyle(fontSize: 16),
-                              backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
-                              foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                          if (_isAdmin) ...[
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              onPressed: _createNewProduct,
+                              icon: const Icon(Icons.add),
+                              label: const Text('Add New Product'),
+                              style: ElevatedButton.styleFrom(
+                                padding: const EdgeInsets.all(16),
+                                textStyle: const TextStyle(fontSize: 16),
+                                backgroundColor: Theme.of(context).colorScheme.secondaryContainer,
+                                foregroundColor: Theme.of(context).colorScheme.onSecondaryContainer,
+                              ),
                             ),
-                          ),
+                          ],
                         ],
                       ),
                     );
@@ -1175,7 +1288,7 @@ class _ProductPicker extends StatefulWidget {
 }
 
 class _ProductPickerState extends State<_ProductPicker> {
-  final _supplierService = SupplierService();
+  final _stockService = StockService();
   final _searchCtrl = TextEditingController();
   List<Product> _allProducts = [];
   List<Product> _filteredProducts = [];
@@ -1189,11 +1302,22 @@ class _ProductPickerState extends State<_ProductPicker> {
 
   Future<void> _loadProducts() async {
     try {
-      final products = await _supplierService.getAllProducts();
+      final uid = Supabase.instance.client.auth.currentUser?.id;
+      final isAdmin =
+          uid != null && StorageService().getUserRoleForUser(uid) == 'admin';
+      final cached = await _stockService.getCachedProducts(isAdmin: isAdmin);
+      if (cached.isNotEmpty && mounted) {
+        setState(() {
+          _allProducts = cached;
+          _filteredProducts = cached;
+          _isLoading = false;
+        });
+      }
+      final ws = await _stockService.getStockProducts(isAdmin: isAdmin);
       if (mounted) {
         setState(() {
-          _allProducts = products;
-          _filteredProducts = products;
+          _allProducts = ws.products;
+          _filteredProducts = ws.products;
           _isLoading = false;
         });
       }
@@ -1233,8 +1357,22 @@ class _ProductPickerState extends State<_ProductPicker> {
         // Product exists, return it to DriverPurchaseScreen
         if (mounted) Navigator.pop(context, product);
       } else {
-        // Doesn't exist, show option to create
+        final uid = Supabase.instance.client.auth.currentUser?.id;
+        final isAdmin =
+            uid != null && StorageService().getUserRoleForUser(uid) == 'admin';
         if (!mounted) return;
+        if (!isAdmin) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Produit introuvable ($scannedCode). Demandez à l\'administrateur de le créer.',
+              ),
+              backgroundColor: Colors.orange,
+            ),
+          );
+          return;
+        }
+        // Admin only: show option to create
         final create = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(

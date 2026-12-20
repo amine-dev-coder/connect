@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../l10n/app_localizations.dart';
 import '../utils/formatters.dart';
+import '../widgets/offline_banner.dart';
 
 class CashCountingScreen extends StatefulWidget {
   final String title;
@@ -158,6 +159,7 @@ class _CashCountingScreenState extends State<CashCountingScreen> {
       appBar: AppBar(title: Text(widget.title), centerTitle: true),
       body: Column(
         children: [
+          const OfflineBanner(isAdmin: false),
           if (widget.showExpectedBalance && widget.expectedBalance != null)
             Container(
               width: double.infinity,

@@ -7,6 +7,7 @@ import '../l10n/app_localizations.dart';
 import '../models/profile.dart';
 import '../providers/locale_provider.dart';
 import '../services/cash_register_service.dart';
+import '../services/connectivity_service.dart';
 import '../services/kpi_target_service.dart';
 import '../services/order_service.dart';
 import '../services/profile_service.dart' as profile_service_full;
@@ -82,7 +83,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   bool _initialOrdersTracked = false;
   bool _hasNewOrderAlert = false;
 
-  StreamSubscription? _orderSubscription;
+  RealtimeChannel? _ordersChannel;
   RealtimeChannel? _kpiRealtimeChannel;
   StreamSubscription? _kpiSyncSub;
   Timer? _debounceTimer;
@@ -104,7 +105,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   void dispose() {
     _pulseController.dispose();
     _scrollController.dispose();
-    _orderSubscription?.cancel();
+    _ordersChannel?.unsubscribe();
     _kpiRealtimeChannel?.unsubscribe();
     _kpiSyncSub?.cancel();
     _debounceTimer?.cancel();
@@ -155,41 +156,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
 
-    _orderSubscription?.cancel();
-    _orderSubscription = Supabase.instance.client
-        .from('orders')
-        .stream(primaryKey: ['id'])
-        .listen(
-          (data) {
-            final relevantPendingIds = <String>{};
-            bool anyRelevant = false;
-            for (final row in data) {
-              final drv = row['driver_id']?.toString();
-              if (drv == null || drv == user.id) {
-                anyRelevant = true;
-                if (row['status']?.toString() == 'pending') {
-                  final id = row['id']?.toString();
-                  if (id != null && id.isNotEmpty) {
-                    relevantPendingIds.add(id);
-                  }
-                }
-              }
-            }
-
-            if (_initialOrdersTracked &&
-                relevantPendingIds.difference(_knownOrderIds).isNotEmpty &&
-                mounted) {
-              setState(() => _hasNewOrderAlert = true);
-            }
-
-            if (anyRelevant) {
-              _debouncedWorkspaceReload();
-            }
-          },
-          onError: (error) {
-            debugPrint('Orders realtime warning: $error');
-          },
-        );
+    _ordersChannel?.unsubscribe();
+    _ordersChannel = _orderService.subscribeToSellerOrders(
+      user.id,
+      onRelevantEvent: (isNewPending) {
+        if (isNewPending && mounted && !_hasNewOrderAlert) {
+          setState(() => _hasNewOrderAlert = true);
+        }
+        _debouncedWorkspaceReload();
+      },
+    );
   }
 
   void _debouncedWorkspaceReload() {
@@ -227,6 +203,13 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     }
 
     try {
+      final isOnline = await ConnectivityService().isConnected();
+      if (!isOnline) {
+        await _loadFallbackData(user.id);
+        _retryCount = 0;
+        return;
+      }
+
       final workspace = await _kpiTargetService.getDashboardWorkspace();
       if (workspace != null) {
         await _applyWorkspace(workspace, user.id);
@@ -365,9 +348,27 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
   Future<void> _loadFallbackData(String userId) async {
     try {
       final rev = await _transactionService.getTodayTotalRevenue(userId);
-      final cashSummary = await _cashRegisterService.getCurrentCashSummary();
       final kpi = await _kpiTargetService.getDriverProgress(driverId: userId);
       final orders = await _orderService.getInProgressOrdersOffline(userId);
+
+      double cashBalance = 0.0;
+      bool isClosed = false;
+      bool regExists = false;
+      try {
+        final cashSummary = await _cashRegisterService.getCurrentCashSummary();
+        cashBalance = cashSummary.balance;
+        isClosed = cashSummary.isClosed;
+        regExists = cashSummary.exists;
+      } catch (_) {
+        final cachedWs = await _kpiTargetService.getCachedDashboardWorkspace(userId);
+        final cachedReg = cachedWs?['cash_register'];
+        if (cachedReg is Map) {
+          cashBalance = (cachedReg['balance'] as num?)?.toDouble() ?? 0.0;
+          isClosed = cachedReg['is_closed'] == true;
+          regExists = cachedReg['exists'] == true;
+        }
+        cashBalance += kpi?.pendingCollections ?? 0.0;
+      }
 
       for (final order in orders) {
         final cid = order['customer_id']?.toString();
@@ -389,9 +390,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       setState(() {
         _todayNetRevenue = rev;
         _todayCollections = kpi?.collections.todayActual ?? 0.0;
-        _currentCashBalance = cashSummary.balance;
-        _isRegisterClosed = cashSummary.isClosed;
-        _registerExists = cashSummary.exists;
+        _currentCashBalance = cashBalance;
+        _isRegisterClosed = isClosed;
+        _registerExists = regExists;
         _kpiProgress = kpi;
         _inProgressOrders = orders;
         _isLoading = false;
@@ -1885,7 +1886,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Acceptance failed: $e'),
+            content: Text('Échec de l\'acceptation : $e'),
             backgroundColor: Colors.red,
           ),
         );
@@ -1998,15 +1999,18 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             discount: discountAmount,
             previousDebt: debtBeforeDelivery,
           );
+          final rawOid = order['id']?.toString() ?? '';
+          final shortOid = (rawOid.length > 8 ? rawOid.substring(0, 8) : rawOid)
+              .toUpperCase();
           await Share.shareXFiles([
             XFile(receiptFile.path),
-          ], text: 'Order #${order['id'].toString().substring(0, 8)} Delivered');
+          ], text: 'Commande #$shortOid livrée');
         } catch (e) {
           debugPrint('Receipt generation failed: $e');
           if (mounted) {
             ScaffoldMessenger.of(
               context,
-            ).showSnackBar(SnackBar(content: Text('Receipt failed: $e')));
+            ).showSnackBar(SnackBar(content: Text('Échec du reçu : $e')));
           }
         }
 
@@ -2016,7 +2020,7 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Delivery failed: ${e.toString().split(':').last}'),
+            content: Text('Échec de la livraison : ${e.toString().split(':').last}'),
             backgroundColor: Colors.red,
           ),
         );
@@ -2226,19 +2230,19 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     showDialog(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        title: const Text('Language / Langue / لغة'),
+        title: const Text('Choisir la langue'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             ListTile(
-              title: const Text('English'),
+              title: const Text('Anglais'),
               onTap: () {
                 localeProvider.setLocale(const Locale('en'));
                 Navigator.pop(dialogCtx);
               },
             ),
             ListTile(
-              title: const Text('العربية'),
+              title: const Text('Arabe'),
               onTap: () {
                 localeProvider.setLocale(const Locale('ar'));
                 Navigator.pop(dialogCtx);

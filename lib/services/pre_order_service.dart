@@ -9,6 +9,7 @@ import '../models/pre_order_item.dart';
 import '../models/product.dart';
 import 'database_service.dart';
 import 'connectivity_service.dart';
+import 'storage_service.dart';
 import 'sync_service.dart';
 
 class PreOrderService {
@@ -402,7 +403,12 @@ class PreOrderService {
   /// Fetches Pre-Orders using `get_pre_orders_workspace` (single round-trip,
   /// zero N+1 queries, Africa/Algiers expiry & RLS visibility enforced),
   /// plus merges any local unsynced (`is_synced = 0`) drafts cleanly.
-  Future<List<PreOrder>> getPreOrders({String? type, String? status}) async {
+  Future<List<PreOrder>> getPreOrders({
+    String? type,
+    String? status,
+    int page = 1,
+    int pageSize = 150,
+  }) async {
     final isConnected = await _connectivity.isConnected();
     final List<PreOrder> onlineResults = [];
     bool fetchedOnline = false;
@@ -413,8 +419,8 @@ class PreOrderService {
           final dynamic ws = await _supabase.rpc('get_pre_orders_workspace', params: {
             'p_type': type,
             'p_status': status ?? 'Tous',
-            'p_page': 1,
-            'p_page_size': 150,
+            'p_page': page,
+            'p_page_size': pageSize,
             'p_include_lookups': false,
           }).timeout(const Duration(seconds: 10));
 
@@ -431,15 +437,15 @@ class PreOrderService {
             _supabase.rpc('get_pre_orders_workspace', params: {
               'p_type': 'devis',
               'p_status': status ?? 'Tous',
-              'p_page': 1,
-              'p_page_size': 150,
+              'p_page': page,
+              'p_page_size': pageSize,
               'p_include_lookups': false,
             }).timeout(const Duration(seconds: 10)),
             _supabase.rpc('get_pre_orders_workspace', params: {
               'p_type': 'bon_commande',
               'p_status': status ?? 'Tous',
-              'p_page': 1,
-              'p_page_size': 150,
+              'p_page': page,
+              'p_page_size': pageSize,
               'p_include_lookups': false,
             }).timeout(const Duration(seconds: 10)),
           ]);
@@ -466,6 +472,14 @@ class PreOrderService {
       final db = await _db.database;
       final List<String> clauses = [];
       final List<dynamic> whereArgs = [];
+      final uid = _supabase.auth.currentUser?.id;
+      final role = uid != null
+          ? StorageService().getUserRoleForUser(uid)
+          : StorageService().getUserRole();
+      if (uid != null && uid.isNotEmpty && role != 'admin') {
+        clauses.add('created_by = ?');
+        whereArgs.add(uid);
+      }
 
       if (fetchedOnline) {
         clauses.add('is_synced = 0');

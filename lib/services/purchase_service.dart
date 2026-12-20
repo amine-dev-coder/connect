@@ -1,11 +1,6 @@
-import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:uuid/uuid.dart';
-import '../models/purchase.dart';
-import 'cash_register_service.dart';
 import 'connectivity_service.dart';
-import 'database_service.dart';
 import 'persistent_cache_service.dart';
 import '../utils/date_logic.dart';
 
@@ -208,11 +203,8 @@ class PurchaseDetailWorkspaceResult {
 
 class PurchaseService {
   final SupabaseClient _client = Supabase.instance.client;
-  final DatabaseService _db = DatabaseService();
   final ConnectivityService _connectivity = ConnectivityService();
-  final CashRegisterService _cashBox = CashRegisterService();
   final PersistentCacheService _cache = PersistentCacheService();
-  final _uuid = const Uuid();
 
   static String _detailCacheKey(String period) => 'purchase_detail_ws_$period';
 
@@ -331,178 +323,5 @@ class PurchaseService {
           (e) => PurchaseLineFifoDetail.fromJson(Map<String, dynamic>.from(e)),
         )
         .toList();
-  }
-
-  /// Records a purchase with full cost tracking.
-  /// Generates UUID client-side to support offline sync consistency.
-  /// Records a purchase with full cost tracking.
-  /// Generates UUID client-side to support offline sync consistency.
-  /// Throws exception if validation fails or DB insert fails.
-  Future<String> createPurchase({
-    required String supplierId,
-    required String supplierName, // Added
-    required double totalAmount,
-    required double paidAmount, // Added
-    required double discount, // Added
-    required List<PurchaseItem> items,
-    required String buyerId,
-  }) async {
-    // 0. Validate Data
-    if (items.isEmpty) throw Exception('No items in purchase');
-
-    // CASH BOX VALIDATION
-    if (paidAmount > 0) {
-      final openRegister = await _cashBox.findActiveRegister();
-      if (openRegister == null) {
-        throw Exception(
-          'No cash register is open. Please open a cash register first.',
-        );
-      }
-
-      final currentBalance = await _cashBox.getCurrentBalance();
-      if (currentBalance < paidAmount) {
-        throw Exception(
-          'Insufficient balance. Current balance: ${currentBalance.toStringAsFixed(2)} DA',
-        );
-      }
-    }
-
-    for (var item in items) {
-      if (item.quantity <= 0) {
-        throw Exception(
-          'Quantity must be greater than 0 for ${item.productName}',
-        );
-      }
-      if (item.unitPrice <= 0) {
-        throw Exception(
-          'Purchase price must be greater than 0 for ${item.productName}',
-        );
-      }
-      if (item.resalePrice < 0) {
-        // Allowing 0 resale price if not set? No, user said valid price.
-        // But for safety against block on legacy, maybe let it slide?
-        // User plan says: "Validate ... prices > 0".
-        throw Exception(
-          'Resale price must be positive for ${item.productName}',
-        );
-      }
-    }
-
-    final connected = await _connectivity.isConnected();
-    if (!connected) {
-      throw Exception(
-        'Connexion internet requise pour enregistrer un achat (stock FIFO & caisse).',
-      );
-    }
-
-    final purchaseId = _uuid.v4(); // Always use valid UUID
-    final createdAt = DateTime.now().toUtc().toIso8601String();
-
-    final purchaseData = {
-      'id': purchaseId,
-      'supplier_id': supplierId,
-      'driver_id': buyerId, // Correct column name is driver_id
-      'total_amount': totalAmount,
-      'paid_amount': paidAmount, // Added
-      'discount': discount, // Added
-      'status': 'completed',
-      'created_at': createdAt,
-    };
-
-    if (connected) {
-      // START TRANSACTIONAL BLOCK (Manual Rollback)
-      try {
-        // Legacy WAC verification removed. FIFO is enforced purely via DB triggers.
-
-        // 1. Create Purchase Header (Pending)
-        await _client.from('purchases').insert({
-          ...purchaseData,
-          'status': 'pending', // Will be updated by RPC
-        });
-
-        // 2. Call RPC to update debt and mark as completed
-        // This ensures the supplier's debt is updated atomically with the payment
-        await _client.rpc(
-          'confirm_purchase_payment',
-          params: {
-            'p_purchase_id': purchaseId,
-            'p_supplier_id': supplierId,
-            'p_total_amount': totalAmount,
-            'p_paid_amount': paidAmount,
-            'p_discount': discount,
-            'p_paid_by': buyerId,
-          },
-        );
-
-        // 2. Process Items
-        for (var item in items) {
-          final double grossUnitPrice = item.unitPrice;
-          final double realUnitPrice = item.discount;
-          final int quantity = item.quantity;
-
-          // 2a. Insert Purchase Item
-          // unit_price = Gross, discount = Real (Net)
-          debugPrint(
-            'Online Purchase Item: ${item.productName}, qty: $quantity, gross: $grossUnitPrice, real: $realUnitPrice',
-          );
-          await _client.from('purchase_items').insert({
-            'purchase_id': purchaseId,
-            'product_id': item.productId,
-            'quantity': quantity,
-            'unit_price': grossUnitPrice,
-            'discount': realUnitPrice, // REAL PRICE
-            'total_price': item.totalPrice, // quantity * realUnitPrice
-          });
-
-          // 2c. Update Main Product Table Buying Price (Real Cost)
-          await _client
-              .from('products')
-              .update({'buying_price': realUnitPrice})
-              .eq('id', item.productId);
-        }
-
-        // Save to local (synced)
-        await _db.insert('purchases', {
-          ...purchaseData,
-          'status': 'completed', // RPC completed it
-          'items_json': json.encode(items.map((e) => e.toJson()).toList()),
-          'is_synced': 1,
-        });
-
-        // RECORD CASH TRANSACTION (If Paid) - ONLINE PATH
-        if (paidAmount > 0) {
-          final register = await _cashBox.findActiveRegister();
-          if (register != null) {
-            await _cashBox
-                .addTransaction(
-                  register.id,
-                  'Purchase - $supplierName',
-                  paidAmount,
-                  false, // Outflow
-                  'purchase',
-                )
-                .catchError((e) => debugPrint('Cash box recording failed: $e'));
-          }
-        }
-
-        return purchaseId;
-      } catch (e) {
-        debugPrint('Purchase failed: $e. Initiating Rollback...');
-        try {
-          await _client.from('purchases').delete().eq('id', purchaseId);
-          await _client
-              .from('purchase_items')
-              .delete()
-              .eq('purchase_id', purchaseId);
-        } catch (rollbackError) {
-          debugPrint('Rollback failed: $rollbackError');
-        }
-        rethrow;
-      }
-    }
-
-    throw Exception(
-      'Connexion internet requise pour enregistrer un achat (stock FIFO & caisse).',
-    );
   }
 }
