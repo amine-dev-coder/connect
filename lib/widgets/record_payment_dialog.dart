@@ -35,6 +35,7 @@ class RecordPaymentDialog extends StatefulWidget {
 class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
   final _formKey = GlobalKey<FormState>();
   final _amountController = TextEditingController();
+  final _discountController = TextEditingController(text: '0');
   final _notesController = TextEditingController();
   final _debtService = DebtService();
   final _currencyFormat = NumberFormat.currency(
@@ -133,6 +134,7 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
   @override
   void dispose() {
     _amountController.dispose();
+    _discountController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -145,8 +147,14 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
     return null;
   }
 
-  Future<bool> _confirmOverpayment(double amount) async {
-    final excess = amount - widget.totalDebt;
+  double _parseField(TextEditingController c) {
+    final raw = c.text.trim().replaceAll(' ', '').replaceAll(',', '.');
+    if (raw.isEmpty) return 0.0;
+    return double.tryParse(raw) ?? -1.0;
+  }
+
+  Future<bool> _confirmOverpayment(double totalSettled) async {
+    final excess = totalSettled - widget.totalDebt;
     final creditLabel = _isCustomer
         ? 'un solde créditeur (avance client)'
         : 'une avance fournisseur';
@@ -171,7 +179,7 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Le montant saisi (${_currencyFormat.format(amount)}) dépasse le solde dû (${_currencyFormat.format(widget.totalDebt)}) de ${_currencyFormat.format(excess)}.',
+              'Le total imputé (${_currencyFormat.format(totalSettled)}) dépasse le solde dû (${_currencyFormat.format(widget.totalDebt)}) de ${_currencyFormat.format(excess)}.',
             ),
             const SizedBox(height: 10),
             Text(
@@ -202,18 +210,36 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
 
-    final rawText = _amountController.text
-        .trim()
-        .replaceAll(' ', '')
-        .replaceAll(',', '.');
-    final amount = double.tryParse(rawText) ?? 0.0;
+    final amount = _parseField(_amountController);
+    final discount = _isExclusive ? 0.0 : _parseField(_discountController);
 
-    if (amount <= 0) {
-      _showSnack('Le montant doit être supérieur à zéro.', isError: true);
+    if (amount < 0 || discount < 0) {
+      _showSnack(
+        'Le montant et la remise ne peuvent pas être négatifs.',
+        isError: true,
+      );
       return;
     }
 
-    if (_selectedMethod == 'Espèces') {
+    if (amount <= 0 && discount <= 0) {
+      _showSnack(
+        'Veuillez saisir un montant payé ou une remise supérieure à zéro.',
+        isError: true,
+      );
+      return;
+    }
+
+    if (_isExclusive && amount <= 0) {
+      _showSnack(
+        'Un paiement exclusif requiert un montant supérieur à zéro.',
+        isError: true,
+      );
+      return;
+    }
+
+    final totalSettled = ((amount + discount) * 100).roundToDouble() / 100;
+
+    if (_selectedMethod == 'Espèces' && amount > 0) {
       final reg = _selectedRegister;
       if (reg == null) {
         _showSnack(
@@ -231,8 +257,8 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
       }
     }
 
-    if (!_isExclusive && amount > widget.totalDebt + 0.009) {
-      final proceed = await _confirmOverpayment(amount);
+    if (!_isExclusive && totalSettled > widget.totalDebt + 0.009) {
+      final proceed = await _confirmOverpayment(totalSettled);
       if (!proceed || !mounted) return;
     }
 
@@ -257,17 +283,24 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
           reason: notesText.isEmpty
               ? 'Paiement exclusif ${widget.exclusiveInvoice!.docRef}'
               : notesText,
-          registerId: _selectedMethod == 'Espèces' ? _selectedRegisterId : null,
+          registerId: _selectedMethod == 'Espèces' && amount > 0
+              ? _selectedRegisterId
+              : null,
         );
       } else {
         result = await _debtService.recordPaymentDetailed(
           partyId: widget.partyId,
           partyType: widget.partyType,
           paymentAmount: amount,
-          paymentMethod: _selectedMethod,
+          discount: discount,
+          paymentMethod: amount == 0 && discount > 0
+              ? 'Remise'
+              : _selectedMethod,
           notes: notesText.isEmpty ? null : notesText,
           driverId: userId,
-          registerId: _selectedMethod == 'Espèces' ? _selectedRegisterId : null,
+          registerId: _selectedMethod == 'Espèces' && amount > 0
+              ? _selectedRegisterId
+              : null,
         );
       }
 
@@ -284,9 +317,12 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
           items: const [],
           totalAmount: 0,
           paidAmount: amount,
+          discount: discount,
           previousDebt: result.oldDebt,
           exactDebtAfter: result.newDebt,
-          paymentMethod: _selectedMethod,
+          paymentMethod: amount == 0 && discount > 0
+              ? 'Remise'
+              : _selectedMethod,
           isDebtPaymentOnly: true,
           isSupplierReceipt: !_isCustomer,
           parentTransactionId: _isExclusive
@@ -294,7 +330,9 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
               : null,
           allocationLabel: _isExclusive
               ? 'Exclusif ${widget.exclusiveInvoice!.docRef}'
-              : 'Imputation FIFO',
+              : (discount > 0 && amount == 0
+                    ? 'Remise de règlement (FIFO)'
+                    : 'Imputation FIFO'),
         );
         await Share.shareXFiles(
           [XFile(pdfFile.path)],
@@ -306,9 +344,11 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
 
       if (!mounted) return;
       _showSnack(
-        _isCustomer
-            ? 'Encaissement enregistré (${_currencyFormat.format(amount)}).'
-            : 'Règlement fournisseur enregistré (${_currencyFormat.format(amount)}).',
+        discount > 0 && amount == 0
+            ? 'Remise de règlement enregistrée (${_currencyFormat.format(discount)}).'
+            : (_isCustomer
+                  ? 'Encaissement enregistré (${_currencyFormat.format(totalSettled)}).'
+                  : 'Règlement fournisseur enregistré (${_currencyFormat.format(totalSettled)}).'),
         isError: false,
       );
       widget.onSuccess?.call();
@@ -438,23 +478,25 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
                   decimal: true,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'Montant (DA)',
+                  labelText: 'Montant payé (DA)',
                   suffixText: 'DA',
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  filled: true,
-                  fillColor: Colors.white,
                 ),
                 validator: (value) {
-                  if (value == null || value.trim().isEmpty) {
-                    return 'Montant requis';
-                  }
-                  final parsed = double.tryParse(
-                    value.trim().replaceAll(' ', '').replaceAll(',', '.'),
-                  );
-                  if (parsed == null || parsed <= 0) {
+                  final raw = (value ?? '')
+                      .trim()
+                      .replaceAll(' ', '')
+                      .replaceAll(',', '.');
+                  final parsed = raw.isEmpty ? 0.0 : double.tryParse(raw);
+                  if (parsed == null || parsed < 0) {
                     return 'Montant invalide';
+                  }
+                  final disc = _isExclusive ? 0.0 : _parseField(_discountController);
+                  if (disc < 0) return null;
+                  if (parsed <= 0 && disc <= 0) {
+                    return 'Saisir un montant ou une remise > 0';
                   }
                   if (_isExclusive &&
                       parsed >
@@ -464,6 +506,34 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
                   return null;
                 },
               ),
+              if (!_isExclusive) ...[
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _discountController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: 'Remise de règlement (DA)',
+                    helperText: 'Laisser Montant à 0 pour remise seule',
+                    suffixText: 'DA',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  validator: (value) {
+                    final raw = (value ?? '')
+                        .trim()
+                        .replaceAll(' ', '')
+                        .replaceAll(',', '.');
+                    final parsed = raw.isEmpty ? 0.0 : double.tryParse(raw);
+                    if (parsed == null || parsed < 0) {
+                      return 'Remise invalide';
+                    }
+                    return null;
+                  },
+                ),
+              ],
               if (_defaultTargetAmount > 0) ...[
                 const SizedBox(height: 8),
                 Wrap(
@@ -477,8 +547,21 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
                       onPressed: () {
                         _amountController.text =
                             _defaultTargetAmount.toStringAsFixed(2);
+                        _discountController.text = '0';
                       },
                     ),
+                    if (!_isExclusive)
+                      ActionChip(
+                        label: const Text(
+                          '100% Remise',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        onPressed: () {
+                          _amountController.text = '0';
+                          _discountController.text =
+                              _defaultTargetAmount.toStringAsFixed(2);
+                        },
+                      ),
                   ],
                 ),
               ],
