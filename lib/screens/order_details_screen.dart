@@ -208,6 +208,9 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         (sum, item) => sum + ((item['total_price'] as num?)?.toDouble() ?? 0.0),
       );
 
+      final createdAt = DateTime.tryParse(
+        widget.sale['created_at']?.toString() ?? '',
+      );
       final pdfFile = await ReceiptService.generateReceipt(
         orderId: orderId,
         profile: profileData,
@@ -217,8 +220,12 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
         previousDebt: previousDebt,
         discount: discount,
         isDebtPaymentOnly: false,
+        isPendingOrder:
+            widget.sale['type'] == 'order' &&
+            widget.sale['status']?.toString() != 'delivered',
         isCopy: true,
         exactDebtAfter: (widget.sale['debt_after'] as num?)?.toDouble(),
+        createdAt: createdAt,
       );
 
       final displayId = orderId.length > 8

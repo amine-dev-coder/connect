@@ -143,7 +143,7 @@ class _ScannedProductSheetState extends State<ScannedProductSheet> {
                         child: Text(
                           widget.product.reference!,
                           style: TextStyle(
-                            color: Colors.grey[600],
+                            color: theme.colorScheme.onSurfaceVariant,
                             fontSize: 12,
                           ),
                         ),
@@ -179,7 +179,7 @@ class _ScannedProductSheetState extends State<ScannedProductSheet> {
                     Text(
                       l10n.retailPrice(formatCurrency(widget.product.pricePerUnit)),
                       style: TextStyle(
-                        color: Colors.grey[700],
+                        color: theme.colorScheme.onSurfaceVariant,
                         fontSize: 13,
                       ),
                     ),
@@ -292,7 +292,7 @@ class _ScannedProductSheetState extends State<ScannedProductSheet> {
                   style: ElevatedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     backgroundColor: theme.colorScheme.primary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: theme.colorScheme.onPrimary,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),

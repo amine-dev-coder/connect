@@ -6,6 +6,7 @@ import '../providers/cart_provider.dart';
 import 'cart_screen.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/branded_app_bar.dart';
+import '../widgets/offline_banner.dart';
 import '../services/connectivity_service.dart';
 import '../services/persistent_cache_service.dart';
 import '../services/product_service.dart';
@@ -61,6 +62,8 @@ class _ProductListScreenState extends State<ProductListScreen> {
   final int _limit = 20;
   bool _hasMore = true;
   bool _isFetchingMore = false;
+  bool _isSearching = false;
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -79,6 +82,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -116,14 +120,38 @@ class _ProductListScreenState extends State<ProductListScreen> {
   }
 
   void _filterProducts(String query) {
-    if (_products.isEmpty) return;
-    final filtered = _products.where((product) {
-      final name = product.name.toLowerCase();
-      return name.contains(query.toLowerCase());
-    }).toList();
+    _searchDebounce?.cancel();
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _isSearching = false;
+          _filteredProducts = _products;
+        });
+      }
+      return;
+    }
 
-    setState(() {
-      _filteredProducts = filtered;
+    _searchDebounce = Timer(const Duration(milliseconds: 300), () async {
+      if (!mounted) return;
+      setState(() => _isSearching = true);
+      try {
+        final results = await ProductService().searchProducts(
+          trimmed,
+          categoryId: widget.categoryId,
+          limit: 50,
+        );
+        if (!mounted) return;
+        setState(() {
+          _filteredProducts = results;
+          _isSearching = false;
+        });
+      } catch (e) {
+        debugPrint('ProductList search error: $e');
+        if (mounted) {
+          setState(() => _isSearching = false);
+        }
+      }
     });
   }
 
@@ -192,7 +220,7 @@ class _ProductListScreenState extends State<ProductListScreen> {
         });
         
         // Re-apply search filter
-        if (_searchController.text.isNotEmpty) {
+        if (_searchController.text.isNotEmpty && !_isSearching) {
           _filterProducts(_searchController.text);
         }
       }
@@ -212,7 +240,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
           controller: _searchController,
           decoration: InputDecoration(
             hintText: AppLocalizations.of(context)!.searchProduct,
+            filled: false,
             border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
             hintStyle: TextStyle(
                 color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
@@ -251,6 +282,10 @@ class _ProductListScreenState extends State<ProductListScreen> {
       ),
       body: Column(
         children: [
+          OfflineBanner(
+            isCustomer: !widget.isDriverSale && !widget.isPreOrder,
+            onReconnect: _checkConnectivityAndFetch,
+          ),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _fetchProducts,
@@ -303,9 +338,9 @@ class _ProductListScreenState extends State<ProductListScreen> {
         children: [
           const Icon(Icons.wifi_off, size: 64, color: Colors.grey),
           const SizedBox(height: 16),
-          Text(
-            AppLocalizations.of(context)!.error,
-            style: const TextStyle(fontSize: 18, color: Colors.grey),
+          const Text(
+            'Mode hors ligne — aucun produit en cache',
+            style: TextStyle(fontSize: 16, color: Colors.grey),
           ),
           const SizedBox(height: 24),
           ElevatedButton(

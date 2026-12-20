@@ -177,7 +177,7 @@ class AppDrawer extends StatelessWidget {
           _buildDrawerItem(
             context,
             icon: Icons.person_outline_rounded,
-            label: role == 'admin' ? 'Informations personnelles' : l10n.personalInformation,
+            label: 'Informations personnelles',
             isDark: isDark,
             onTap: () {
               Navigator.pop(context);
@@ -187,9 +187,7 @@ class AppDrawer extends StatelessWidget {
           _buildDrawerItem(
             context,
             icon: isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-            label: role == 'admin'
-                ? (isDark ? 'Mode clair' : 'Mode sombre')
-                : (isDark ? l10n.lightMode : l10n.darkMode),
+            label: isDark ? 'Mode clair' : 'Mode sombre',
             isDark: isDark,
             onTap: () => themeProvider.toggleTheme(!isDark),
             trailing: Switch(
@@ -201,7 +199,7 @@ class AppDrawer extends StatelessWidget {
           _buildDrawerItem(
             context,
             icon: Icons.language_outlined,
-            label: role == 'admin' ? 'Langue' : l10n.language,
+            label: 'Langue',
             isDark: isDark,
             onTap: () {
               Navigator.pop(context);
@@ -240,7 +238,7 @@ class AppDrawer extends StatelessWidget {
             _buildDrawerItem(
               context,
               icon: Icons.dashboard_outlined,
-              label: l10n.customerDashboard,
+              label: 'Espace Client',
               isDark: isDark,
               onTap: () {
                 Navigator.pop(context);
@@ -253,7 +251,7 @@ class AppDrawer extends StatelessWidget {
           _buildDrawerItem(
             context,
             icon: Icons.logout_rounded,
-            label: role == 'admin' ? 'Déconnexion' : l10n.logout,
+            label: 'Déconnexion',
             isDark: isDark,
             iconColor: _crimson600,
             textColor: _crimson600,

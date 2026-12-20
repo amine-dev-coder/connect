@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
@@ -68,6 +69,7 @@ class ReceiptService {
     String? parentTransactionId,
     double? exactDebtAfter,
     bool isPreOrder = false,
+    bool isPendingOrder = false,
     String? preOrderType,
     DateTime? validUntil,
     String? allocationLabel,
@@ -97,6 +99,7 @@ class ReceiptService {
       'parentTransactionId': parentTransactionId,
       'exactDebtAfter': exactDebtAfter,
       'isPreOrder': isPreOrder,
+      'isPendingOrder': isPendingOrder,
       'preOrderType': preOrderType,
       'validUntilIso': validUntil?.toUtc().toIso8601String(),
       'createdAtIso': createdAt?.toUtc().toIso8601String(),
@@ -136,6 +139,7 @@ class ReceiptService {
     final String? parentTransactionId = params['parentTransactionId'];
     final double? exactDebtAfter = params['exactDebtAfter'];
     final bool isPreOrder = params['isPreOrder'];
+    final bool isPendingOrder = params['isPendingOrder'] == true;
     final String? preOrderType = params['preOrderType'];
     final String? validUntilIso = params['validUntilIso'] as String?;
     final DateTime? validUntil = validUntilIso != null ? DateTime.tryParse(validUntilIso) : null;
@@ -203,6 +207,8 @@ class ReceiptService {
     
     String mainTitle = isPreOrder
         ? (preOrderType == 'devis' ? 'FACTURE PROFORMA' : 'BON DE COMMANDE')
+        : isPendingOrder
+        ? 'BON DE COMMANDE'
         : isPaymentOnly
         ? l10n.paymentReceipt
         : (isReturnReceipt
@@ -691,14 +697,33 @@ class ReceiptService {
     }
 
     for (var order in orders) {
-      final items = List<Map<String, dynamic>>.from(order['items'] as List);
-      final totalAmount = (order['total_amount'] as num).toDouble();
+      dynamic rawItems = order['items'];
+      if (rawItems is String) {
+        try {
+          rawItems = jsonDecode(rawItems);
+        } catch (_) {
+          rawItems = const [];
+        }
+      }
+      final items = (rawItems is List)
+          ? rawItems
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      final totalAmount = (order['total_amount'] as num?)?.toDouble() ?? 0.0;
       final paidAmount = order['paid_amount'] != null
           ? (order['paid_amount'] as num).toDouble()
           : null;
-      final rawId = order['id'].toString();
+      final rawId = order['id']?.toString() ?? '';
       final orderId = (rawId.length > 8 ? rawId.substring(0, 8) : rawId)
           .toUpperCase();
+      final rawCreated = DateTime.tryParse(order['created_at']?.toString() ?? '');
+      final algiersCreated = (rawCreated ?? DateTime.now())
+          .toUtc()
+          .add(const Duration(hours: 1));
+      final dateStr =
+          '${algiersCreated.day.toString().padLeft(2, '0')}/${algiersCreated.month.toString().padLeft(2, '0')}/${algiersCreated.year} ${algiersCreated.hour.toString().padLeft(2, '0')}:${algiersCreated.minute.toString().padLeft(2, '0')}';
 
       pdf.addPage(
         pw.Page(
@@ -708,6 +733,7 @@ class ReceiptService {
             marginAll: 0,
           ).copyWith(marginTop: 20, marginBottom: 20),
           build: (pw.Context context) {
+            final clientName = _sanitize(profile['name'] ?? l10n.client);
             return pw.Padding(
               padding: const pw.EdgeInsets.symmetric(horizontal: 20),
               child: pw.Column(
@@ -741,7 +767,7 @@ class ReceiptService {
                               style: const pw.TextStyle(fontSize: 25),
                             ),
                             pw.Text(
-                              "Date: ${DateTime.parse(order['created_at'].toString()).toLocal().toString().split(' ')[0]}",
+                              'Date: $dateStr',
                               style: pw.TextStyle(
                                 fontSize: 35,
                                 fontWeight: pw.FontWeight.bold,
@@ -753,12 +779,24 @@ class ReceiptService {
                     ),
                   ),
                   pw.SizedBox(height: 50),
-                  pw.Text(
-                    '${l10n.clientLabel} ${_sanitize(profile['name'] ?? l10n.client)}',
-                    style: pw.TextStyle(
-                      fontWeight: pw.FontWeight.bold,
-                      fontSize: 35,
-                    ),
+                  pw.Row(
+                    children: [
+                      pw.Text(
+                        '${_sanitize(l10n.clientLabel)} ',
+                        style: pw.TextStyle(
+                          fontWeight: pw.FontWeight.bold,
+                          fontSize: 35,
+                        ),
+                      ),
+                      pw.Text(
+                        clientName,
+                        textDirection: _textDir(clientName),
+                        style: pw.TextStyle(
+                          fontWeight: pw.FontWeight.bold,
+                          fontSize: 35,
+                        ),
+                      ),
+                    ],
                   ),
                   pw.SizedBox(height: 25),
                   pw.TableHelper.fromTextArray(
@@ -773,23 +811,30 @@ class ReceiptService {
                     ),
                     headers: [l10n.items, l10n.qty, l10n.total],
                     data: items.map((item) {
+                      final nameStr = _sanitize(
+                        "${item['product_name']}${item['brand'] != null && item['brand'].toString().isNotEmpty ? ' ${item['brand']}' : ''}",
+                      );
+                      final refStr = item['reference'] != null &&
+                              item['reference'].toString().isNotEmpty
+                          ? _sanitize(item['reference'].toString())
+                          : '';
                       return [
                         pw.Column(
                           crossAxisAlignment: pw.CrossAxisAlignment.start,
                           children: [
                             // Article Name & Brand
                             pw.Text(
-                              _sanitize(
-                                  "${item['product_name']}${item['brand'] != null && item['brand'].toString().isNotEmpty ? ' ${item['brand']}' : ''}"),
+                              nameStr,
+                              textDirection: _textDir(nameStr),
                               style: pw.TextStyle(
                                 fontSize: 40,
                                 fontWeight: pw.FontWeight.bold,
                               ),
                             ),
-                            if (item['reference'] != null &&
-                                item['reference'].toString().isNotEmpty)
+                            if (refStr.isNotEmpty)
                               pw.Text(
-                                _sanitize(item['reference'].toString()),
+                                refStr,
+                                textDirection: _textDir(refStr),
                                 style: pw.TextStyle(
                                   fontSize: 32,
                                   fontWeight: pw.FontWeight.bold,
@@ -799,9 +844,9 @@ class ReceiptService {
                               ),
                           ],
                         ),
-                        '${item['quantity']}',
+                        '${item['quantity'] ?? 0}',
                         currencyFormat.format(
-                          (item['total_price'] as num).toDouble(),
+                          (item['total_price'] as num?)?.toDouble() ?? 0.0,
                         ),
                       ];
                     }).toList(),

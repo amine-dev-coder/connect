@@ -15,9 +15,7 @@ import 'providers/cart_provider.dart';
 import 'providers/locale_provider.dart';
 import 'providers/theme_provider.dart';
 import 'services/storage_service.dart';
-import 'services/sync_service.dart';
 import 'services/connectivity_service.dart';
-import 'services/supplier_service.dart';
 import 'screens/driver_dashboard_screen.dart';
 import 'screens/driver_home_screen.dart';
 import 'screens/driver_targets_screen.dart';
@@ -80,10 +78,7 @@ Future<void> main() async {
       url: supabaseUrl,
       anonKey: apiKey,
     );
-
-    // Initialize Sync Service for offline support
-    await SyncService().init();
-    SupplierService(); // Initialize supplier sync early
+    // Staff-only SyncService & SupplierService start in AuthWrapper after role confirmation.
 
     bool firebaseInitialized = false;
     if (!kIsWeb && !Platform.isWindows && !Platform.isLinux) {
@@ -176,7 +171,7 @@ class _MyAppState extends State<MyApp> {
             theme: ThemeData(
               useMaterial3: true,
               colorScheme: ColorScheme.fromSeed(
-                seedColor: const Color(0xFF4859F2),
+                seedColor: const Color(0xFF4F46E5),
                 brightness: Brightness.light,
               ),
               appBarTheme: const AppBarTheme(
@@ -184,54 +179,72 @@ class _MyAppState extends State<MyApp> {
                 elevation: 0,
                 scrolledUnderElevation: 0,
                 backgroundColor: Colors.white,
-                foregroundColor: Color(0xFF1A1A1A),
+                foregroundColor: Color(0xFF0F172A),
               ),
-              scaffoldBackgroundColor: const Color(0xFFF8F9FE),
+              scaffoldBackgroundColor: const Color(0xFFF1F5F9),
               cardTheme: CardThemeData(
-                elevation: 2,
+                elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
+                  side: const BorderSide(color: Color(0xFFE2E8F0)),
                 ),
                 color: Colors.white,
               ),
               inputDecorationTheme: InputDecorationTheme(
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFF4F46E5), width: 1.5),
                 ),
                 filled: true,
-                fillColor: const Color(0xFFF1F4FF),
+                fillColor: const Color(0xFFF8FAFC),
               ),
             ),
             darkTheme: ThemeData(
               useMaterial3: true,
               colorScheme: ColorScheme.fromSeed(
-                seedColor: const Color(0xFF4859F2),
+                seedColor: const Color(0xFF4F46E5),
                 brightness: Brightness.dark,
-                surface: const Color(0xFF0F1115),
+                surface: const Color(0xFF0B1120),
               ),
               appBarTheme: const AppBarTheme(
                 centerTitle: true,
                 elevation: 0,
                 scrolledUnderElevation: 0,
-                backgroundColor: Color(0xFF161B22),
+                backgroundColor: Color(0xFF0F172A),
+                foregroundColor: Colors.white,
               ),
-              scaffoldBackgroundColor: const Color(0xFF0F1115),
+              scaffoldBackgroundColor: const Color(0xFF0B1120),
               cardTheme: CardThemeData(
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(16),
-                  side: BorderSide(color: Colors.white.withValues(alpha: 0.05)),
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
                 ),
-                color: const Color(0xFF161B22),
+                color: const Color(0xFF1E293B),
               ),
               inputDecorationTheme: InputDecorationTheme(
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.1)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFF6366F1), width: 1.5),
                 ),
                 filled: true,
-                fillColor: const Color(0xFF1C2128),
+                fillColor: const Color(0xFF0F172A),
               ),
             ),
             themeMode: themeProvider.themeMode,

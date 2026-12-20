@@ -64,6 +64,35 @@ class PersistentCacheService {
     }
   }
 
+  Future<void> clearAllUserCaches() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final keysToRemove = prefs
+          .getKeys()
+          .where((k) => k.startsWith(_prefPrefix))
+          .toList();
+      for (final k in keysToRemove) {
+        await prefs.remove(k);
+      }
+    } catch (e) {
+      debugPrint('Error clearing preference caches: $e');
+    }
+
+    try {
+      final directory = await getApplicationDocumentsDirectory();
+      final entities = await directory.list().toList();
+      for (final entity in entities) {
+        if (entity is File &&
+            entity.path.split(Platform.pathSeparator).last.startsWith('cache_') &&
+            entity.path.endsWith('.json')) {
+          await entity.delete();
+        }
+      }
+    } catch (e) {
+      debugPrint('Error clearing file caches: $e');
+    }
+  }
+
   Future<File> _getCacheFile(String key) async {
     final directory = await getApplicationDocumentsDirectory();
     return File('${directory.path}/cache_$key.json');

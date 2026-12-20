@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
 import 'local_storage_service.dart';
+import 'storage_service.dart';
 import '../utils/constants.dart';
 
 class SyncMapping {
@@ -30,11 +31,25 @@ class SyncService {
 
   StreamSubscription? _connectivitySubscription;
   bool _isSyncing = false;
+  bool _isInitialized = false;
 
   SyncService._internal();
 
+  bool get _isStaffCaller {
+    final uid = _supabase.auth.currentUser?.id;
+    if (uid == null || uid.isEmpty) return false;
+    final role = StorageService().getUserRoleForUser(uid);
+    return role == AppConstants.roleAdmin || role == AppConstants.roleDriver;
+  }
+
+  /// Initializes offline queue sync listener strictly for authenticated staff.
   Future<void> init() async {
     await _db.ensureSchema();
+    if (!_isStaffCaller) return;
+    if (_isInitialized) return;
+    _isInitialized = true;
+
+    await _connectivitySubscription?.cancel();
     _connectivitySubscription = _connectivity.connectivityStream.listen((
       results,
     ) {
@@ -44,12 +59,21 @@ class SyncService {
       }
     });
 
-    // Trigger initial sync on startup
+    // Trigger initial sync on staff session start
     processSyncQueue();
+  }
+
+  void resetOnSignOut() {
+    _connectivitySubscription?.cancel();
+    _connectivitySubscription = null;
+    _isInitialized = false;
+    _isSyncing = false;
   }
 
   void dispose() {
     _connectivitySubscription?.cancel();
+    _connectivitySubscription = null;
+    _isInitialized = false;
   }
 
   static int _tablePriority(String tableName) {
@@ -117,15 +141,20 @@ class SyncService {
       debugPrint('SYNC: Already in progress, skipping.');
       return;
     }
+    final currentUid = _supabase.auth.currentUser?.id;
+    if (currentUid == null || currentUid.isEmpty) {
+      return;
+    }
     _isSyncing = true;
     debugPrint('SYNC: Starting processSyncQueue...');
 
     try {
+      await _db.ensureSchema();
       final rawPendingItems = await _db
           .query(
             DbConstants.syncQueue,
-            where: "status = ?",
-            whereArgs: ['PENDING'],
+            where: 'status = ? AND owner_user_id = ?',
+            whereArgs: ['PENDING', currentUid],
             orderBy: 'id ASC',
           )
           .timeout(const Duration(seconds: 10));
@@ -177,6 +206,42 @@ class SyncService {
                 whereArgs: [item['id']],
               ),
             );
+
+            if (tableName == 'rpc:create_customer_order') {
+              if (newId != null && _isTempId(oldId)) {
+                try {
+                  final db = await _db.database;
+                  final updateFields = <String, dynamic>{
+                    'id': newId,
+                    'is_synced': 1,
+                  };
+                  if (result['total_amount'] != null) {
+                    updateFields['total_amount'] =
+                        (result['total_amount'] as num).toDouble();
+                  }
+                  if (result['items'] != null) {
+                    updateFields['items_json'] = json.encode(result['items']);
+                  }
+                  await db.update(
+                    DbConstants.orders,
+                    updateFields,
+                    where: 'id = ?',
+                    whereArgs: [oldId],
+                  );
+                } catch (_) {}
+                final customerId = result['customer_id']?.toString();
+                if (customerId != null && customerId.isNotEmpty) {
+                  await _localStorage.deleteOrderFromLocalArchive(
+                    oldId,
+                    customerId,
+                  );
+                }
+              }
+              _syncController.add(
+                SyncMapping(oldId, newId ?? oldId, DbConstants.orders),
+              );
+              continue;
+            }
 
             if (tableName.startsWith('rpc:')) {
               _syncController.add(
@@ -318,7 +383,10 @@ class SyncService {
                     MapEntry('pre_orders', 'party_id'),
                     MapEntry('rpc:confirm_order_delivery', 'p_customer_id'),
                     MapEntry('rpc:process_sale_transaction', 'p_customer_id'),
-                    MapEntry('rpc:process_purchase_transaction', 'p_supplier_id'),
+                    MapEntry(
+                      'rpc:process_purchase_transaction',
+                      'p_supplier_id',
+                    ),
                     MapEntry('rpc:process_payment_allocation', 'p_party_id'),
                     MapEntry('rpc:execute_exclusive_payment', 'p_party_id'),
                   ];
@@ -430,6 +498,23 @@ class SyncService {
     final action = item['action'];
     final data = json.decode(item['data']) as Map<String, dynamic>;
     final recordId = item['record_id'];
+    final ownerUid = item['owner_user_id']?.toString();
+    final activeUid = _supabase.auth.currentUser?.id;
+
+    if (activeUid == null || ownerUid != activeUid) {
+      throw Exception(
+        'Synchronisation bloquée : session utilisateur différente.',
+      );
+    }
+
+    final isCustomerOnlyAllowed =
+        tableName == 'rpc:create_customer_order' ||
+        (tableName == DbConstants.orders && action == 'INSERT');
+    if (!_isStaffCaller && !isCustomerOnlyAllowed) {
+      throw Exception(
+        'Synchronisation refusée : rôle staff requis pour $tableName.',
+      );
+    }
 
     try {
       if (tableName == 'transactions') {
@@ -438,6 +523,32 @@ class SyncService {
         _migrateTransactionItemsSchema(data);
       } else if (tableName == DbConstants.profiles) {
         _migrateProfilesSchema(data);
+      }
+
+      if (tableName == DbConstants.orders &&
+          action == 'INSERT' &&
+          !_isStaffCaller) {
+        // Legacy or customer offline order -> route strictly through server-priced RPC
+        final rawItems = (data['items'] as List?) ?? const [];
+        final rpcItems = rawItems
+            .whereType<Map>()
+            .map(
+              (e) => {
+                'product_id': e['product_id']?.toString(),
+                'quantity': e['quantity'],
+              },
+            )
+            .toList();
+        final reqId =
+            data['id']?.toString() ?? _resolveOfflineUuid(recordId.toString());
+        final rpcRes = await _supabase.rpc(
+          'create_customer_order',
+          params: {'p_items': rpcItems, 'p_client_request_id': reqId},
+        );
+        if (rpcRes is Map<String, dynamic>) {
+          return rpcRes;
+        }
+        return {'id': reqId};
       }
 
       if (action == 'RPC' && tableName.toString().startsWith('rpc:')) {
@@ -491,7 +602,7 @@ class SyncService {
         final response = await _supabase
             .from(tableName)
             .upsert(syncData)
-            .select()
+            .select('id')
             .single();
         return response;
       } else if (action == 'UPDATE') {
@@ -512,7 +623,7 @@ class SyncService {
             .from(tableName)
             .update(syncData)
             .eq('id', recordId)
-            .select()
+            .select('id')
             .maybeSingle();
         return response ?? {};
       } else if (action == 'DELETE') {

@@ -318,10 +318,12 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
         title: Text(l10n.modifyOrder),
         actions: [
           if (_isLoading)
-            const Center(
+            Center(
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16.0),
-                child: CircularProgressIndicator(color: Colors.white),
+                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                child: CircularProgressIndicator(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
               ),
             )
           else if (!_isFinalizedOrder)
@@ -335,11 +337,11 @@ class _OrderModificationScreenState extends State<OrderModificationScreen> {
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              color: Colors.red.shade50,
+              color: Theme.of(context).colorScheme.errorContainer,
               child: Text(
                 'Commande finalisée (${widget.order['status']}) : modification interdite.',
                 style: TextStyle(
-                  color: Colors.red.shade800,
+                  color: Theme.of(context).colorScheme.onErrorContainer,
                   fontWeight: FontWeight.w700,
                 ),
               ),

@@ -8,6 +8,9 @@ import 'driver_home_screen.dart';
 import 'reset_password_screen.dart';
 import '../services/auth_service.dart';
 import '../services/storage_service.dart';
+import '../services/sync_service.dart';
+import '../services/supplier_service.dart';
+import '../services/profile_service.dart';
 import '../utils/constants.dart';
 
 class AuthWrapper extends StatefulWidget {
@@ -59,6 +62,14 @@ class _AuthWrapperState extends State<AuthWrapper> {
               if (role != null) {
                 // Initialize notifications once when role is confirmed
                 NotificationService.initialize();
+
+                if (role == AppConstants.roleAdmin ||
+                    role == AppConstants.roleDriver) {
+                  // Gate staff offline sync & customer/supplier directory sync strictly to staff roles
+                  SyncService().init();
+                  SupplierService().ensureStaffSync();
+                  ProfileService().ensureStaffSync();
+                }
 
                 switch (role) {
                   case AppConstants.roleAdmin:

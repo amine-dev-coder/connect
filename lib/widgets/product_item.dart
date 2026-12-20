@@ -39,6 +39,7 @@ class StockStatusBadge extends StatelessWidget {
 
     final l10n = AppLocalizations.of(context)!;
     final double stock = product.effectiveStock;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
 
     final Color bg;
     final Color border;
@@ -46,19 +47,19 @@ class StockStatusBadge extends StatelessWidget {
     final IconData icon;
 
     if (product.isOutOfStock) {
-      bg = const Color(0xFFFEE2E2);
-      border = const Color(0xFFFECACA);
-      fg = const Color(0xFFB91C1C);
+      bg = isDark ? const Color(0xFF450A0A) : const Color(0xFFFEE2E2);
+      border = isDark ? const Color(0xFF7F1D1D) : const Color(0xFFFECACA);
+      fg = isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
       icon = Icons.error_outline_rounded;
     } else if (product.isLowStock) {
-      bg = const Color(0xFFFEF3C7);
-      border = const Color(0xFFFDE68A);
-      fg = const Color(0xFFB45309);
+      bg = isDark ? const Color(0xFF451A03) : const Color(0xFFFEF3C7);
+      border = isDark ? const Color(0xFF78350F) : const Color(0xFFFDE68A);
+      fg = isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309);
       icon = Icons.warning_amber_rounded;
     } else {
-      bg = const Color(0xFFDCFCE7);
-      border = const Color(0xFFBBF7D0);
-      fg = const Color(0xFF166534);
+      bg = isDark ? const Color(0xFF052E16) : const Color(0xFFDCFCE7);
+      border = isDark ? const Color(0xFF14532D) : const Color(0xFFBBF7D0);
+      fg = isDark ? const Color(0xFF86EFAC) : const Color(0xFF166534);
       icon = Icons.check_circle_outline_rounded;
     }
 
@@ -113,27 +114,56 @@ class ProductItem extends StatefulWidget {
 
 class _ProductItemState extends State<ProductItem> {
   static const _indigo600 = Color(0xFF4F46E5);
-  static const _slate900 = Color(0xFF0F172A);
-  static const _slate600 = Color(0xFF475569);
-  static const _slateBorder = Color(0xFFE2E8F0);
+  static const _indigo400 = Color(0xFF818CF8);
 
   final _quantityController = TextEditingController();
+  final _focusNode = FocusNode();
+  int _lastSyncedCartQty = -1;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+    _focusNode.addListener(_onFocusChange);
+  }
+
+  void _onFocusChange() {
+    if (!_focusNode.hasFocus && mounted) {
       final cart = Provider.of<CartProvider>(context, listen: false);
-      if (cart.items.containsKey(widget.product.id)) {
-        _quantityController.text =
-            cart.items[widget.product.id]!.quantity.toString();
+      final latestQty = cart.items[widget.product.id]?.quantity ?? 0;
+      _syncControllerText(latestQty);
+    }
+  }
+
+  void _syncControllerText(int targetQty) {
+    final targetText = targetQty > 0 ? targetQty.toString() : '';
+    if (_quantityController.text != targetText) {
+      if (targetText.isEmpty) {
+        _quantityController.clear();
+      } else {
+        _quantityController.value = TextEditingValue(
+          text: targetText,
+          selection: TextSelection.collapsed(offset: targetText.length),
+        );
       }
-    });
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final cart = Provider.of<CartProvider>(context);
+    final currentQty = cart.items[widget.product.id]?.quantity ?? 0;
+    if (currentQty != _lastSyncedCartQty &&
+        (!_focusNode.hasFocus || currentQty == 0)) {
+      _lastSyncedCartQty = currentQty;
+      _syncControllerText(currentQty);
+    }
   }
 
   @override
   void dispose() {
+    _focusNode.removeListener(_onFocusChange);
+    _focusNode.dispose();
     _quantityController.dispose();
     super.dispose();
   }
@@ -142,17 +172,15 @@ class _ProductItemState extends State<ProductItem> {
     final safeQty = qty < 0 ? 0 : qty;
     Provider.of<CartProvider>(context, listen: false)
         .addItem(widget.product, safeQty);
-    if (safeQty == 0) {
-      _quantityController.clear();
-    } else {
-      _quantityController.text = safeQty.toString();
-    }
+    _lastSyncedCartQty = safeQty;
+    _syncControllerText(safeQty);
   }
 
   void _updateQuantity(String value) {
     if (value.isEmpty) return;
     final qty = int.tryParse(value);
     if (qty != null && qty >= 0) {
+      _lastSyncedCartQty = qty;
       Provider.of<CartProvider>(context, listen: false)
           .addItem(widget.product, qty);
     }
@@ -161,31 +189,13 @@ class _ProductItemState extends State<ProductItem> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
     final cart = Provider.of<CartProvider>(context);
     final inCart = cart.items.containsKey(widget.product.id);
     final int currentQty =
         inCart ? cart.items[widget.product.id]!.quantity : 0;
-
-    final expectedText = inCart ? currentQty.toString() : '';
-    if (_quantityController.text != expectedText &&
-        (inCart || _quantityController.text != '0')) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final latestCart = Provider.of<CartProvider>(context, listen: false);
-        final latestQty = latestCart.items[widget.product.id]?.quantity ?? 0;
-        final targetText = latestQty > 0 ? latestQty.toString() : '';
-        if (_quantityController.text != targetText) {
-          if (targetText.isEmpty) {
-            _quantityController.clear();
-          } else {
-            _quantityController.value = TextEditingValue(
-              text: targetText,
-              selection: TextSelection.collapsed(offset: targetText.length),
-            );
-          }
-        }
-      });
-    }
 
     final bool isStaff = StockStatusBadge.isStaffUser();
     final bool showOutOfStockStyle = isStaff && widget.product.isOutOfStock;
@@ -198,15 +208,25 @@ class _ProductItemState extends State<ProductItem> {
         currentQty >= widget.product.piecesPerCarton &&
         widget.product.pricePerCarton > 0;
 
+    final accentColor = isDark ? _indigo400 : _indigo600;
+    final titleColor = showOutOfStockStyle
+        ? cs.onSurfaceVariant
+        : cs.onSurface;
+    final mutedTextColor = cs.onSurfaceVariant;
+    final cardSurface = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final outBorder =
+        isDark ? const Color(0xFF7F1D1D) : const Color(0xFFFECACA);
+    final neutralBorder =
+        isDark ? Colors.white.withValues(alpha: 0.1) : const Color(0xFFE2E8F0);
     final Color borderColor = currentQty > 0
-        ? _indigo600
+        ? accentColor
         : showOutOfStockStyle
-            ? const Color(0xFFFECACA)
-            : _slateBorder;
+            ? outBorder
+            : neutralBorder;
 
     return Card(
       elevation: 0,
-      color: Colors.white,
+      color: cardSurface,
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
@@ -231,8 +251,10 @@ class _ProductItemState extends State<ProductItem> {
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: showOutOfStockStyle
-                          ? const Color(0xFFFEF2F2)
-                          : const Color(0xFFEEF2FF),
+                          ? (isDark
+                              ? const Color(0xFF450A0A)
+                              : const Color(0xFFFEF2F2))
+                          : accentColor.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: widget.product.imageUrl != null &&
@@ -243,16 +265,16 @@ class _ProductItemState extends State<ProductItem> {
                             placeholder: (_, __) => const Center(
                               child: CircularProgressIndicator(strokeWidth: 2),
                             ),
-                            errorWidget: (_, __, ___) => const Icon(
+                            errorWidget: (_, __, ___) => Icon(
                               Icons.inventory_2_outlined,
-                              color: Colors.grey,
+                              color: mutedTextColor,
                             ),
                           )
                         : Icon(
                             Icons.inventory_2_outlined,
                             color: showOutOfStockStyle
-                                ? const Color(0xFFDC2626)
-                                : _indigo600,
+                                ? cs.error
+                                : accentColor,
                             size: 28,
                           ),
                   ),
@@ -271,7 +293,7 @@ class _ProductItemState extends State<ProductItem> {
                               style: TextStyle(
                                 fontWeight: FontWeight.w800,
                                 fontSize: 16,
-                                color: showOutOfStockStyle ? _slate600 : _slate900,
+                                color: titleColor,
                                 letterSpacing: -0.2,
                               ),
                             ),
@@ -299,13 +321,15 @@ class _ProductItemState extends State<ProductItem> {
                                 vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
+                                color: isDark
+                                    ? const Color(0xFF0F172A)
+                                    : const Color(0xFFF1F5F9),
                                 borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
                                 widget.product.reference!,
-                                style: const TextStyle(
-                                  color: _slate600,
+                                style: TextStyle(
+                                  color: mutedTextColor,
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
                                 ),
@@ -315,8 +339,8 @@ class _ProductItemState extends State<ProductItem> {
                               widget.product.brand!.isNotEmpty)
                             Text(
                               widget.product.brand!,
-                              style: const TextStyle(
-                                color: _indigo600,
+                              style: TextStyle(
+                                color: accentColor,
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
                                 fontStyle: FontStyle.italic,
@@ -324,8 +348,8 @@ class _ProductItemState extends State<ProductItem> {
                             ),
                           Text(
                             '• ${l10n.coulissage(widget.product.piecesPerCarton)}',
-                            style: const TextStyle(
-                              color: _slate600,
+                            style: TextStyle(
+                              color: mutedTextColor,
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
                             ),
@@ -351,7 +375,7 @@ class _ProductItemState extends State<ProductItem> {
                         ),
                         style: TextStyle(
                           fontSize: 12.5,
-                          color: _slate600,
+                          color: mutedTextColor,
                           fontWeight: wholesaleActive
                               ? FontWeight.normal
                               : FontWeight.w600,
@@ -367,8 +391,10 @@ class _ProductItemState extends State<ProductItem> {
                           fontWeight: FontWeight.w800,
                           fontSize: 14.5,
                           color: wholesaleActive
-                              ? const Color(0xFF059669)
-                              : _indigo600,
+                              ? (isDark
+                                  ? const Color(0xFF34D399)
+                                  : const Color(0xFF059669))
+                              : accentColor,
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -380,11 +406,17 @@ class _ProductItemState extends State<ProductItem> {
                   height: 44,
                   decoration: BoxDecoration(
                     color: currentQty > 0
-                        ? const Color(0xFFEEF2FF)
-                        : const Color(0xFFF8FAFC),
+                        ? accentColor.withValues(alpha: 0.14)
+                        : (isDark
+                            ? const Color(0xFF0F172A)
+                            : const Color(0xFFF8FAFC)),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: currentQty > 0 ? _indigo600 : const Color(0xFFCBD5E1),
+                      color: currentQty > 0
+                          ? accentColor
+                          : (isDark
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : const Color(0xFFCBD5E1)),
                     ),
                   ),
                   child: Row(
@@ -395,7 +427,7 @@ class _ProductItemState extends State<ProductItem> {
                             ? null
                             : () => _setCartQty(currentQty - 1),
                         icon: const Icon(Icons.remove_rounded, size: 18),
-                        color: _indigo600,
+                        color: accentColor,
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         constraints: const BoxConstraints(
                           minWidth: 34,
@@ -406,16 +438,21 @@ class _ProductItemState extends State<ProductItem> {
                         width: 48,
                         child: TextField(
                           controller: _quantityController,
+                          focusNode: _focusNode,
                           keyboardType: TextInputType.number,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.w800,
                             fontSize: 15,
-                            color: _slate900,
+                            color: titleColor,
                           ),
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             hintText: '0',
+                            hintStyle: TextStyle(color: mutedTextColor),
+                            filled: false,
                             border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
                             isDense: true,
                             contentPadding: EdgeInsets.zero,
                           ),
@@ -425,7 +462,7 @@ class _ProductItemState extends State<ProductItem> {
                       IconButton(
                         onPressed: () => _setCartQty(currentQty + 1),
                         icon: const Icon(Icons.add_rounded, size: 18),
-                        color: _indigo600,
+                        color: accentColor,
                         padding: const EdgeInsets.symmetric(horizontal: 6),
                         constraints: const BoxConstraints(
                           minWidth: 34,
@@ -446,15 +483,23 @@ class _ProductItemState extends State<ProductItem> {
                     vertical: 6,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFEF2F2),
+                    color: isDark
+                        ? const Color(0xFF450A0A)
+                        : const Color(0xFFFEF2F2),
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFFECACA)),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFF7F1D1D)
+                          : const Color(0xFFFECACA),
+                    ),
                   ),
                   child: Row(
                     children: [
-                      const Icon(
+                      Icon(
                         Icons.warning_amber_rounded,
-                        color: Color(0xFFDC2626),
+                        color: isDark
+                            ? const Color(0xFFFCA5A5)
+                            : const Color(0xFFDC2626),
                         size: 15,
                       ),
                       const SizedBox(width: 6),
@@ -463,8 +508,10 @@ class _ProductItemState extends State<ProductItem> {
                           l10n.stockExceedsWarning(
                             StockStatusBadge.formatStockNumber(shortage),
                           ),
-                          style: const TextStyle(
-                            color: Color(0xFFB91C1C),
+                          style: TextStyle(
+                            color: isDark
+                                ? const Color(0xFFFECACA)
+                                : const Color(0xFFB91C1C),
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                           ),
@@ -486,18 +533,28 @@ class _ProductItemState extends State<ProductItem> {
                     vertical: 7,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFFFF7ED),
+                    color: isDark
+                        ? const Color(0xFF431407)
+                        : const Color(0xFFFFF7ED),
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: Row(
                     children: [
-                      const Icon(Icons.stars, color: Color(0xFFEA580C), size: 15),
+                      Icon(
+                        Icons.stars,
+                        color: isDark
+                            ? const Color(0xFFFDBA74)
+                            : const Color(0xFFEA580C),
+                        size: 15,
+                      ),
                       const SizedBox(width: 7),
                       Expanded(
                         child: Text(
                           l10n.bestPriceAlert(widget.product.piecesPerCarton),
-                          style: const TextStyle(
-                            color: Color(0xFFC2410C),
+                          style: TextStyle(
+                            color: isDark
+                                ? const Color(0xFFFED7AA)
+                                : const Color(0xFFC2410C),
                             fontSize: 11.5,
                             fontWeight: FontWeight.w700,
                             fontStyle: FontStyle.italic,

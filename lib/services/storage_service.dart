@@ -15,6 +15,10 @@ class StorageService {
   bool _isInitialized = false;
   String? _cachedUserRole;
   String? _cachedUserRoleUid;
+  String? _cachedUserRoleVerifiedAt;
+
+  static const String _keyUserRoleVerifiedAt = 'user_role_verified_at';
+  static const Duration maxOfflineRoleAge = Duration(hours: 24);
 
   Future<void> init() async {
     if (_isInitialized) return;
@@ -24,6 +28,7 @@ class StorageService {
     // Load secure data into memory for synchronous access
     _cachedUserRole = await _securePrefs.read(key: AppConstants.keyUserRole);
     _cachedUserRoleUid = await _securePrefs.read(key: AppConstants.keyUserRoleUid);
+    _cachedUserRoleVerifiedAt = await _securePrefs.read(key: _keyUserRoleVerifiedAt);
     
     _isInitialized = true;
   }
@@ -95,7 +100,11 @@ class StorageService {
     return getString(AppConstants.keyCart(userId));
   }
 
-  Future<void> saveUserRole(String role, {String? userId}) async {
+  Future<void> saveUserRole(
+    String role, {
+    String? userId,
+    bool verifiedFromServer = true,
+  }) async {
     if (userId == null || userId.isEmpty) {
       return;
     }
@@ -103,9 +112,26 @@ class StorageService {
     _cachedUserRoleUid = userId;
     await _securePrefs.write(key: AppConstants.keyUserRole, value: role);
     await _securePrefs.write(key: AppConstants.keyUserRoleUid, value: userId);
+    if (verifiedFromServer) {
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      _cachedUserRoleVerifiedAt = nowIso;
+      await _securePrefs.write(key: _keyUserRoleVerifiedAt, value: nowIso);
+    }
   }
 
-  /// Strict UID-bound role lookup (never leaks cached role across accounts or null UIDs).
+  bool isCachedRoleStale(String userId) {
+    if (userId.isEmpty) return true;
+    if (_cachedUserRole == null || _cachedUserRoleUid != userId) return true;
+    final rawTs = _cachedUserRoleVerifiedAt;
+    if (rawTs == null || rawTs.isEmpty) return true;
+    final parsed = DateTime.tryParse(rawTs);
+    if (parsed == null) return true;
+    return DateTime.now().toUtc().difference(parsed.toUtc()).abs() >
+        maxOfflineRoleAge;
+  }
+
+  /// Strict UID-bound role lookup (never leaks cached role across accounts,
+  /// null UIDs, or expired offline role timestamps).
   String? getUserRole() {
     final uid = Supabase.instance.client.auth.currentUser?.id;
     if (uid == null || uid.isEmpty) return null;
@@ -118,13 +144,25 @@ class StorageService {
     if (_cachedUserRoleUid != userId) {
       return null;
     }
+    if (isCachedRoleStale(userId)) {
+      return null;
+    }
     return _cachedUserRole;
   }
 
   Future<void> clearUserRole() async {
     _cachedUserRole = null;
     _cachedUserRoleUid = null;
+    _cachedUserRoleVerifiedAt = null;
     await _securePrefs.delete(key: AppConstants.keyUserRole);
     await _securePrefs.delete(key: AppConstants.keyUserRoleUid);
+    await _securePrefs.delete(key: _keyUserRoleVerifiedAt);
+  }
+
+  Future<void> clearSavedCarts() async {
+    final keys = _prefs.getKeys().where((k) => k.startsWith('cart_')).toList();
+    for (final key in keys) {
+      await _prefs.remove(key);
+    }
   }
 }

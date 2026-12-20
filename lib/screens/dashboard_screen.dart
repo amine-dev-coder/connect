@@ -13,10 +13,13 @@ import '../services/profile_service.dart';
 import '../services/order_service.dart';
 import '../services/local_storage_service.dart';
 import '../services/persistent_cache_service.dart';
+import '../services/connectivity_service.dart';
+import '../services/database_service.dart';
 import '../models/profile.dart'; // import required for OrderService/Supabase calls if extended
 import '../models/order.dart';
 import '../models/enums.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/offline_banner.dart';
 import '../services/receipt_service.dart';
 import 'package:printing/printing.dart';
 
@@ -32,15 +35,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
   double _totalSpent = 0;
   double _debt = 0;
   List<Order> _recentOrders = [];
+  List<Map<String, dynamic>> _ledger = [];
   bool _isLoading = true;
-  StreamSubscription? _orderSubscription;
-  StreamSubscription? _profileSubscription;
+  bool _isFetching = false;
+  RealtimeChannel? _realtimeChannel;
 
   final _profileService = ProfileService();
   final _orderService = OrderService();
   final _localStorage = LocalStorageService();
   final _cacheService = PersistentCacheService();
-  final String _cacheKey = 'dashboard_data';
+  String? get _cacheKey {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    return (uid != null && uid.isNotEmpty) ? 'dashboard_data_$uid' : null;
+  }
 
   @override
   void initState() {
@@ -50,8 +57,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
-    _orderSubscription?.cancel();
-    _profileSubscription?.cancel();
+    _realtimeChannel?.unsubscribe();
+    _realtimeChannel = null;
     super.dispose();
   }
 
@@ -59,60 +66,56 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
 
-    _orderSubscription?.cancel();
-    // Resolve profile first to get profile.id
-    _profileService.getProfile(user.id).then((profile) {
-      if (profile != null && mounted) {
-        // FIX: Real-time listener for customer's own orders using CORRECT profile.id
-        _orderSubscription = _orderService.getOrderStream(profile.id).listen((
-          _,
-        ) {
-          if (mounted) {
-            _fetchDashboardData();
-          }
+    _realtimeChannel?.unsubscribe();
+    _realtimeChannel = _orderService.subscribeToCustomerDashboard(
+      user.id,
+      onOrdersChanged: () {
+        if (mounted) {
+          _fetchDashboardData();
+        }
+      },
+      onProfileChanged: (record) {
+        if (!mounted) return;
+        final updated = Profile.fromJson(record);
+        setState(() {
+          _profile = updated;
+          _debt = updated.totalDebt;
         });
-      }
-    });
+      },
+    );
   }
 
   Future<void> _loadCache() async {
-    final cachedData = await _cacheService.getCache(_cacheKey);
+    final key = _cacheKey;
+    final cachedData = key != null ? await _cacheService.getCache(key) : null;
     if (cachedData != null && mounted) {
       setState(() {
+        if (cachedData['profile'] is Map) {
+          _profile = Profile.fromJson(
+            Map<String, dynamic>.from(cachedData['profile'] as Map),
+          );
+        }
         _totalSpent = (cachedData['totalSpent'] ?? 0).toDouble();
         _debt = (cachedData['debt'] ?? 0).toDouble();
-        _recentOrders = (cachedData['recentOrders'] as List)
+        _recentOrders = (cachedData['recentOrders'] as List? ?? const [])
             .map((o) => Order.fromJson(o))
             .toList();
+        _ledger = List<Map<String, dynamic>>.from(
+          (cachedData['ledger'] as List? ?? const []).whereType<Map>(),
+        );
         _isLoading = false;
       });
     }
-    // Fetch fresh data
+    // Fetch fresh data once on mount and attach lightweight PostgresChanges channel
     _fetchDashboardData();
-    // Start listeners
     _initRealtimeSubscription();
-    _initProfileSubscription();
-  }
-
-  void _initProfileSubscription() {
-    final user = Supabase.instance.client.auth.currentUser;
-    if (user == null) return;
-
-    _profileSubscription = _profileService.getProfileStream(user.id).listen((
-      data,
-    ) {
-      if (mounted && data != null) {
-        setState(() {
-          _profile = Profile.fromJson(data);
-          _debt = (_profile?.totalDebt ?? 0).toDouble();
-        });
-      }
-    });
   }
 
   Future<void> _fetchDashboardData() async {
+    if (_isFetching) return;
     final user = Supabase.instance.client.auth.currentUser;
     if (user == null) return;
+    _isFetching = true;
 
     try {
       final profile = await _profileService.getProfile(user.id);
@@ -129,21 +132,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
         prefetchedOrders: allOrders,
         prefetchedLimit: 50,
       );
+      final ledger = await _orderService.getCustomerLedger(profile.id, limit: 25);
 
+      if (!mounted) return;
       setState(() {
         _profile = profile;
         _totalSpent = stats['totalSpent'] ?? 0;
         _debt = stats['debt'] ?? 0;
         _recentOrders = allOrders;
+        if (ledger.isNotEmpty || _ledger.isEmpty) {
+          _ledger = ledger;
+        }
         _isLoading = false;
       });
 
-      // Save to cache
-      await _cacheService.setCache(_cacheKey, {
-        'totalSpent': _totalSpent,
-        'debt': _debt,
-        'recentOrders': _recentOrders.map((o) => o.toJson()).toList(),
-      });
+      // Save to user-scoped cache
+      final key = _cacheKey;
+      if (key != null) {
+        await _cacheService.setCache(key, {
+          'profile': profile.toJson(),
+          'totalSpent': _totalSpent,
+          'debt': _debt,
+          'recentOrders': _recentOrders.map((o) => o.toJson()).toList(),
+          'ledger': _ledger,
+        });
+      }
 
       // Save to local archive
       if (_recentOrders.isNotEmpty) {
@@ -155,6 +168,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     } catch (e) {
       debugPrint('Error fetching dashboard data: $e');
       if (mounted) setState(() => _isLoading = false);
+    } finally {
+      _isFetching = false;
     }
   }
 
@@ -166,81 +181,91 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final phoneController = TextEditingController(text: _profile!.phone);
     final addressController = TextEditingController(text: _profile!.address);
 
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(l10n.editData),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: nameController,
-                decoration: InputDecoration(labelText: l10n.fullName),
-              ),
-              TextField(
-                controller: phoneController,
-                decoration: InputDecoration(labelText: l10n.whatsappNumber),
-                keyboardType: TextInputType.phone,
-              ),
-              TextField(
-                controller: addressController,
-                decoration: InputDecoration(labelText: l10n.address),
-              ),
-            ],
+    try {
+      final result = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(l10n.editData),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  decoration: InputDecoration(labelText: l10n.fullName),
+                ),
+                TextField(
+                  controller: phoneController,
+                  decoration: InputDecoration(labelText: l10n.whatsappNumber),
+                  keyboardType: TextInputType.phone,
+                ),
+                TextField(
+                  controller: addressController,
+                  decoration: InputDecoration(labelText: l10n.address),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(l10n.no),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(l10n.save),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(l10n.no),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(l10n.save),
-          ),
-        ],
-      ),
-    );
+      );
 
-    if (result == true) {
-      setState(() => _isLoading = true);
-      try {
-        final updatedProfile = Profile(
-          id: _profile!.id,
-          name: nameController.text.trim(),
-          email: _profile!.email,
-          phone: phoneController.text.trim(),
-          address: addressController.text.trim(),
-          role: _profile!.role,
-          createdAt: _profile!.createdAt,
-        );
+      if (result == true && mounted) {
+        setState(() => _isLoading = true);
+        try {
+          final updatedProfile = Profile(
+            id: _profile!.id,
+            name: nameController.text.trim(),
+            email: _profile!.email,
+            phone: phoneController.text.trim(),
+            address: addressController.text.trim(),
+            role: _profile!.role,
+            createdAt: _profile!.createdAt,
+          );
 
-        await _profileService.updateProfile(updatedProfile);
-        await _fetchDashboardData();
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text('Error: $e')));
+          await _profileService.updateProfile(updatedProfile);
+          if (mounted) {
+            await _fetchDashboardData();
+          }
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text('Error: $e')));
+          }
+        } finally {
+          if (mounted) setState(() => _isLoading = false);
         }
-      } finally {
-        if (mounted) setState(() => _isLoading = false);
       }
+    } finally {
+      nameController.dispose();
+      phoneController.dispose();
+      addressController.dispose();
     }
   }
 
   Future<void> _contactUs() async {
     try {
-      final dynamic settingsResponse = await Supabase.instance.client
-          .from('settings')
-          .select('value')
-          .eq('key', 'whatsapp_number')
+      final dynamic companyRow = await Supabase.instance.client
+          .from('company_settings')
+          .select('phone')
+          .limit(1)
           .maybeSingle();
 
-      String phoneNumber = '213668272043'; // Default
-      if (settingsResponse != null && settingsResponse['value'] != null) {
-        phoneNumber = settingsResponse['value'].toString();
+      String phoneNumber = '213668272043'; // Default fallback
+      if (companyRow != null &&
+          companyRow['phone'] != null &&
+          companyRow['phone'].toString().trim().isNotEmpty) {
+        phoneNumber = companyRow['phone'].toString();
       }
 
       final String formattedNumber = phoneNumber.replaceAll(
@@ -335,7 +360,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         } else {
                           messenger.showSnackBar(
                             const SnackBar(
-                              content: Text('Viber not installed'),
+                              content: Text('Viber n\'est pas installé'),
                             ),
                           );
                         }
@@ -353,9 +378,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error: $e')));
+        ).showSnackBar(SnackBar(content: Text('Erreur : $e')));
       }
     }
+  }
+
+  String _shortOrderId(String rawId, {int len = 8}) {
+    final normalized = rawId.replaceFirst(RegExp(r'^(?:offline_|temp_)'), '');
+    if (normalized.length <= len) return normalized.toUpperCase();
+    return normalized.substring(0, len).toUpperCase();
   }
 
   Future<void> _showOrderDetails(Order order) async {
@@ -363,22 +394,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     // Fetch items
     List<Map<String, dynamic>> items = [];
+    bool dialogOpen = true;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    ).then((_) => dialogOpen = false);
+
     try {
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => const Center(child: CircularProgressIndicator()),
-      );
-
       items = await _orderService.getOrderItems(order.id);
-
-      if (mounted) Navigator.pop(context);
+      if (dialogOpen && mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) {
+      if (dialogOpen && mounted) {
         Navigator.pop(context);
+      }
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Error details: $e')));
+        ).showSnackBar(SnackBar(content: Text('Erreur détails: $e')));
       }
       return;
     }
@@ -405,7 +438,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    '#${order.id.substring(0, 8).toUpperCase()}',
+                    '#${_shortOrderId(order.id)}',
                     style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
@@ -438,9 +471,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       order.createdAt.toString().split(' ')[0],
                     ),
                     const SizedBox(height: 16),
-                    Text(
-                      l10n.goToProducts,
-                      style: const TextStyle(
+                    const Text(
+                      'Articles',
+                      style: TextStyle(
                         fontWeight: FontWeight.bold,
                         fontSize: 16,
                       ),
@@ -487,7 +520,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       child: ElevatedButton.icon(
                         onPressed: () => _viewReceipt(order, items),
                         icon: const Icon(Icons.receipt_long),
-                        label: const Text('View Receipt'),
+                        label: const Text('Voir Reçu'),
                         style: ElevatedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 16),
                           shape: RoundedRectangleBorder(
@@ -561,19 +594,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ).then((_) => dialogOpen = false);
 
     try {
-      // Simple profile fallback if not loaded
       final profileData = {
-        'name': _profile?.name ?? 'Customer',
+        'name': _profile?.name ?? 'Client',
         'phone': _profile?.phone ?? '',
         'address': _profile?.address ?? '',
       };
 
       final pdfFile = await ReceiptService.generateReceipt(
-        orderId: order.id.substring(0, 8).toUpperCase(),
+        orderId: _shortOrderId(order.id),
         profile: profileData,
         items: items,
         totalAmount: order.totalAmount,
         paidAmount: order.paidAmount,
+        isPendingOrder: order.status != OrderStatus.delivered,
+        isCopy: true,
+        createdAt: order.createdAt,
       );
 
       if (dialogOpen && mounted) {
@@ -622,10 +657,37 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
       setState(() => _isLoading = true);
       try {
-        await Supabase.instance.client
-            .from('orders')
-            .update({'status': OrderStatus.cancelled.toMap})
-            .eq('id', order.id);
+        final db = DatabaseService();
+        if (order.id.startsWith('offline_')) {
+          await db.update(
+            'orders',
+            {'status': OrderStatus.cancelled.toMap},
+            order.id,
+          );
+          await db.removeFromSyncQueue('rpc:create_customer_order', order.id);
+          await db.removeFromSyncQueue('orders', order.id);
+          await _localStorage.deleteOrderFromLocalArchive(
+            order.id,
+            order.customerId,
+          );
+        } else {
+          if (!await ConnectivityService().isConnected()) {
+            throw Exception(
+              'Connexion Internet requise pour annuler une commande synchronisée.',
+            );
+          }
+          await Supabase.instance.client
+              .from('orders')
+              .update({'status': OrderStatus.cancelled.toMap})
+              .eq('id', order.id)
+              .eq('status', 'pending');
+
+          await db.update(
+            'orders',
+            {'status': OrderStatus.cancelled.toMap},
+            order.id,
+          );
+        }
 
         await _fetchDashboardData();
 
@@ -694,6 +756,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       appBar: const BrandedAppBar(showDrawer: true),
       drawer: AppDrawer(
+        role: 'customer',
         onPersonalInfoTap: () => _showProfileBottomSheet(l10n),
         onLanguageTap: _showLanguageDialog,
       ),
@@ -701,46 +764,138 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onRefresh: _fetchDashboardData,
         child: Column(
           children: [
+            OfflineBanner(isCustomer: true, onReconnect: _fetchDashboardData),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(16.0),
                 child: Column(
                   children: [
+                    // Slate/Indigo Customer Identity Banner
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(18),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF4F46E5)
+                                  .withValues(alpha: 0.25),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.person_outline_rounded,
+                              color: Color(0xFFC7D2FE),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _profile?.name ?? 'Client',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  (_profile?.phone?.trim().isNotEmpty ?? false)
+                                      ? _profile!.phone!
+                                      : (_profile?.email ?? 'Espace Client'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFF94A3B8),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF4F46E5)
+                                  .withValues(alpha: 0.25),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Text(
+                              'Client',
+                              style: TextStyle(
+                                color: Color(0xFFC7D2FE),
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
                     // Stats Cards
                     Row(
                       children: [
                         Expanded(
                           child: _buildStatCard(
                             l10n.totalSpent,
-                            '${_totalSpent.toStringAsFixed(0)} ${l10n.currency}',
-                            Theme.of(context).colorScheme.primaryContainer,
-                            Theme.of(context).colorScheme.onPrimaryContainer,
-                            l10n.lastOrder,
+                            formatCurrency(_totalSpent),
+                            const Color(0xFF4F46E5),
+                            Icons.shopping_bag_outlined,
+                            'Commandes livrées',
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: _buildStatCard(
-                            l10n.debt,
-                            '${_debt.toStringAsFixed(0)} ${l10n.currency}',
-                            Theme.of(context).colorScheme.errorContainer,
-                            Theme.of(context).colorScheme.onErrorContainer,
-                            l10n.bestPriceAlert(0).split(':')[0],
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: _showLedgerSheet,
+                            child: _buildStatCard(
+                              l10n.debt,
+                              formatCurrency(_debt),
+                              _debt > 0
+                                  ? const Color(0xFFDC2626)
+                                  : const Color(0xFF059669),
+                              Icons.account_balance_wallet_outlined,
+                              'Solde dû',
+                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 20),
 
                     // Active Orders Section ("In Progress")
                     _buildActiveOrdersSection(l10n),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
+
+                    // Customer Debt & Payment Ledger Preview
+                    _buildLedgerSection(),
+                    const SizedBox(height: 16),
 
                     // "View Archive" Button
                     _buildActionButton(
                       l10n.deliveryArchive,
                       Icons.history,
-                      [Theme.of(context).colorScheme.secondary, Theme.of(context).colorScheme.secondary.withValues(alpha: 0.7)],
+                      [const Color(0xFF1E293B), const Color(0xFF334155)],
                       () async {
                         await Navigator.push(
                           context,
@@ -764,7 +919,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _buildActionButton(
                     l10n.goToProducts,
                     Icons.shopping_bag_outlined,
-                    [Theme.of(context).colorScheme.primary, Theme.of(context).colorScheme.primary.withValues(alpha: 0.7)],
+                    [const Color(0xFF4F46E5), const Color(0xFF4338CA)],
                     () async {
                       await Navigator.push(
                         context,
@@ -779,7 +934,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   _buildActionButton(
                     l10n.contactUs,
                     Icons.phone_outlined,
-                    [Theme.of(context).colorScheme.tertiary, Theme.of(context).colorScheme.tertiary.withValues(alpha: 0.7)],
+                    [const Color(0xFF0F172A), const Color(0xFF1E293B)],
                     _contactUs,
                   ),
                 ],
@@ -794,28 +949,56 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildStatCard(
     String title,
     String value,
-    Color bgColor,
-    Color textColor,
+    Color accentColor,
+    IconData icon,
     String subText,
   ) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: bgColor,
+        color: isDark ? const Color(0xFF1E293B) : Colors.white,
         borderRadius: BorderRadius.circular(16),
+        border: Border(
+          left: BorderSide(color: accentColor, width: 4),
+          top: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE2E8F0),
+          ),
+          right: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE2E8F0),
+          ),
+          bottom: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.08)
+                : const Color(0xFFE2E8F0),
+          ),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-              color: textColor.withValues(alpha: 0.8),
-            ),
+          Row(
+            children: [
+              Icon(icon, size: 15, color: accentColor),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           FittedBox(
@@ -823,9 +1006,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             child: Text(
               value,
               style: TextStyle(
-                fontSize: 20,
+                fontSize: 18,
                 fontWeight: FontWeight.w900,
-                color: textColor,
+                color: cs.onSurface,
               ),
             ),
           ),
@@ -834,9 +1017,279 @@ class _DashboardScreenState extends State<DashboardScreen> {
             subText,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10, color: textColor.withValues(alpha: 0.6)),
+            style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildLedgerSection() {
+    if (_ledger.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final preview = _ledger.take(3).toList();
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(
+          color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Relevé & Paiements',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                ),
+                TextButton(
+                  onPressed: _showLedgerSheet,
+                  child: const Text('Tout voir'),
+                ),
+              ],
+            ),
+            const Divider(height: 12),
+            ...preview.map((tx) => _buildLedgerTile(tx)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLedgerTile(Map<String, dynamic> tx) {
+    final category = tx['category']?.toString() ?? '';
+    final isPayment = category == 'customer_payment';
+    final isReturn = category == 'sale_return';
+    final total = (tx['total_amount'] as num?)?.toDouble() ?? 0.0;
+    final paid = (tx['amount_paid'] as num?)?.toDouble() ?? 0.0;
+    final idStr = tx['id']?.toString() ?? '';
+    final shortRef = idStr.length >= 8
+        ? idStr.substring(0, 8).toUpperCase()
+        : idStr.toUpperCase();
+    final rawDate = tx['created_at']?.toString() ?? '';
+    final parsedDate = DateTime.tryParse(rawDate)?.toLocal();
+    final dateStr = parsedDate != null
+        ? '${parsedDate.day.toString().padLeft(2, '0')}/${parsedDate.month.toString().padLeft(2, '0')}/${parsedDate.year}'
+        : '';
+
+    final String label = isPayment
+        ? 'Paiement reçu'
+        : (isReturn ? 'Avoir #AVR-$shortRef' : 'Facture #FAC-$shortRef');
+    final Color accent = isPayment
+        ? const Color(0xFF059669)
+        : (isReturn ? const Color(0xFF0284C7) : const Color(0xFF4F46E5));
+
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      onTap: isPayment ? null : () => _showLedgerItemDetails(tx),
+      leading: CircleAvatar(
+        radius: 16,
+        backgroundColor: accent.withValues(alpha: 0.12),
+        child: Icon(
+          isPayment
+              ? Icons.payments_outlined
+              : (isReturn ? Icons.assignment_return_outlined : Icons.receipt_long_outlined),
+          size: 16,
+          color: accent,
+        ),
+      ),
+      title: Text(
+        label,
+        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+      ),
+      subtitle: Text(
+        isPayment
+            ? '$dateStr • ${tx['payment_method'] ?? 'cash'}'
+            : '$dateStr • Payé: ${formatCurrency(paid)}',
+        style: TextStyle(
+          fontSize: 11,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
+      ),
+      trailing: Text(
+        isPayment
+            ? '-${formatCurrency(total)}'
+            : (isReturn ? '-${formatCurrency(total)}' : formatCurrency(total)),
+        style: TextStyle(
+          fontWeight: FontWeight.w800,
+          fontSize: 13,
+          color: accent,
+        ),
+      ),
+    );
+  }
+
+  void _showLedgerSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => DraggableScrollableSheet(
+        initialChildSize: 0.72,
+        maxChildSize: 0.92,
+        minChildSize: 0.45,
+        expand: false,
+        builder: (context, scrollController) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Historique Factures & Paiements',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              Text(
+                'Solde dû actuel : ${formatCurrency(_debt)}',
+                style: TextStyle(
+                  fontWeight: FontWeight.w700,
+                  color: _debt > 0
+                      ? const Color(0xFFDC2626)
+                      : const Color(0xFF059669),
+                ),
+              ),
+              const Divider(height: 20),
+              Expanded(
+                child: _ledger.isEmpty
+                    ? const Center(child: Text('Aucune opération enregistrée.'))
+                    : ListView.separated(
+                        controller: scrollController,
+                        itemCount: _ledger.length,
+                        separatorBuilder: (_, _) => const Divider(height: 8),
+                        itemBuilder: (_, i) => _buildLedgerTile(_ledger[i]),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showLedgerItemDetails(Map<String, dynamic> tx) async {
+    final txId = tx['id']?.toString() ?? '';
+    if (txId.isEmpty) return;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => FutureBuilder<List<Map<String, dynamic>>>(
+        future: _orderService.getCustomerTransactionItems(txId),
+        builder: (context, snap) {
+          final items = snap.data ?? const [];
+          return Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Détails #${txId.length >= 8 ? txId.substring(0, 8).toUpperCase() : txId.toUpperCase()}',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+                const Divider(),
+                if (snap.connectionState == ConnectionState.waiting)
+                  const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (items.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Center(child: Text('Aucun article détaillé.')),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.45,
+                    ),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      itemBuilder: (_, idx) {
+                        final it = items[idx];
+                        final qty = (it['quantity'] as num?)?.toInt() ?? 0;
+                        final unit = (it['unit_price'] as num?)?.toDouble() ?? 0;
+                        final tot = (it['total_price'] as num?)?.toDouble() ?? 0;
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(
+                            it['product_name']?.toString() ?? 'Produit',
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            '$qty x ${formatCurrency(unit)}',
+                          ),
+                          trailing: Text(
+                            formatCurrency(tot),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                const Divider(),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      'Total',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      formatCurrency((tx['total_amount'] as num?)?.toDouble() ?? 0),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Payé'),
+                    Text(
+                      formatCurrency((tx['amount_paid'] as num?)?.toDouble() ?? 0),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
@@ -1029,7 +1482,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '#${order.id.substring(0, 5)}',
+                          '#${_shortOrderId(order.id, len: 5)}',
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
                         Text(
@@ -1128,13 +1581,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
       case OrderStatus.delivered:
         return l10n.delivered;
       case OrderStatus.confirmed:
-        return l10n.shipped; // "Shipped" / "Confirmed"
+        return 'Confirmée';
       case OrderStatus.delivering:
-        return 'Delivering 🚚';
+        return 'En livraison';
+      case OrderStatus.cancelled:
+        return 'Annulée';
       case OrderStatus.pending:
         return l10n.pending;
-      default:
-        return status.toString();
     }
   }
 

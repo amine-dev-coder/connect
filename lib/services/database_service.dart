@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:path/path.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class DatabaseService {
   static final DatabaseService _instance = DatabaseService._internal();
@@ -15,16 +16,18 @@ class DatabaseService {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    
+
     // Prevent concurrent initialization race conditions on slower devices
-    _initDbFuture ??= _initDatabase().then((db) {
-      _database = db;
-      return db;
-    }).catchError((e) {
-      _initDbFuture = null;
-      throw e;
-    });
-    
+    _initDbFuture ??= _initDatabase()
+        .then((db) {
+          _database = db;
+          return db;
+        })
+        .catchError((e) {
+          _initDbFuture = null;
+          throw e;
+        });
+
     return await _initDbFuture!;
   }
 
@@ -34,7 +37,7 @@ class DatabaseService {
 
     return await openDatabase(
       path,
-      version: 4,
+      version: 5,
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
     );
@@ -50,9 +53,11 @@ class DatabaseService {
           created_at TEXT
         )
       ''');
-      
+
       try {
-        await db.execute('ALTER TABLE cash_transactions ADD COLUMN expense_category_id TEXT');
+        await db.execute(
+          'ALTER TABLE cash_transactions ADD COLUMN expense_category_id TEXT',
+        );
       } catch (e) {
         // Ignore if column already exists
       }
@@ -60,6 +65,12 @@ class DatabaseService {
 
     if (oldVersion < 4) {
       await _ensureTransactionsTables(db);
+    }
+
+    if (oldVersion < 5) {
+      try {
+        await db.execute('ALTER TABLE sync_queue ADD COLUMN owner_user_id TEXT');
+      } catch (_) {}
     }
 
     if (oldVersion < 3) {
@@ -72,9 +83,11 @@ class DatabaseService {
           created_at TEXT
         )
       ''');
-      
+
       try {
-        await db.execute('ALTER TABLE cash_transactions ADD COLUMN expense_category_id TEXT');
+        await db.execute(
+          'ALTER TABLE cash_transactions ADD COLUMN expense_category_id TEXT',
+        );
       } catch (e) {
         // Ignore if column already exists
       }
@@ -242,7 +255,8 @@ class DatabaseService {
         data TEXT,
         timestamp TEXT,
         status TEXT DEFAULT 'PENDING',
-        last_error TEXT
+        last_error TEXT,
+        owner_user_id TEXT
       )
     ''');
   }
@@ -291,8 +305,11 @@ class DatabaseService {
 
   Future<int> insert(String table, Map<String, dynamic> data) async {
     final db = await database;
-    return await db.insert(table, data,
-        conflictAlgorithm: ConflictAlgorithm.replace);
+    return await db.insert(
+      table,
+      data,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
   }
 
   Future<int> update(String table, Map<String, dynamic> data, String id) async {
@@ -300,10 +317,23 @@ class DatabaseService {
     return await db.update(table, data, where: 'id = ?', whereArgs: [id]);
   }
 
-  Future<List<Map<String, dynamic>>> query(String table,
-      {String? where, List<dynamic>? whereArgs, String? orderBy, int? limit, int? offset}) async {
+  Future<List<Map<String, dynamic>>> query(
+    String table, {
+    String? where,
+    List<dynamic>? whereArgs,
+    String? orderBy,
+    int? limit,
+    int? offset,
+  }) async {
     final db = await database;
-    return await db.query(table, where: where, whereArgs: whereArgs, orderBy: orderBy, limit: limit, offset: offset);
+    return await db.query(
+      table,
+      where: where,
+      whereArgs: whereArgs,
+      orderBy: orderBy,
+      limit: limit,
+      offset: offset,
+    );
   }
 
   Future<int> delete(String table, String id) async {
@@ -312,15 +342,50 @@ class DatabaseService {
   }
 
   // Helper for sync queue
-  Future<void> addToSyncQueue(String tableName, String recordId, String action,
-      Map<String, dynamic> data) async {
+  Future<void> addToSyncQueue(
+    String tableName,
+    String recordId,
+    String action,
+    Map<String, dynamic> data, {
+    String? ownerUserId,
+  }) async {
+    String? resolvedUid = ownerUserId;
+    if (resolvedUid == null || resolvedUid.isEmpty) {
+      try {
+        resolvedUid = Supabase.instance.client.auth.currentUser?.id;
+      } catch (_) {}
+    }
     await insert('sync_queue', {
       'table_name': tableName,
       'record_id': recordId,
       'action': action,
       'data': json.encode(data),
       'timestamp': DateTime.now().toUtc().toIso8601String(),
+      'owner_user_id': resolvedUid,
     });
+  }
+
+  /// Purges all tenant/user-scoped local SQLite data cleanly on sign-out.
+  Future<void> clearUserSessionData() async {
+    final db = await database;
+    for (final table in const [
+      'orders',
+      'profiles',
+      'transactions',
+      'transaction_items',
+      'pre_orders',
+      'pre_order_items',
+      'cash_registers',
+      'cash_transactions',
+      'purchases',
+      'expense_categories',
+      'sync_queue',
+      'products',
+    ]) {
+      try {
+        await db.delete(table);
+      } catch (_) {}
+    }
   }
 
   Future<void> removeFromSyncQueue(String tableName, String recordId) async {
@@ -358,7 +423,7 @@ class DatabaseService {
 
   Future<void> ensureSchema() async {
     final db = await database;
-    
+
     Future<bool> columnExists(String table, String column) async {
       try {
         final result = await db.rawQuery('PRAGMA table_info($table)');
@@ -367,8 +432,12 @@ class DatabaseService {
         return false;
       }
     }
-    
-    Future<void> addColumnIfMissing(String table, String column, String definition) async {
+
+    Future<void> addColumnIfMissing(
+      String table,
+      String column,
+      String definition,
+    ) async {
       final exists = await columnExists(table, column);
       if (!exists) {
         try {
@@ -380,6 +449,7 @@ class DatabaseService {
     }
 
     await addColumnIfMissing('sync_queue', 'last_error', 'TEXT');
+    await addColumnIfMissing('sync_queue', 'owner_user_id', 'TEXT');
     await addColumnIfMissing('cash_transactions', 'order_id', 'TEXT');
     await _ensureTransactionsTables(db);
 
@@ -406,7 +476,9 @@ class DatabaseService {
           is_synced INTEGER DEFAULT 0
         )
       ''');
-    } catch (e) { debugPrint("Caught error: $e"); }
+    } catch (e) {
+      debugPrint("Caught error: $e");
+    }
 
     // Ensure profiles table exists
     try {
@@ -427,7 +499,9 @@ class DatabaseService {
           is_synced INTEGER DEFAULT 0
         )
       ''');
-    } catch (e) { debugPrint("Caught error: $e"); }
+    } catch (e) {
+      debugPrint("Caught error: $e");
+    }
 
     // Ensure new columns exist on profiles
     await addColumnIfMissing('profiles', 'contact_name', 'TEXT');
@@ -456,7 +530,9 @@ class DatabaseService {
           is_synced INTEGER DEFAULT 0
         )
       ''');
-    } catch (e) { debugPrint("Caught error: $e"); }
+    } catch (e) {
+      debugPrint("Caught error: $e");
+    }
 
     try {
       await db.execute('''
@@ -473,6 +549,8 @@ class DatabaseService {
           total_price REAL NOT NULL
         )
       ''');
-    } catch (e) { debugPrint("Caught error: $e"); }
+    } catch (e) {
+      debugPrint("Caught error: $e");
+    }
   }
 }

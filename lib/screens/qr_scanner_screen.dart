@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../l10n/app_localizations.dart';
@@ -81,9 +82,11 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           if (mounted) Navigator.pop(context);
         } else {
           // User cancelled or pressed "Scan Another", resume scanning
-          setState(() {
-            _isProcessing = false;
-          });
+          if (mounted) {
+            setState(() {
+              _isProcessing = false;
+            });
+          }
         }
       } else {
         // Product not found
@@ -94,10 +97,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               backgroundColor: Colors.red,
             ),
           );
+          setState(() {
+            _isProcessing = false;
+          });
         }
-        setState(() {
-          _isProcessing = false;
-        });
       }
     } catch (e) {
       if (mounted) {
@@ -107,10 +110,10 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             backgroundColor: Colors.red,
           ),
         );
+        setState(() {
+          _isProcessing = false;
+        });
       }
-      setState(() {
-        _isProcessing = false;
-      });
     }
   }
 
@@ -146,6 +149,48 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
           MobileScanner(
             controller: _scannerController,
             onDetect: _handleScan,
+            errorBuilder: (context, error, child) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_outlined,
+                        color: Colors.white70,
+                        size: 56,
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Caméra indisponible ou autorisation refusée.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        error.errorDetails?.message ??
+                            'Autorisez l\'accès caméra dans les paramètres.',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      ElevatedButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Retour'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
           // Scanner Overlay
           Container(
@@ -155,7 +200,11 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
                 borderRadius: 10,
                 borderLength: 30,
                 borderWidth: 10,
-                cutOutSize: MediaQuery.of(context).size.width * 0.7,
+                cutOutSize: math.min(
+                      MediaQuery.of(context).size.width,
+                      MediaQuery.of(context).size.height,
+                    ) *
+                    0.7,
               ),
             ),
           ),

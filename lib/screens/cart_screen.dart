@@ -21,6 +21,8 @@ import '../widgets/pre_order_save_dialog.dart';
 import '../models/pre_order.dart';
 import '../models/pre_order_item.dart';
 import '../services/pre_order_service.dart' as import_pre_order_service;
+import '../services/storage_service.dart';
+import '../utils/constants.dart';
 
 class CartScreen extends StatefulWidget {
   final bool isDriverSale;
@@ -60,13 +62,22 @@ class CartScreen extends StatefulWidget {
 
 class _CartScreenState extends State<CartScreen> {
   bool _isLoading = false;
+  bool _isStaffCaller = false;
   final _amountController = TextEditingController();
   DateTime? _validUntil;
+
+  bool get _effectiveIsDriverSale => widget.isDriverSale && _isStaffCaller;
+  bool get _effectiveIsPreOrder => widget.isPreOrder && _isStaffCaller;
 
   @override
   void initState() {
     super.initState();
-    if (widget.isPreOrder) {
+    final uid = Supabase.instance.client.auth.currentUser?.id;
+    final role = uid != null ? StorageService().getUserRoleForUser(uid) : null;
+    _isStaffCaller =
+        role == AppConstants.roleAdmin || role == AppConstants.roleDriver;
+
+    if (_effectiveIsPreOrder) {
       if (widget.existingPreOrderValidUntil != null) {
         _validUntil = widget.existingPreOrderValidUntil;
       } else if (widget.existingPreOrderId == null) {
@@ -114,7 +125,7 @@ class _CartScreenState extends State<CartScreen> {
     // =========================================================================
     // PROFORMA (CLIENT) DEDICATED FLOW: Uses PreOrderSaveDialog & save_pre_order_atomic
     // =========================================================================
-    if (widget.isPreOrder) {
+    if (_effectiveIsPreOrder) {
       try {
         final saveDialogResult = await showDialog<Map<String, dynamic>>(
           context: context,
@@ -262,7 +273,7 @@ class _CartScreenState extends State<CartScreen> {
     double paidAmount = 0;
 
     // Calculate amounts first
-    if (widget.isDriverSale) {
+    if (_effectiveIsDriverSale) {
       // Show payment dialog
       Map<String, dynamic>? result;
       try {
@@ -271,7 +282,7 @@ class _CartScreenState extends State<CartScreen> {
           builder: (context) => PaymentConfirmationDialog(
             totalAmount: cart.totalAmount,
             isDirectSale: true,
-            isPreOrder: widget.isPreOrder,
+            isPreOrder: _effectiveIsPreOrder,
             initialCustomerId: widget.initialCustomerId,
             initialName: widget.initialCustomerName,
             initialPhone: widget.initialCustomerPhone,
@@ -332,13 +343,17 @@ class _CartScreenState extends State<CartScreen> {
     } else {
       // Customer Mode
       customerId = user.id;
-      // Fetch profile/debt...
-      final profileSelection = await Supabase.instance.client
-          .from('profiles')
-          .select('name, address, phone')
-          .eq('id', user.id)
-          .maybeSingle()
-          .timeout(const Duration(seconds: 8));
+      Map<String, dynamic>? profileSelection;
+      try {
+        profileSelection = await Supabase.instance.client
+            .from('profiles')
+            .select('name, address, phone')
+            .eq('id', user.id)
+            .maybeSingle()
+            .timeout(const Duration(seconds: 8));
+      } catch (_) {
+        profileSelection = null;
+      }
 
       if (!mounted) return;
 
@@ -360,8 +375,10 @@ class _CartScreenState extends State<CartScreen> {
 
     try {
       String transactionIdOrOrderId;
+      double effectiveReceiptTotal = cart.totalAmount;
+      List<Map<String, dynamic>>? serverReceiptItems;
 
-      if (widget.isDriverSale) {
+      if (_effectiveIsDriverSale) {
         final double clampedDiscount = discount < 0
             ? 0.0
             : (discount > cart.totalAmount ? cart.totalAmount : discount);
@@ -429,35 +446,45 @@ class _CartScreenState extends State<CartScreen> {
               realTxId ?? const Uuid().v4(); // TRUE UUID for DB relations
         }
       } else {
-        // Customer Mode: Place Order
+        // Customer Mode: Place Order strictly through server-priced create_customer_order RPC
         final orderItems = cart.items.values.map((item) {
+          final catalogUnitPrice =
+              (item.product.piecesPerCarton > 0 &&
+                      item.quantity >= item.product.piecesPerCarton
+                  ? item.product.pricePerCarton
+                  : item.product.pricePerUnit)
+                  .toDouble();
           return {
             'product_id': item.product.id,
             'product_name': item.product.name,
             'quantity': item.quantity,
-            'unit_price':
-                (item.product.piecesPerCarton > 0 &&
-                            item.quantity >= item.product.piecesPerCarton
-                        ? item.product.pricePerCarton
-                        : item.product.pricePerUnit)
-                    .toDouble(),
-            'total_price': item.totalPrice.toDouble(),
-            'discount_percent': item.discountPercent.toDouble(),
+            'unit_price': catalogUnitPrice,
+            'total_price':
+                ((catalogUnitPrice * item.quantity) * 100).roundToDouble() /
+                100,
+            'discount_percent': 0.0,
             'brand': item.product.brand ?? '',
             'reference': item.product.reference ?? '',
           };
         }).toList();
 
-        final orderData = {
-          'customer_id': customerId,
-          'total_amount': cart.totalAmount.toDouble(),
-          'paid_amount': 0.0,
-          'status': 'pending',
-          'items': orderItems,
-          'created_at': DateTime.now().toUtc().toIso8601String(),
-        };
-
-        transactionIdOrOrderId = await orderService.createOrder(orderData);
+        final orderRes = await orderService.createCustomerOrder(
+          orderItems,
+          customerId: customerId,
+          fallbackTotal: orderItems.fold<double>(
+            0.0,
+            (sum, it) => sum + ((it['total_price'] as num?)?.toDouble() ?? 0.0),
+          ),
+        );
+        transactionIdOrOrderId = orderRes['id'].toString();
+        effectiveReceiptTotal =
+            (orderRes['total_amount'] as num?)?.toDouble() ??
+            effectiveReceiptTotal;
+        if (orderRes['items'] is List) {
+          serverReceiptItems = List<Map<String, dynamic>>.from(
+            (orderRes['items'] as List).whereType<Map>(),
+          );
+        }
 
         // ✅ Wait for Sync if ID is offline
         if (transactionIdOrOrderId.startsWith('offline_')) {
@@ -507,8 +534,10 @@ class _CartScreenState extends State<CartScreen> {
         }
       }
 
-      // --- PHASE 3: Conversion Status Check for Customer Mode ---
-      if (widget.sourcePreOrderId != null && !widget.isDriverSale) {
+      // --- PHASE 3: Staff-only PreOrder conversion status check ---
+      if (_isStaffCaller &&
+          widget.sourcePreOrderId != null &&
+          !_effectiveIsDriverSale) {
         try {
           await import_pre_order_service.PreOrderService()
               .convertPreOrderToSale(
@@ -518,7 +547,7 @@ class _CartScreenState extends State<CartScreen> {
         } catch (e) {
           debugPrint('Erreur conversion statut Devis: $e');
         }
-      } else if (widget.sourcePreOrderId != null && widget.isDriverSale) {
+      } else if (widget.sourcePreOrderId != null && _effectiveIsDriverSale) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -540,7 +569,7 @@ class _CartScreenState extends State<CartScreen> {
               : transactionIdOrOrderId)
           .toUpperCase();
       final tsStr = DateTime.now().millisecondsSinceEpoch.toString();
-      final displayId = widget.isDriverSale
+      final displayId = _effectiveIsDriverSale
           ? 'SALE_${tsStr.length > 4 ? tsStr.substring(4) : tsStr}'
           : shortOrderId;
 
@@ -551,21 +580,25 @@ class _CartScreenState extends State<CartScreen> {
       final pdfFile = await ReceiptService.generateReceipt(
         orderId: displayId,
         profile: profileData,
-        items: cart.items.values
-            .map(
-              (item) => {
-                'product_name': item.product.name,
-                'quantity': item.quantity,
-                'total_price': item.totalPrice,
-                'reference': item.product.reference,
-                'brand': item.product.brand,
-              },
-            )
-            .toList(),
-        totalAmount: cart.totalAmount,
+        items:
+            serverReceiptItems ??
+            cart.items.values
+                .map(
+                  (item) => {
+                    'product_name': item.product.name,
+                    'quantity': item.quantity,
+                    'total_price': item.totalPrice,
+                    'reference': item.product.reference,
+                    'brand': item.product.brand,
+                  },
+                )
+                .toList(),
+        totalAmount: effectiveReceiptTotal,
         paidAmount: paidAmount,
         previousDebt: previousDebt,
         discount: discount,
+        isPendingOrder: !_effectiveIsDriverSale && !_effectiveIsPreOrder,
+        createdAt: DateTime.now(),
       );
 
       // 4. Debt and cashbox updates for direct driver sales are handled atomically
@@ -575,7 +608,7 @@ class _CartScreenState extends State<CartScreen> {
       // 5. Non-blocking confirmation + quick receipt share action
       final xFile = XFile(pdfFile.path);
       final successText =
-          widget.isDriverSale ? 'Vente terminée' : 'Commande envoyée';
+          _effectiveIsDriverSale ? 'Vente terminée' : 'Commande envoyée';
 
       if (mounted) {
         final messenger = ScaffoldMessenger.of(context);
@@ -656,7 +689,7 @@ class _CartScreenState extends State<CartScreen> {
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            widget.isPreOrder
+            _effectiveIsPreOrder
                 ? (widget.existingPreOrderId != null
                       ? 'Modifier Facture Proforma'
                       : 'Nouvelle Facture Proforma')
@@ -713,6 +746,8 @@ class _CartScreenState extends State<CartScreen> {
                       return _CartItemRow(
                         key: ValueKey(item.product.id),
                         item: item,
+                        showDiscount:
+                            _effectiveIsDriverSale || _effectiveIsPreOrder,
                         onRemove: () => cart.removeItem(item.product.id),
                         onUpdateQuantity: (qty) =>
                             cart.addItem(item.product, qty),
@@ -748,7 +783,7 @@ class _CartScreenState extends State<CartScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (widget.isPreOrder) ...[
+                            if (_effectiveIsPreOrder) ...[
                               Row(
                                 children: [
                                   const Icon(Icons.event, color: Colors.grey),
@@ -863,9 +898,9 @@ class _CartScreenState extends State<CartScreen> {
                                         ),
                                       ),
                                       child: Text(
-                                        widget.isPreOrder
+                                        _effectiveIsPreOrder
                                             ? 'Enregistrer le ${widget.preOrderType == 'devis' ? 'Devis' : 'Bon de Commande'}'
-                                            : (widget.isDriverSale
+                                            : (_effectiveIsDriverSale
                                                   ? AppLocalizations.of(
                                                       context,
                                                     )!.completeSale
@@ -897,6 +932,7 @@ class _CartScreenState extends State<CartScreen> {
 
 class _CartItemRow extends StatefulWidget {
   final CartItem item;
+  final bool showDiscount;
   final VoidCallback onRemove;
   final Function(int) onUpdateQuantity;
   final Function(double) onUpdateDiscount;
@@ -904,6 +940,7 @@ class _CartItemRow extends StatefulWidget {
   const _CartItemRow({
     super.key,
     required this.item,
+    this.showDiscount = false,
     required this.onRemove,
     required this.onUpdateQuantity,
     required this.onUpdateDiscount,
@@ -1160,76 +1197,78 @@ class _CartItemRowState extends State<_CartItemRow> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 8),
+                  if (widget.showDiscount) ...[
+                    const SizedBox(height: 8),
 
-                  // Remise % Input
-                  Container(
-                    width: 110,
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: 0.3),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: Colors.grey.withValues(alpha: 0.3),
+                    // Remise % Input
+                    Container(
+                      width: 110,
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .surfaceContainerHighest
+                            .withValues(alpha: 0.3),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: Colors.grey.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Padding(
+                            padding: EdgeInsets.only(left: 8.0),
+                            child: Text(
+                              'Remise',
+                              style: TextStyle(fontSize: 12, color: Colors.grey),
+                            ),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _discountController,
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                              decoration: const InputDecoration(
+                                hintText: '0',
+                                isDense: true,
+                                contentPadding: EdgeInsets.symmetric(
+                                  vertical: 6,
+                                  horizontal: 2,
+                                ),
+                                border: InputBorder.none,
+                              ),
+                              onTap: () {
+                                if (_discountController.text.isNotEmpty) {
+                                  _discountController.selection = TextSelection(
+                                    baseOffset: 0,
+                                    extentOffset: _discountController.text.length,
+                                  );
+                                }
+                              },
+                              onChanged: _onDiscountChanged,
+                            ),
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.only(right: 8.0),
+                            child: Text(
+                              '%',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.grey,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: Row(
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.only(left: 8.0),
-                          child: Text(
-                            'Remise',
-                            style: TextStyle(fontSize: 12, color: Colors.grey),
-                          ),
-                        ),
-                        Expanded(
-                          child: TextField(
-                            controller: _discountController,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13,
-                              color: Theme.of(context).colorScheme.primary,
-                            ),
-                            decoration: const InputDecoration(
-                              hintText: '0',
-                              isDense: true,
-                              contentPadding: EdgeInsets.symmetric(
-                                vertical: 6,
-                                horizontal: 2,
-                              ),
-                              border: InputBorder.none,
-                            ),
-                            onTap: () {
-                              if (_discountController.text.isNotEmpty) {
-                                _discountController.selection = TextSelection(
-                                  baseOffset: 0,
-                                  extentOffset: _discountController.text.length,
-                                );
-                              }
-                            },
-                            onChanged: _onDiscountChanged,
-                          ),
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.only(right: 8.0),
-                          child: Text(
-                            '%',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.grey,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                   const SizedBox(height: 4),
                   IconButton(
                     icon: Icon(

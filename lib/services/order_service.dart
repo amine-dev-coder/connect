@@ -138,7 +138,9 @@ class OrderService {
       try {
         var query = _client
             .from('orders')
-            .select()
+            .select(
+              'id, customer_id, driver_id, total_amount, paid_amount, status, created_at, delivered_at, delivered_by, delivery_date',
+            )
             .eq('customer_id', userId)
             .order('created_at', ascending: false);
 
@@ -178,7 +180,22 @@ class OrderService {
               'delivered_by': order.deliveredBy,
               'delivery_date': order.deliveryDate,
               'is_synced': 1,
-            }, conflictAlgorithm: ConflictAlgorithm.replace);
+            }, conflictAlgorithm: ConflictAlgorithm.ignore);
+            batch.update(
+              'orders',
+              {
+                'driver_id': order.driverId,
+                'total_amount': order.totalAmount,
+                'paid_amount': order.paidAmount,
+                'status': order.status.toMap,
+                'delivered_at': order.deliveredAt?.toIso8601String(),
+                'delivered_by': order.deliveredBy,
+                'delivery_date': order.deliveryDate,
+                'is_synced': 1,
+              },
+              where: 'id = ?',
+              whereArgs: [order.id],
+            );
           }
           await batch.commit(noResult: true);
         }
@@ -226,19 +243,16 @@ class OrderService {
     if (connected) {
       try {
         final dynamic response = await _client
-            .from('orders')
-            .select('total_amount')
-            .eq('customer_id', userId)
-            .eq('status', 'delivered');
-        for (final row in (response as List<dynamic>)) {
-          totalSpent +=
-              ((row as Map<String, dynamic>)['total_amount'] as num?)
-                  ?.toDouble() ??
-              0.0;
+            .rpc('get_customer_order_stats')
+            .timeout(const Duration(seconds: 10));
+        if (response is Map) {
+          totalSpent = (response['total_spent'] as num?)?.toDouble() ?? 0.0;
+          final serverDebt =
+              (response['total_debt'] as num?)?.toDouble() ?? debt;
+          return {'totalSpent': totalSpent, 'debt': serverDebt};
         }
-        return {'totalSpent': totalSpent, 'debt': debt};
       } catch (e) {
-        debugPrint('Lightweight getOrderStats remote query failed: $e');
+        debugPrint('Lightweight get_customer_order_stats RPC failed: $e');
       }
     }
 
@@ -282,8 +296,8 @@ class OrderService {
     try {
       final localProfile = await _db.query(
         'profiles',
-        where: 'id = ? OR temp_id = ?',
-        whereArgs: [userId, userId],
+        where: 'id = ?',
+        whereArgs: [userId],
       );
       if (localProfile.isNotEmpty) {
         return (localProfile.first['total_debt'] as num?)?.toDouble() ?? 0.0;
@@ -293,6 +307,58 @@ class OrderService {
     }
 
     return 0.0; // Return 0 if not found, NO local calculation allowed
+  }
+
+  /// Fetches customer's own invoices, returns, and payment transactions safely
+  /// (scoped by `party_id = customerId` via RLS).
+  Future<List<Map<String, dynamic>>> getCustomerLedger(
+    String customerId, {
+    int limit = 30,
+  }) async {
+    final connected = await _connectivity.isConnected();
+    if (!connected) return [];
+
+    try {
+      final response = await _client
+          .from('transactions')
+          .select(
+            'id, category, total_amount, amount_paid, debt_before, debt_after, discount, payment_method, notes, source, order_id, is_cancelled, created_at',
+          )
+          .eq('party_id', customerId)
+          .inFilter('category', const [
+            'sale',
+            'sale_return',
+            'customer_payment',
+          ])
+          .eq('is_cancelled', false)
+          .order('created_at', ascending: false)
+          .limit(limit)
+          .timeout(const Duration(seconds: 10));
+
+      return List<Map<String, dynamic>>.from(response as List);
+    } catch (e) {
+      debugPrint('Error fetching customer ledger: $e');
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getCustomerTransactionItems(
+    String transactionId,
+  ) async {
+    if (!await _connectivity.isConnected()) return [];
+    try {
+      final response = await _client
+          .from('transaction_items')
+          .select(
+            'id, product_name, quantity, unit_price, total_price, discount_percent, product_brand, product_reference',
+          )
+          .eq('transaction_id', transactionId)
+          .timeout(const Duration(seconds: 10));
+      return List<Map<String, dynamic>>.from(response as List);
+    } catch (e) {
+      debugPrint('Error fetching customer transaction items: $e');
+      return [];
+    }
   }
 
   Future<int> getPendingOrdersCountForDriver(String driverId) async {
@@ -318,6 +384,44 @@ class OrderService {
       whereArgs: [driverId],
     );
     return localData.length;
+  }
+
+  /// Scoped realtime channel replacing unbounded `.stream()` snapshots for Customer Dashboard.
+  RealtimeChannel subscribeToCustomerDashboard(
+    String userId, {
+    required VoidCallback onOrdersChanged,
+    required void Function(Map<String, dynamic> newRecord) onProfileChanged,
+  }) {
+    final channel = _client.channel('customer_dashboard_$userId');
+    channel
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'orders',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'customer_id',
+            value: userId,
+          ),
+          callback: (_) => onOrdersChanged(),
+        )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.update,
+          schema: 'public',
+          table: 'profiles',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'id',
+            value: userId,
+          ),
+          callback: (payload) {
+            if (payload.newRecord.isNotEmpty) {
+              onProfileChanged(Map<String, dynamic>.from(payload.newRecord));
+            }
+          },
+        )
+        .subscribe();
+    return channel;
   }
 
   Stream<List<Map<String, dynamic>>> getOrderStream(String userId) {
@@ -429,6 +533,17 @@ class OrderService {
             'product_name': productName,
             'quantity': quantity,
             'price': price,
+            'unit_price': price,
+            'discount_percent':
+                (itemMap['discount_percent'] as num?)?.toDouble() ?? 0.0,
+            'brand':
+                itemMap['brand']?.toString() ??
+                itemMap['product_brand']?.toString() ??
+                '',
+            'reference':
+                itemMap['reference']?.toString() ??
+                itemMap['product_reference']?.toString() ??
+                '',
             'total_price': totalPrice,
           };
         }).toList();
@@ -456,18 +571,32 @@ class OrderService {
               final Map<String, dynamic> itemMap = item is Map
                   ? Map<String, dynamic>.from(item)
                   : {};
+              final double unitPrice =
+                  (itemMap['price'] as num?)?.toDouble() ??
+                  (itemMap['unit_price'] as num?)?.toDouble() ??
+                  0.0;
+              final int qty = (itemMap['quantity'] as num?)?.toInt() ?? 1;
               return {
                 'product_name':
                     itemMap['product_name']?.toString() ??
                     itemMap['name']?.toString() ??
                     'Unknown',
-                'quantity': (itemMap['quantity'] as num?)?.toInt() ?? 1,
-                'price':
-                    (itemMap['price'] as num?)?.toDouble() ??
-                    (itemMap['unit_price'] as num?)?.toDouble() ??
-                    0.0,
+                'quantity': qty,
+                'price': unitPrice,
+                'unit_price': unitPrice,
+                'discount_percent':
+                    (itemMap['discount_percent'] as num?)?.toDouble() ?? 0.0,
+                'brand':
+                    itemMap['brand']?.toString() ??
+                    itemMap['product_brand']?.toString() ??
+                    '',
+                'reference':
+                    itemMap['reference']?.toString() ??
+                    itemMap['product_reference']?.toString() ??
+                    '',
                 'total_price':
-                    (itemMap['total_price'] as num?)?.toDouble() ?? 0.0,
+                    (itemMap['total_price'] as num?)?.toDouble() ??
+                    (unitPrice * qty),
               };
             }).toList();
           }
@@ -657,7 +786,9 @@ class OrderService {
     final customerId = (rpcRes is Map ? rpcRes['customer_id'] : null)
         ?.toString();
 
-    final shortOrderRef = orderId.length > 8 ? orderId.substring(0, 8) : orderId;
+    final shortOrderRef = orderId.length > 8
+        ? orderId.substring(0, 8)
+        : orderId;
     if (customerId != null && customerId.isNotEmpty) {
       try {
         await _client.rpc(
@@ -665,8 +796,7 @@ class OrderService {
           params: {
             'user_id': customerId,
             'title': 'Livraison en cours 🚚',
-            'body':
-                'Votre commande #$shortOrderRef est en cours de livraison.',
+            'body': 'Votre commande #$shortOrderRef est en cours de livraison.',
             'data': {'order_id': orderId, 'type': 'order_delivering'},
           },
         );
@@ -919,54 +1049,120 @@ class OrderService {
     }
   }
 
-  Future<String> createOrder(Map<String, dynamic> orderData) async {
+  /// Creates a customer order strictly priced server-side via `create_customer_order`
+  /// (ignoring any client-supplied prices or discounts). Falls back to offline queue.
+  Future<Map<String, dynamic>> createCustomerOrder(
+    List<Map<String, dynamic>> items, {
+    required String customerId,
+    double fallbackTotal = 0.0,
+  }) async {
     final connected = await _connectivity.isConnected();
-    final realOrderId = const Uuid().v4();
+    final clientRequestId = const Uuid().v4();
+
+    final rpcItems = items
+        .map(
+          (item) => {
+            'product_id': item['product_id']?.toString(),
+            'quantity': item['quantity'],
+          },
+        )
+        .toList();
 
     if (connected) {
       try {
-        // Keep items for remote insert as the 'orders' table has an 'items' JSONB column
-        final remoteData = Map<String, dynamic>.from(orderData);
-        remoteData['id'] = realOrderId; // Use pre-generated stable ID
-
         final dynamic response = await _client
-            .from('orders')
-            .insert(remoteData)
-            .select('id')
-            .single()
+            .rpc(
+              'create_customer_order',
+              params: {
+                'p_items': rpcItems,
+                'p_client_request_id': clientRequestId,
+              },
+            )
             .timeout(const Duration(seconds: 15));
 
-        final orderId = response['id'] as String;
-
-        // Save locally for cache/offline consistency
-        final localMap = Map<String, dynamic>.from(remoteData);
-        localMap['id'] = orderId;
-        localMap['items_json'] = json.encode(orderData['items']);
-        localMap['is_synced'] = 1;
-
-        await _db.insert('orders', localMap);
-        return orderId;
+        if (response is Map) {
+          final orderMap = Map<String, dynamic>.from(response);
+          final orderId = orderMap['id']?.toString() ?? clientRequestId;
+          final localMap = {
+            'id': orderId,
+            'customer_id': orderMap['customer_id']?.toString() ?? customerId,
+            'driver_id': null,
+            'total_amount':
+                (orderMap['total_amount'] as num?)?.toDouble() ?? fallbackTotal,
+            'paid_amount': 0.0,
+            'status': orderMap['status']?.toString() ?? 'pending',
+            'created_at':
+                orderMap['created_at']?.toString() ??
+                DateTime.now().toUtc().toIso8601String(),
+            'items_json': json.encode(orderMap['items'] ?? items),
+            'is_synced': 1,
+          };
+          await _db.insert('orders', localMap);
+          return {
+            'id': orderId,
+            'total_amount': localMap['total_amount'],
+            'items': orderMap['items'] ?? items,
+            'created_at': localMap['created_at'],
+          };
+        }
       } catch (e) {
-        debugPrint('Remote create failed, falling back to local: $e');
+        final errStr = e.toString().toLowerCase();
+        // Do not mask real server validation/auth blocks as offline errors
+        if (errStr.contains('désactivé') ||
+            errStr.contains('authentification') ||
+            errStr.contains('invalide') ||
+            errStr.contains('introuvable') ||
+            errStr.contains('au moins un article')) {
+          rethrow;
+        }
+        debugPrint(
+          'Remote createCustomerOrder failed, falling back to local: $e',
+        );
       }
     }
 
-    // Idempotency: Use the same UUID for the offline record and sync queue
-    final localId = 'offline_$realOrderId';
-    final localMap = Map<String, dynamic>.from(orderData);
-    localMap.remove('items');
-    localMap['id'] = localId;
-    localMap['items_json'] = json.encode(orderData['items']);
-    localMap['is_synced'] = 0;
+    final localId = 'offline_$clientRequestId';
+    final createdAt = DateTime.now().toUtc().toIso8601String();
+    final localMap = {
+      'id': localId,
+      'customer_id': customerId,
+      'driver_id': null,
+      'total_amount': fallbackTotal,
+      'paid_amount': 0.0,
+      'status': 'pending',
+      'created_at': createdAt,
+      'items_json': json.encode(items),
+      'is_synced': 0,
+    };
 
     await _db.insert('orders', localMap);
+    await _db.addToSyncQueue('rpc:create_customer_order', localId, 'RPC', {
+      'p_items': rpcItems,
+      'p_client_request_id': clientRequestId,
+    }, ownerUserId: customerId);
 
-    // Pass the planned realOrderId in the data so SyncService knows which ID to upsert
-    final syncData = Map<String, dynamic>.from(orderData);
-    syncData['id'] = realOrderId;
-    await _db.addToSyncQueue('orders', localId, 'INSERT', syncData);
+    return {
+      'id': localId,
+      'total_amount': fallbackTotal,
+      'items': items,
+      'created_at': createdAt,
+    };
+  }
 
-    return localId;
+  Future<String> createOrder(Map<String, dynamic> orderData) async {
+    final customerId =
+        orderData['customer_id']?.toString() ??
+        _client.auth.currentUser?.id ??
+        '';
+    final rawItems = List<Map<String, dynamic>>.from(
+      (orderData['items'] as List? ?? const []).whereType<Map>(),
+    );
+    final res = await createCustomerOrder(
+      rawItems,
+      customerId: customerId,
+      fallbackTotal: (orderData['total_amount'] as num?)?.toDouble() ?? 0.0,
+    );
+    return res['id'].toString();
   }
 
   // 🛠️ SELF-HEALING: Reconcile local 'offline_' orders with fetched remote orders

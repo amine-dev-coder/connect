@@ -44,6 +44,20 @@ class CartItem {
 }
 
 class CartProvider with ChangeNotifier {
+  static CartProvider? _activeInstance;
+
+  CartProvider() {
+    _activeInstance = this;
+  }
+
+  static void resetActive() {
+    final inst = _activeInstance;
+    if (inst != null) {
+      inst._items = {};
+      inst.notifyListeners();
+    }
+  }
+
   Map<String, CartItem> _items = {};
   final _storage = StorageService();
 
@@ -149,6 +163,8 @@ class CartProvider with ChangeNotifier {
         'pricePerCarton': item.product.pricePerCarton,
         'quantity': item.quantity,
         'discountPercent': item.discountPercent,
+        if (item.customUnitPrice != null)
+          'customUnitPrice': item.customUnitPrice,
         'category_id': item.product.categoryId,
         // Optional: Add image_url to cache it too
         'image_url': item.product.imageUrl,
@@ -161,10 +177,18 @@ class CartProvider with ChangeNotifier {
 
   void loadFromPrefs() {
     final user = AuthService().currentUser;
-    if (user == null) return;
+    if (user == null) {
+      _items = {};
+      notifyListeners();
+      return;
+    }
 
     final cartDataStr = _storage.getCart(user.id);
-    if (cartDataStr == null) return;
+    if (cartDataStr == null) {
+      _items = {};
+      notifyListeners();
+      return;
+    }
 
     try {
       final decoded = jsonDecode(cartDataStr) as Map<String, dynamic>;
@@ -187,6 +211,8 @@ class CartProvider with ChangeNotifier {
           product: product,
           quantity: (itemData['quantity'] as num?)?.toInt() ?? 0,
           discountPercent: (itemData['discountPercent'] as num?)?.toDouble() ?? 0.0,
+          customUnitPrice:
+              (itemData['customUnitPrice'] as num?)?.toDouble(),
         );
       });
 

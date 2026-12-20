@@ -6,6 +6,7 @@ import '../models/category.dart';
 import '../l10n/app_localizations.dart';
 import 'product_list_screen.dart';
 import '../widgets/branded_app_bar.dart';
+import '../widgets/offline_banner.dart';
 import '../services/connectivity_service.dart';
 import '../services/persistent_cache_service.dart';
 import '../services/product_service.dart';
@@ -51,6 +52,8 @@ class _CategoryScreenState extends State<CategoryScreen> {
   final _connectivity = ConnectivityService();
   final _cacheService = PersistentCacheService();
   final String _cacheKey = 'categories_list';
+  static const String _cacheTsKey = 'categories_list_fetched_at';
+  static const Duration _cacheTtl = Duration(minutes: 15);
   List<Category> _categories = [];
   List<Product> _searchedProducts = [];
   bool _isLoading = true;
@@ -75,8 +78,17 @@ class _CategoryScreenState extends State<CategoryScreen> {
   }
 
   Future<void> _loadFromCacheAndFetch() async {
+    bool isCacheFresh = false;
     // 1. Load from cache first
     final cachedData = await _cacheService.getCache(_cacheKey);
+    final cachedTsRaw = await _cacheService.getCache(_cacheTsKey);
+    if (cachedTsRaw != null) {
+      final fetchedAt = DateTime.tryParse(cachedTsRaw.toString());
+      if (fetchedAt != null &&
+          DateTime.now().toUtc().difference(fetchedAt.toUtc()) < _cacheTtl) {
+        isCacheFresh = true;
+      }
+    }
     if (cachedData != null && mounted) {
       setState(() {
         _categories = (cachedData as List)
@@ -84,6 +96,10 @@ class _CategoryScreenState extends State<CategoryScreen> {
             .toList();
         _isLoading = false;
       });
+    }
+
+    if (isCacheFresh && _categories.isNotEmpty) {
+      return;
     }
 
     // 2. Then check connectivity and fetch from network
@@ -104,24 +120,31 @@ class _CategoryScreenState extends State<CategoryScreen> {
     _fetchCategories();
   }
 
-  Future<void> _fetchCategories() async {
+  Future<void> _fetchCategories({bool force = false}) async {
     try {
-      if (mounted) {
+      if (mounted && (force || _categories.isEmpty)) {
         setState(() {
           _isLoading = true;
           _errorMessage = null;
           _isOffline = false;
         });
       }
-      final data = await _supabase.from('categories').select().order('id');
+      final data = await _supabase
+          .from('categories')
+          .select('id, name, image_url')
+          .order('id');
       final List<Category> fetchedCategories = (data as List)
           .map((e) => Category.fromJson(e))
           .toList();
 
-      // Save to cache
+      // Save to cache with TTL timestamp
       await _cacheService.setCache(
         _cacheKey,
         fetchedCategories.map((e) => e.toJson()).toList(),
+      );
+      await _cacheService.setCache(
+        _cacheTsKey,
+        DateTime.now().toUtc().toIso8601String(),
       );
 
       if (mounted) {
@@ -152,12 +175,16 @@ class _CategoryScreenState extends State<CategoryScreen> {
       appBar: const BrandedAppBar(showBackButton: false, showToggles: false),
       body: Column(
         children: [
+          OfflineBanner(
+            isCustomer: !widget.isDriverSale && !widget.isPreOrder,
+            onReconnect: () => _fetchCategories(force: true),
+          ),
           _buildProductSearchUI(),
           Expanded(
             child: _isSearching
                 ? _buildSearchResultsUI()
                 : RefreshIndicator(
-                    onRefresh: _fetchCategories,
+                    onRefresh: () => _fetchCategories(force: true),
                     child: _isLoading && _categories.isEmpty
                         ? const Center(child: CircularProgressIndicator())
                         : _isOffline && _categories.isEmpty
@@ -261,20 +288,11 @@ class _CategoryScreenState extends State<CategoryScreen> {
       }
 
       try {
-        final response = await _supabase
-            .from('products')
-            .select(ProductService.publicColumns)
-            .eq('is_active', true)
-            .or(
-              'name.ilike.%$query%,brand.ilike.%$query%,reference.ilike.%$query%',
-            )
-            .limit(50);
+        final results = await ProductService().searchProducts(query, limit: 50);
 
         if (mounted) {
           setState(() {
-            _searchedProducts = (response as List)
-                .map((e) => Product.fromJson(e))
-                .toList();
+            _searchedProducts = results;
             _searchLoading = false;
           });
         }
@@ -327,9 +345,9 @@ class _CategoryScreenState extends State<CategoryScreen> {
         children: [
           const Icon(Icons.wifi_off, size: 64, color: Colors.grey),
           const SizedBox(height: 16),
-          Text(
-            AppLocalizations.of(context)!.error,
-            style: const TextStyle(fontSize: 18, color: Colors.grey),
+          const Text(
+            'Mode hors ligne — aucune donnée en cache',
+            style: TextStyle(fontSize: 16, color: Colors.grey),
           ),
           const SizedBox(height: 24),
           ElevatedButton(

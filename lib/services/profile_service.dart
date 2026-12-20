@@ -8,6 +8,7 @@ import '../models/enums.dart';
 import '../utils/constants.dart';
 import 'persistent_cache_service.dart';
 import 'database_service.dart';
+import 'storage_service.dart';
 
 class ProfileService {
   final SupabaseClient _client = Supabase.instance.client;
@@ -24,23 +25,34 @@ class ProfileService {
   static Future<void>? _syncInFlight;
   static DateTime? _lastSessionSync;
 
-  ProfileService() {
-    _initialize();
+  ProfileService();
+
+  bool get _isStaffCaller {
+    final uid = _client.auth.currentUser?.id;
+    if (uid == null || uid.isEmpty) return false;
+    final role = StorageService().getUserRoleForUser(uid);
+    return role == AppConstants.roleAdmin || role == AppConstants.roleDriver;
   }
 
-  void _initialize() {
+  /// Explicit staff-only initialization (never invoked in Customer Mode).
+  Future<void> ensureStaffSync() async {
+    if (!_isStaffCaller) return;
     if (!_isInitialized) {
       _isInitialized = true;
-      _initialSync();
+      await _loadCacheFromDisk();
+      await syncCustomers();
     }
   }
 
-  Future<void> _initialSync() async {
-    await _loadCacheFromDisk();
-    await syncCustomers();
+  static void clearMemoryCache() {
+    _localCache = [];
+    _isInitialized = false;
+    _lastSessionSync = null;
+    _syncInFlight = null;
   }
 
   Future<void> _loadCacheFromDisk() async {
+    if (!_isStaffCaller) return;
     try {
       final dynamic cachedData = await _cacheService.readFromFile(
         'all_customers',
@@ -59,8 +71,9 @@ class ProfileService {
   }
 
   /// Incrementally syncs customer profiles via `updated_at > last_sync_at`
-  /// (no periodic background timer). Pass [forceFull] = true on manual full reset.
+  /// (staff-only; no-op for customer sessions).
   Future<void> syncCustomers({bool forceFull = false}) async {
+    if (!_isStaffCaller) return;
     if (_syncInFlight != null) {
       return _syncInFlight!;
     }
@@ -162,7 +175,9 @@ class ProfileService {
     try {
       final dynamic data = await _client
           .from('profiles')
-          .select()
+          .select(
+            'id, name, email, phone, address, wilaya_id, commune_id, role, created_at, total_debt',
+          )
           .eq('id', userId)
           .single();
       return Profile.fromJson(data as Map<String, dynamic>);
@@ -200,6 +215,7 @@ class ProfileService {
   }
 
   Future<Profile?> getProfileOffline(String id) async {
+    if (!_isStaffCaller) return null;
     if (_localCache.isEmpty) {
       await _loadCacheFromDisk();
     }
@@ -211,6 +227,7 @@ class ProfileService {
   }
 
   Future<List<Profile>> searchProfiles(String query, {UserRole? role}) async {
+    if (!_isStaffCaller) return [];
     // Ensure cache is populated (non-blocking attempt)
     if (_localCache.isEmpty) {
       await _loadCacheFromDisk();

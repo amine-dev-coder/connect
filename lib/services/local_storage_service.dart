@@ -79,4 +79,15 @@ class LocalStorageService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('${_archiveKey}_$userId');
   }
+
+  Future<void> clearAllCachedArchives() async {
+    final prefs = await SharedPreferences.getInstance();
+    final keysToRemove = prefs
+        .getKeys()
+        .where((k) => k == _archiveKey || k.startsWith('${_archiveKey}_'))
+        .toList();
+    for (final k in keysToRemove) {
+      await prefs.remove(k);
+    }
+  }
 }

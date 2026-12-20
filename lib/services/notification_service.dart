@@ -16,6 +16,9 @@ class NotificationService {
   }
 
   static bool _initialized = false;
+  static StreamSubscription<RemoteMessage>? _onMessageSub;
+  static StreamSubscription<RemoteMessage>? _onOpenedSub;
+  static StreamSubscription<String>? _onTokenRefreshSub;
 
   static final StreamController<RemoteMessage> _onTapController =
       StreamController<RemoteMessage>.broadcast();
@@ -47,7 +50,8 @@ class NotificationService {
     FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
 
     // Listen to foreground messages
-    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+    _onMessageSub?.cancel();
+    _onMessageSub = FirebaseMessaging.onMessage.listen((RemoteMessage message) {
       debugPrint('Got a message whilst in the foreground!');
       debugPrint('Message data: ${message.data}');
 
@@ -59,7 +63,8 @@ class NotificationService {
     });
 
     // Handle notification taps when app is in background
-    FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
+    _onOpenedSub?.cancel();
+    _onOpenedSub = FirebaseMessaging.onMessageOpenedApp.listen((RemoteMessage message) {
       debugPrint('Notification tapped! (Background)');
       _onTapController.add(message);
     });
@@ -73,7 +78,8 @@ class NotificationService {
     });
 
     // Handle token refresh
-    fcm.onTokenRefresh.listen((newToken) {
+    _onTokenRefreshSub?.cancel();
+    _onTokenRefreshSub = fcm.onTokenRefresh.listen((newToken) {
       _updateToken(newToken);
     });
 
@@ -82,6 +88,32 @@ class NotificationService {
     if (token != null) {
       await _updateToken(token);
     }
+  }
+
+  /// Clears server FCM token & resets listeners on sign-out so the next user
+  /// on this device does not inherit notifications or stale token registration.
+  static Future<void> clearOnSignOut() async {
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user != null) {
+      try {
+        await Supabase.instance.client
+            .from('profiles')
+            .update({'fcm_token': null})
+            .eq('id', user.id)
+            .timeout(const Duration(seconds: 3));
+      } catch (e) {
+        debugPrint('Error clearing FCM token on signOut: $e');
+      }
+    }
+    try {
+      await _onMessageSub?.cancel();
+      await _onOpenedSub?.cancel();
+      await _onTokenRefreshSub?.cancel();
+    } catch (_) {}
+    _onMessageSub = null;
+    _onOpenedSub = null;
+    _onTokenRefreshSub = null;
+    _initialized = false;
   }
 
   static Future<void> _updateToken(String token) async {
@@ -117,9 +149,9 @@ class NotificationService {
         'send_notification',
         params: {
           'user_id': customerId,
-          'title': 'Order Accepted',
+          'title': 'Commande acceptée',
           'body':
-              'Delivery scheduled for ${deliveryDate.day}/${deliveryDate.month}',
+              'Livraison prévue le ${deliveryDate.day.toString().padLeft(2, '0')}/${deliveryDate.month.toString().padLeft(2, '0')}',
           'data': {'order_id': orderId},
         },
       );

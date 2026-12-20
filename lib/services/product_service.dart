@@ -6,6 +6,7 @@ import '../models/product.dart';
 import '../utils/constants.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
+import 'storage_service.dart';
 
 List<Product> _parseProducts(List<dynamic> list) {
   return list.map((json) => Product.fromJson(json)).toList();
@@ -19,7 +20,63 @@ class ProductService {
 
   static const String publicColumns =
       'id, name, pieces_per_carton, price_per_unit, price_per_carton, category_id, image_url, reference, brand, barcode, stock_actuel, stock_minimum, is_active, created_at, updated_at';
-  static const String _publicColumns = publicColumns;
+  static const String _staffColumns =
+      'id, name, pieces_per_carton, price_per_unit, price_per_carton, category_id, image_url, reference, brand, barcode, buying_price, stock_actuel, stock_minimum, is_active, created_at, updated_at';
+
+  bool get _isStaffCaller {
+    final uid = _supabase.auth.currentUser?.id;
+    if (uid == null || uid.isEmpty) return false;
+    final role = StorageService().getUserRoleForUser(uid);
+    return role == AppConstants.roleAdmin || role == AppConstants.roleDriver;
+  }
+
+  Product _sanitizeForCustomer(Product p) {
+    return Product(
+      id: p.id,
+      name: p.name,
+      piecesPerCarton: p.piecesPerCarton,
+      pricePerUnit: p.pricePerUnit,
+      pricePerCarton: p.pricePerCarton,
+      categoryId: p.categoryId,
+      imageUrl: p.imageUrl,
+      reference: p.reference,
+      brand: p.brand,
+      barcode: p.barcode,
+      buyingPrice: null,
+      stockActuel: null,
+      stockMinimum: p.stockMinimum,
+      isActive: p.isActive,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> _toLocalProductMap(Product p, {required bool isStaff}) {
+    final map = p.toJson();
+    if (!isStaff) {
+      map['buying_price'] = null;
+      map['stock_actuel'] = null;
+    }
+    map['is_synced'] = 1;
+    return map;
+  }
+
+  Future<void> _cacheProductsLocally(
+    List<Product> products, {
+    required bool isStaff,
+  }) async {
+    if (products.isEmpty) return;
+    final db = await _db.database;
+    final batch = db.batch();
+    for (final p in products) {
+      batch.insert(
+        'products',
+        _toLocalProductMap(p, isStaff: isStaff),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
+  }
 
   Future<List<Product>> getProducts({
     int? limit,
@@ -27,46 +84,49 @@ class ProductService {
     int? categoryId,
   }) async {
     final connected = await _connectivity.isConnected();
+    final isStaff = _isStaffCaller;
 
     if (connected) {
       try {
-        var query = _supabase
-            .from(AppConstants.tableProducts)
-            .select(_publicColumns)
-            .eq('is_active', true);
+        List<dynamic> response;
+        if (isStaff) {
+          var query = _supabase
+              .from(AppConstants.tableProducts)
+              .select(_staffColumns)
+              .eq('is_active', true);
 
-        if (categoryId != null) {
-          query = query.eq('category_id', categoryId);
-        }
-
-        var transformQuery = query.order('name');
-
-        if (limit != null) {
-          transformQuery = transformQuery.limit(limit);
-        }
-        if (offset != null && limit != null) {
-          transformQuery = transformQuery.range(offset, offset + limit - 1);
-        }
-
-        final response = await transformQuery;
-        final List<Product> products =
-            await compute(_parseProducts, response as List);
-
-        if (products.isNotEmpty) {
-          final db = await _db.database;
-          final batch = db.batch();
-          for (final p in products) {
-            final map = p.toJson();
-            map['is_synced'] = 1;
-            batch.insert(
-              'products',
-              map,
-              conflictAlgorithm: ConflictAlgorithm.replace,
-            );
+          if (categoryId != null) {
+            query = query.eq('category_id', categoryId);
           }
-          await batch.commit(noResult: true);
+
+          var transformQuery = query.order('name');
+
+          if (limit != null) {
+            transformQuery = transformQuery.limit(limit);
+          }
+          if (offset != null && limit != null) {
+            transformQuery = transformQuery.range(offset, offset + limit - 1);
+          }
+
+          response = await transformQuery as List;
+        } else {
+          final rpcRes = await _supabase.rpc(
+            'catalog_products',
+            params: {
+              'p_category_id': categoryId,
+              'p_limit': limit,
+              'p_offset': offset ?? 0,
+            },
+          );
+          response = rpcRes is List ? rpcRes : const [];
         }
 
+        final List<Product> rawProducts = await compute(_parseProducts, response);
+        final List<Product> products = isStaff
+            ? rawProducts
+            : rawProducts.map(_sanitizeForCustomer).toList();
+
+        await _cacheProductsLocally(products, isStaff: isStaff);
         return products;
       } catch (e) {
         debugPrint('Error fetching products from remote: $e');
@@ -90,25 +150,108 @@ class ProductService {
       offset: offset,
     );
 
-    return localData.map((json) => Product.fromJson(json)).toList();
+    final list = localData.map((json) => Product.fromJson(json)).toList();
+    return isStaff ? list : list.map(_sanitizeForCustomer).toList();
   }
 
-  Future<Product?> getProductById(String id) async {
+  Future<List<Product>> searchProducts(
+    String query, {
+    int? categoryId,
+    int limit = 50,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return [];
+    final isStaff = _isStaffCaller;
     final connected = await _connectivity.isConnected();
 
     if (connected) {
       try {
-        final response = await _supabase
-            .from(AppConstants.tableProducts)
-            .select(_publicColumns)
-            .eq('id', id)
-            .maybeSingle();
+        List<dynamic> response;
+        if (isStaff) {
+          final safeQuery = trimmed.replaceAll(',', ' ');
+          var req = _supabase
+              .from(AppConstants.tableProducts)
+              .select(_staffColumns)
+              .eq('is_active', true);
+          if (categoryId != null) {
+            req = req.eq('category_id', categoryId);
+          }
+          response = await req
+              .or(
+                'name.ilike.%$safeQuery%,brand.ilike.%$safeQuery%,reference.ilike.%$safeQuery%,barcode.ilike.%$safeQuery%',
+              )
+              .order('name')
+              .limit(limit) as List;
+        } else {
+          final rpcRes = await _supabase.rpc(
+            'catalog_products',
+            params: {
+              'p_category_id': categoryId,
+              'p_search': trimmed,
+              'p_limit': limit,
+              'p_offset': 0,
+            },
+          );
+          response = rpcRes is List ? rpcRes : const [];
+        }
+
+        final rawProducts = await compute(_parseProducts, response);
+        final products = isStaff
+            ? rawProducts
+            : rawProducts.map(_sanitizeForCustomer).toList();
+        await _cacheProductsLocally(products, isStaff: isStaff);
+        return products;
+      } catch (e) {
+        debugPrint('Error searching products from remote: $e');
+      }
+    }
+
+    final like = '%${trimmed.toLowerCase()}%';
+    String where =
+        'is_active = 1 AND (LOWER(name) LIKE ? OR LOWER(COALESCE(brand, \'\')) LIKE ? OR LOWER(COALESCE(reference, \'\')) LIKE ? OR LOWER(COALESCE(barcode, \'\')) LIKE ?)';
+    final List<dynamic> whereArgs = [like, like, like, like];
+    if (categoryId != null) {
+      where = 'category_id = ? AND ($where)';
+      whereArgs.insert(0, categoryId);
+    }
+    final localData = await _db.query(
+      'products',
+      where: where,
+      whereArgs: whereArgs,
+      orderBy: 'name ASC',
+      limit: limit,
+    );
+    final list = localData.map((json) => Product.fromJson(json)).toList();
+    return isStaff ? list : list.map(_sanitizeForCustomer).toList();
+  }
+
+  Future<Product?> getProductById(String id) async {
+    final connected = await _connectivity.isConnected();
+    final isStaff = _isStaffCaller;
+
+    if (connected) {
+      try {
+        Map<String, dynamic>? response;
+        if (isStaff) {
+          response = await _supabase
+              .from(AppConstants.tableProducts)
+              .select(_staffColumns)
+              .eq('id', id)
+              .maybeSingle();
+        } else {
+          final rpcRes = await _supabase.rpc(
+            'catalog_products',
+            params: {'p_product_id': id, 'p_limit': 1},
+          );
+          if (rpcRes is List && rpcRes.isNotEmpty && rpcRes.first is Map) {
+            response = Map<String, dynamic>.from(rpcRes.first as Map);
+          }
+        }
 
         if (response != null) {
-          final product = Product.fromJson(response);
-          final map = product.toJson();
-          map['is_synced'] = 1;
-          await _db.insert('products', map);
+          final raw = Product.fromJson(response);
+          final product = isStaff ? raw : _sanitizeForCustomer(raw);
+          await _db.insert('products', _toLocalProductMap(product, isStaff: isStaff));
           return product;
         }
       } catch (e) {
@@ -122,28 +265,40 @@ class ProductService {
       whereArgs: [id],
     );
     if (localData.isNotEmpty) {
-      return Product.fromJson(localData.first);
+      final p = Product.fromJson(localData.first);
+      return isStaff ? p : _sanitizeForCustomer(p);
     }
     return null;
   }
 
   Future<Product?> getProductByBarcode(String code) async {
     final connected = await _connectivity.isConnected();
+    final isStaff = _isStaffCaller;
 
     if (connected) {
       try {
-        final response = await _supabase
-            .from(AppConstants.tableProducts)
-            .select(_publicColumns)
-            .eq('barcode', code)
-            .eq('is_active', true)
-            .maybeSingle();
+        Map<String, dynamic>? response;
+        if (isStaff) {
+          response = await _supabase
+              .from(AppConstants.tableProducts)
+              .select(_staffColumns)
+              .eq('barcode', code)
+              .eq('is_active', true)
+              .maybeSingle();
+        } else {
+          final rpcRes = await _supabase.rpc(
+            'catalog_products',
+            params: {'p_barcode': code, 'p_limit': 1},
+          );
+          if (rpcRes is List && rpcRes.isNotEmpty && rpcRes.first is Map) {
+            response = Map<String, dynamic>.from(rpcRes.first as Map);
+          }
+        }
 
         if (response != null) {
-          final product = Product.fromJson(response);
-          final map = product.toJson();
-          map['is_synced'] = 1;
-          await _db.insert('products', map);
+          final raw = Product.fromJson(response);
+          final product = isStaff ? raw : _sanitizeForCustomer(raw);
+          await _db.insert('products', _toLocalProductMap(product, isStaff: isStaff));
           return product;
         }
       } catch (e) {
@@ -157,7 +312,8 @@ class ProductService {
       whereArgs: [code],
     );
     if (localData.isNotEmpty) {
-      return Product.fromJson(localData.first);
+      final p = Product.fromJson(localData.first);
+      return isStaff ? p : _sanitizeForCustomer(p);
     }
     return null;
   }
@@ -165,11 +321,22 @@ class ProductService {
   Future<String?> fetchProductImageUrl(String id) async {
     if (!await _connectivity.isConnected()) return null;
     try {
-      final res = await _supabase
-          .from(AppConstants.tableProducts)
-          .select('image_url')
-          .eq('id', id)
-          .maybeSingle();
+      Map<String, dynamic>? res;
+      if (_isStaffCaller) {
+        res = await _supabase
+            .from(AppConstants.tableProducts)
+            .select('image_url')
+            .eq('id', id)
+            .maybeSingle();
+      } else {
+        final rpcRes = await _supabase.rpc(
+          'catalog_products',
+          params: {'p_product_id': id, 'p_limit': 1},
+        );
+        if (rpcRes is List && rpcRes.isNotEmpty && rpcRes.first is Map) {
+          res = Map<String, dynamic>.from(rpcRes.first as Map);
+        }
+      }
       final url = res?['image_url']?.toString().trim();
       return (url == null || url.isEmpty) ? null : url;
     } catch (_) {

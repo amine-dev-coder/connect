@@ -11,6 +11,7 @@ import 'connectivity_service.dart';
 import 'database_service.dart';
 import 'persistent_cache_service.dart';
 import 'product_service.dart';
+import 'storage_service.dart';
 
 class SupplierService {
   static final SupplierService _instance = SupplierService._internal();
@@ -32,23 +33,34 @@ class SupplierService {
   static Future<void>? _syncInFlight;
   static DateTime? _lastSessionSync;
 
-  SupplierService._internal() {
-    _init();
+  SupplierService._internal();
+
+  bool get _isStaffCaller {
+    final uid = _supabase.auth.currentUser?.id;
+    if (uid == null || uid.isEmpty) return false;
+    final role = StorageService().getUserRoleForUser(uid);
+    return role == AppConstants.roleAdmin || role == AppConstants.roleDriver;
   }
 
-  void _init() {
+  /// Explicit staff-only initialization (never runs in Customer Mode).
+  Future<void> ensureStaffSync() async {
+    if (!_isStaffCaller) return;
     if (!_isInitialized) {
       _isInitialized = true;
-      _initialSync();
+      await _loadFromLocal();
+      await syncSuppliers();
     }
   }
 
-  Future<void> _initialSync() async {
-    await _loadFromLocal();
-    await syncSuppliers();
+  static void clearMemoryCache() {
+    _localCache = [];
+    _isInitialized = false;
+    _lastSessionSync = null;
+    _syncInFlight = null;
   }
 
   Future<void> _loadFromLocal() async {
+    if (!_isStaffCaller) return;
     try {
       final data = await _db.query(DbConstants.suppliers);
       _localCache = data.map((json) => Supplier.fromJson(json)).toList();
@@ -59,8 +71,9 @@ class SupplierService {
   }
 
   /// Incrementally syncs supplier profiles via `updated_at > last_sync_at`
-  /// (no periodic 10-min background polling timer).
+  /// (staff-only; no-op for customer sessions).
   Future<void> syncSuppliers({bool forceFull = false}) async {
+    if (!_isStaffCaller) return;
     if (_syncInFlight != null) {
       return _syncInFlight!;
     }
@@ -164,8 +177,9 @@ class SupplierService {
     }
   }
 
-  // Search suppliers (instantly from memory cache, wait if empty)
+  // Search suppliers (instantly from memory cache, staff-only)
   Future<List<Supplier>> searchSuppliers(String query) async {
+    if (!_isStaffCaller) return [];
     if (_localCache.isEmpty) {
       await _loadFromLocal();
     }
