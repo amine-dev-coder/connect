@@ -795,20 +795,63 @@ namespace StoreFlow.Desktop.ViewModels
 
             try
             {
-                var customersTask = _supabaseService.Client.From<Profile>()
-                    .Filter("role", Postgrest.Constants.Operator.Equals, "customer")
-                    .Get();
-                var productsTask = _supabaseService.Client.From<Product>().Get();
+                var lookupCache = App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache;
+                List<Profile> rawCustomers;
+                List<Product> rawProducts;
 
-                await Task.WhenAll(customersTask, productsTask);
+                if (lookupCache != null)
+                {
+                    var customersTask = lookupCache.GetPartiesAsync("customer", deltaRefresh: false);
+                    var productsTask = lookupCache.GetProductsAsync(deltaRefresh: false);
+                    await Task.WhenAll(customersTask, productsTask);
+                    rawCustomers = await customersTask;
+                    rawProducts = await productsTask;
+                }
+                else
+                {
+                    rawCustomers = new List<Profile>();
+                    rawProducts = new List<Product>();
+                    const int pageSize = 1000;
 
-                var customers = (await customersTask).Models
+                    int cOffset = 0;
+                    while (true)
+                    {
+                        var cResp = await _supabaseService.Client.From<Profile>()
+                            .Select("id, name")
+                            .Filter("role", Postgrest.Constants.Operator.Equals, "customer")
+                            .Order(p => p.Name, Postgrest.Constants.Ordering.Ascending)
+                            .Range(cOffset, cOffset + pageSize - 1)
+                            .Get();
+                        var batch = cResp?.Models ?? new List<Profile>();
+                        if (batch.Count == 0) break;
+                        rawCustomers.AddRange(batch);
+                        if (batch.Count < pageSize) break;
+                        cOffset += pageSize;
+                    }
+
+                    int pOffset = 0;
+                    while (true)
+                    {
+                        var pResp = await _supabaseService.Client.From<Product>()
+                            .Select("id, name, brand")
+                            .Order(p => p.Name, Postgrest.Constants.Ordering.Ascending)
+                            .Range(pOffset, pOffset + pageSize - 1)
+                            .Get();
+                        var batch = pResp?.Models ?? new List<Product>();
+                        if (batch.Count == 0) break;
+                        rawProducts.AddRange(batch);
+                        if (batch.Count < pageSize) break;
+                        pOffset += pageSize;
+                    }
+                }
+
+                var customers = rawCustomers
                     .Where(c => !string.IsNullOrEmpty(c.Id) && c.Id != Guid.Empty.ToString())
                     .OrderBy(c => c.Name)
                     .Select(c => new SelectableItem<Profile>(c, c.Name?.Trim() ?? "Client"))
                     .ToList();
 
-                var products = (await productsTask).Models
+                var products = rawProducts
                     .Where(p => p.Id != Guid.Empty)
                     .OrderBy(p => p.Name)
                     .ToList();
@@ -1483,14 +1526,23 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(ShowSupplierDebtsDonutEmpty));
         }
 
-        private async void ShowStatusMessage(string message)
+        private void ShowStatusMessage(string message) => _ = ShowStatusMessageAsync(message);
+
+        private async Task ShowStatusMessageAsync(string message)
         {
-            StatusBannerText = message;
-            HasStatusBanner = true;
-            await Task.Delay(4000);
-            if (StatusBannerText == message)
+            try
             {
-                HasStatusBanner = false;
+                StatusBannerText = message;
+                HasStatusBanner = true;
+                await Task.Delay(4000);
+                if (StatusBannerText == message)
+                {
+                    HasStatusBanner = false;
+                }
+            }
+            catch
+            {
+                // Ignore status banner timing errors.
             }
         }
 

@@ -46,7 +46,7 @@ namespace StoreFlow.Desktop.Services
                         settings,
                         registerTitle,
                         $"Caissier : {register.DriverName ?? "Inconnu"}  •  Statut : {statusText}",
-                        "#1D4ED8"));
+                        "#4F46E5"));
 
                     page.Content().PaddingVertical(10).Column(col =>
                     {
@@ -58,11 +58,7 @@ namespace StoreFlow.Desktop.Services
                             summary.Spacing(4);
                             summary.Item().Row(r =>
                             {
-                                r.RelativeItem().Text(t =>
-                                {
-                                    t.Span("Caissier : ").SemiBold();
-                                    t.Span(register.DriverName ?? "Inconnu");
-                                });
+                                WritePrefixedLocalizedText(r.RelativeItem(), "Caissier : ", register.DriverName ?? "Inconnu");
                                 r.RelativeItem().Text(t =>
                                 {
                                     t.Span("Statut : ").SemiBold();
@@ -174,7 +170,7 @@ namespace StoreFlow.Desktop.Services
 
                                     table.Cell().Element(BodyCell).Text(log.DisplayDateTime).FontSize(8.5f);
                                     table.Cell().Element(BodyCell).Text(log.DisplayActionLabel).FontSize(8.5f).SemiBold();
-                                    table.Cell().Element(BodyCell).Text(log.PerformedByName).FontSize(8.5f);
+                                    WriteLocalizedText(table.Cell().Element(BodyCell), log.PerformedByName, s => s.FontSize(8.5f));
                                     WriteLocalizedText(table.Cell().Element(BodyCell), $"{log.Reason}\n{log.MetadataSummary}".Trim(), s => s.FontSize(8f));
                                 }
                             });
@@ -186,7 +182,7 @@ namespace StoreFlow.Desktop.Services
             });
 
             var safeId = (register.Id ?? "caisse").Length >= 8 ? register.Id![..8] : (register.Id ?? "caisse");
-            return SaveAndOpenPdf(document, $"Caisse_{safeId}_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"Caisse_{safeId}_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
         }
 
         public async Task<string> GenerateFinancialPnlPdfAsync(PnlPdfReportData data)
@@ -208,7 +204,7 @@ namespace StoreFlow.Desktop.Services
                         settings,
                         "COMPTE DE RÉSULTAT (P&L)",
                         $"Période : {data.StartDate:dd/MM/yyyy} au {data.EndDate:dd/MM/yyyy}",
-                        "#1D4ED8"));
+                        "#4F46E5"));
 
                     page.Content().PaddingVertical(12).Column(col =>
                     {
@@ -225,7 +221,7 @@ namespace StoreFlow.Desktop.Services
                             if (!string.IsNullOrEmpty(hexColor)) valText.FontColor(hexColor);
                         }
 
-                        col.Item().Text("1. PRODUITS & CHIFFRE D'AFFAIRES").FontSize(10.5f).Bold().FontColor("#1D4ED8");
+                        col.Item().Text("1. PRODUITS & CHIFFRE D'AFFAIRES").FontSize(10.5f).Bold().FontColor("#4F46E5");
                         col.Item().Table(t =>
                         {
                             t.ColumnsDefinition(c => { c.RelativeColumn(3); c.RelativeColumn(1.5f); });
@@ -243,11 +239,11 @@ namespace StoreFlow.Desktop.Services
                         col.Item().Table(t =>
                         {
                             t.ColumnsDefinition(c => { c.RelativeColumn(3); c.RelativeColumn(1.5f); });
-                            AddRow(t, "COGS Brut (Sorties FIFO)", data.GrossCogs);
-                            AddRow(t, "COGS Retours Clients (-)", data.ReturnsCogs, isNegative: true);
+                            AddRow(t, "Coût des Ventes Brut (FIFO)", data.GrossCogs);
+                            AddRow(t, "Coût des Retours Clients (-)", data.ReturnsCogs, isNegative: true);
                             if (data.CogsVariance != 0)
-                                AddRow(t, "Écart COGS (Déficits comblés)", Math.Abs(data.CogsVariance), isNegative: data.CogsVariance < 0);
-                            AddRow(t, "COGS Net", data.NetCogs, isTotal: true);
+                                AddRow(t, "Écart Coût FIFO (Déficits comblés)", Math.Abs(data.CogsVariance), isNegative: data.CogsVariance < 0);
+                            AddRow(t, "Coût des Ventes Net (FIFO)", data.NetCogs, isTotal: true);
                             AddRow(t, $"Marge Brute FIFO ({data.GrossMarginPercent:0.#}% du CA Net)", data.GrossProfit, isTotal: true, hexColor: "#C2410C");
                         });
 
@@ -279,7 +275,7 @@ namespace StoreFlow.Desktop.Services
                 });
             });
 
-            return SaveAndOpenPdf(document, $"Compte_Resultat_{data.StartDate:yyyyMMdd}_{data.EndDate:yyyyMMdd}_{AlgiersTimeHelper.Now:HHmmss}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"Compte_Resultat_{data.StartDate:yyyyMMdd}_{data.EndDate:yyyyMMdd}_{AlgiersTimeHelper.Now:HHmmss}.pdf");
         }
 
         public async Task<string> GenerateProductLabelsPdfAsync(List<Product> products)
@@ -300,8 +296,8 @@ namespace StoreFlow.Desktop.Services
 
                     page.Header().PaddingBottom(8).Row(r =>
                     {
-                        r.RelativeItem().Text($"{settings?.CompanyName ?? "CONNECT"} — Planche d'Étiquettes Code-Barres ({list.Count} produit(s))")
-                            .FontSize(10).SemiBold().FontColor("#334155");
+                        WriteLocalizedText(r.RelativeItem(), $"{settings?.CompanyName ?? "CONNECT"} — Planche d'Étiquettes Code-Barres ({list.Count} produit(s))",
+                            s => s.FontSize(10).SemiBold().FontColor("#334155"));
                         r.ConstantItem(130).AlignRight().Text($"{AlgiersTimeHelper.Now:dd/MM/yyyy HH:mm}")
                             .FontSize(8.5f).FontColor("#64748B");
                     });
@@ -331,7 +327,7 @@ namespace StoreFlow.Desktop.Services
                             {
                                 col.Item().Row(top =>
                                 {
-                                    top.RelativeItem().Text(metaText).FontSize(7).FontColor("#64748B");
+                                    WriteLocalizedText(top.RelativeItem(), metaText, s => s.FontSize(7).FontColor("#64748B"));
                                     if (!string.IsNullOrWhiteSpace(prod.Reference))
                                     {
                                         top.ConstantItem(70).AlignRight().Text($"Réf: {prod.Reference.Trim()}").FontSize(7).SemiBold().FontColor("#3730A3");
@@ -368,7 +364,7 @@ namespace StoreFlow.Desktop.Services
                 });
             });
 
-            return SaveAndOpenPdf(document, $"Etiquettes_Produits_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"Etiquettes_Produits_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
         }
 
         public async Task<string> GenerateProductStockCardPdfAsync(
@@ -493,7 +489,7 @@ namespace StoreFlow.Desktop.Services
                                 table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(m.DisplayTypeLabel).FontSize(7.5f).SemiBold().FontColor(m.TypeBadgeFg);
                                 table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(m.DocRef).FontSize(7.5f).SemiBold().FontColor("#3730A3");
                                 WriteLocalizedText(table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4), m.PartyName, s => s.FontSize(7.5f));
-                                table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(m.OperatorName).FontSize(7.5f).FontColor("#475569");
+                                WriteLocalizedText(table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4), m.OperatorName, s => s.FontSize(7.5f).FontColor("#475569"));
                                 table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).AlignRight().Text(m.DisplaySignedQty).FontSize(7.5f).Bold().FontColor(m.QtyColor);
                                 table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).AlignRight().Text($"{m.UnitPrice:N2}").FontSize(7.5f);
                                 table.Cell().ShowEntire().Background(rowBg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).AlignRight().Text($"{m.FifoCost:N2}").FontSize(7.5f);
@@ -568,7 +564,7 @@ namespace StoreFlow.Desktop.Services
 
             var safeName = string.Join("_", (prod.Name ?? "Produit").Split(System.IO.Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
             if (safeName.Length > 32) safeName = safeName[..32];
-            return SaveAndOpenPdf(document, $"Fiche_Stock_{safeName}_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"Fiche_Stock_{safeName}_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
         }
 
         public async Task<string> GenerateExpensesReportPdfAsync(
@@ -648,7 +644,7 @@ namespace StoreFlow.Desktop.Services
                                 });
                                 foreach (var b in breakdown)
                                 {
-                                    bt.Cell().ShowEntire().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(b.CategoryName).FontSize(8).SemiBold();
+                                    WriteLocalizedText(bt.Cell().ShowEntire().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4), b.CategoryName, s => s.FontSize(8).SemiBold());
                                     bt.Cell().ShowEntire().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).AlignRight().Text($"{b.ExpenseCount}").FontSize(8);
                                     bt.Cell().ShowEntire().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).AlignRight().Text(FormatMoney(b.TotalAmount)).FontSize(8).Bold().FontColor("#DC2626");
                                     bt.Cell().ShowEntire().BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).AlignRight().Text($"{b.SharePct:N1} %").FontSize(8).FontColor("#475569");
@@ -691,9 +687,9 @@ namespace StoreFlow.Desktop.Services
                             {
                                 string bg = e.IsReversed ? "#F8FAFC" : Colors.White;
                                 table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(AlgiersTimeHelper.FormatDateTime(e.Timestamp)).FontSize(7.5f);
-                                table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(e.ExpenseCategoryName).FontSize(7.5f).SemiBold();
-                                table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(e.RegisterLabel).FontSize(7.5f);
-                                table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(e.DriverName).FontSize(7.5f).FontColor("#475569");
+                                WriteLocalizedText(table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4), e.ExpenseCategoryName, s => s.FontSize(7.5f).SemiBold());
+                                WriteLocalizedText(table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4), e.RegisterLabel, s => s.FontSize(7.5f));
+                                WriteLocalizedText(table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4), e.DriverName, s => s.FontSize(7.5f).FontColor("#475569"));
                                 WriteLocalizedText(table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4), e.Title, s => s.FontSize(7.5f));
                                 table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).Text(e.StatusLabel).FontSize(7.5f).SemiBold().FontColor(e.StatusFg);
                                 table.Cell().ShowEntire().Background(bg).BorderBottom(0.5f).BorderColor("#E2E8F0").Padding(4).AlignRight().Text(e.DisplayAmount).FontSize(7.5f).Bold().FontColor(e.AmountColor);
@@ -710,7 +706,7 @@ namespace StoreFlow.Desktop.Services
                 });
             });
 
-            return SaveAndOpenPdf(document, $"Rapport_Depenses_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"Rapport_Depenses_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
         }
     }
 }

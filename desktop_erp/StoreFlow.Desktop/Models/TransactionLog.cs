@@ -39,8 +39,8 @@ namespace StoreFlow.Desktop.Models
         
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public DateTime LocalCreatedAt => CreatedAt.Kind == DateTimeKind.Unspecified 
-            ? DateTime.SpecifyKind(CreatedAt, DateTimeKind.Local) 
+        public DateTime LocalCreatedAt => CreatedAt.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(CreatedAt, DateTimeKind.Utc).ToLocalTime()
             : CreatedAt.ToLocalTime();
     }
 }

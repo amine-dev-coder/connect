@@ -6,6 +6,7 @@ namespace StoreFlow.Desktop.Services
 {
     public interface ISupplierService
     {
+        bool IsAdmin { get; }
         Task<List<Profile>> GetSuppliersAsync(string searchQuery = null);
         Task<bool> AddSupplierAsync(Profile supplier);
         Task<bool> UpdateSupplierAsync(Profile supplier);

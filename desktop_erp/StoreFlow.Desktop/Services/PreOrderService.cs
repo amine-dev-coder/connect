@@ -99,6 +99,8 @@ namespace StoreFlow.Desktop.Services
                         PartyDebt = obj.Value<decimal?>("party_debt") ?? 0m,
                         CreatedByName = obj.Value<string?>("created_by_name"),
                         CreatedByRole = obj.Value<string?>("created_by_role"),
+                        CanEditPermission = obj.Value<bool?>("can_edit"),
+                        CanDeletePermission = obj.Value<bool?>("can_delete"),
                         ConvertedDocRef = obj.Value<string?>("converted_doc_ref"),
                         ConvertedAmountPaid = obj.Value<decimal?>("converted_amount_paid") ?? 0m,
                         ConvertedIsCancelled = obj.Value<bool?>("converted_is_cancelled") ?? false,
@@ -301,9 +303,12 @@ namespace StoreFlow.Desktop.Services
             Guid? registerId = null,
             string? notes = null,
             bool allowRefusedOrCancelled = false,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? clientRequestId = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            var reqId = string.IsNullOrWhiteSpace(clientRequestId) ? Guid.NewGuid().ToString("N") : clientRequestId.Trim();
 
             var parameters = new Dictionary<string, object?>
             {
@@ -312,7 +317,8 @@ namespace StoreFlow.Desktop.Services
                 { "p_payment_method", string.IsNullOrWhiteSpace(paymentMethod) ? "Espèces" : paymentMethod },
                 { "p_register_id", registerId },
                 { "p_notes", string.IsNullOrWhiteSpace(notes) ? null : notes.Trim() },
-                { "p_allow_refused_or_cancelled", allowRefusedOrCancelled }
+                { "p_allow_refused_or_cancelled", allowRefusedOrCancelled },
+                { "p_client_request_id", reqId }
             };
 
             var response = await _supabaseService.Client.Rpc("convert_pre_order_atomic", parameters);
@@ -322,16 +328,24 @@ namespace StoreFlow.Desktop.Services
                 throw new Exception("Réponse vide du serveur lors de la conversion.");
 
             var obj = JObject.Parse(response.Content);
+            var cache = App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache;
+            cache?.InvalidateParties();
+            cache?.InvalidateProducts();
+            var paidTotal = obj.Value<decimal?>("amount_paid") ?? 0m;
             return new PreOrderConvertResult
             {
                 Success = obj.Value<bool?>("success") ?? false,
+                IdempotentReplay = obj.Value<bool?>("idempotent_replay") ?? false,
                 TransactionId = Guid.TryParse(obj.Value<string?>("transaction_id"), out var tid) ? tid : Guid.Empty,
                 DocRef = obj.Value<string?>("doc_ref") ?? string.Empty,
                 TxDocRef = obj.Value<string?>("tx_doc_ref") ?? string.Empty,
                 Category = obj.Value<string?>("category") ?? string.Empty,
                 TotalAmount = obj.Value<decimal?>("total_amount") ?? 0m,
                 Discount = obj.Value<decimal?>("discount") ?? 0m,
-                AmountPaid = obj.Value<decimal?>("amount_paid") ?? 0m,
+                AmountPaid = paidTotal,
+                InvoiceAmountPaid = obj.Value<decimal?>("invoice_amount_paid") ?? paidTotal,
+                ExcessFifoPaid = obj.Value<decimal?>("excess_fifo_paid") ?? 0m,
+                ExcessPaymentId = Guid.TryParse(obj.Value<string?>("excess_payment_id"), out var exId) ? exId : null,
                 DebtBefore = obj.Value<decimal?>("debt_before") ?? 0m,
                 DebtAfter = obj.Value<decimal?>("debt_after") ?? 0m
             };
@@ -507,9 +521,13 @@ namespace StoreFlow.Desktop.Services
 
         public async Task DeletePreOrderAsync(string preOrderId)
         {
-            await _supabaseService.Client.From<PreOrder>()
-                .Where(p => p.Id == preOrderId)
-                .Delete();
+            if (!Guid.TryParse(preOrderId, out var docGuid))
+                throw new ArgumentException("Identifiant de document invalide.", nameof(preOrderId));
+
+            await _supabaseService.Client.Rpc("delete_pre_order_atomic", new Dictionary<string, object>
+            {
+                { "p_pre_order_id", docGuid.ToString() }
+            });
         }
 
         public async Task<(bool Success, string Message, string? TransactionId)> ConvertToTransactionAsync(string preOrderId, string currentUserId)
@@ -603,7 +621,9 @@ namespace StoreFlow.Desktop.Services
                 }
             }
 
-            var registerLabelMap = result.OpenRegisters.ToDictionary(r => r.Id.ToString(), r => r.ShortLabel, StringComparer.OrdinalIgnoreCase);
+            var registerLabelMap = result.OpenRegisters
+                .Where(r => r.Id.HasValue)
+                .ToDictionary(r => r.Id!.Value.ToString(), r => r.ShortLabel, StringComparer.OrdinalIgnoreCase);
 
             if (root["items"] is JArray itemsArr)
             {
@@ -632,6 +652,8 @@ namespace StoreFlow.Desktop.Services
                         PartyWilaya = obj.Value<string?>("party_wilaya"),
                         PartyDebt = obj.Value<decimal?>("party_debt") ?? 0m,
                         CreatedByName = obj.Value<string?>("created_by_name"),
+                        CanEditPermission = obj.Value<bool?>("can_edit"),
+                        CanDeletePermission = obj.Value<bool?>("can_delete"),
                         OriginDocRef = obj.Value<string?>("origin_doc_ref"),
                         ConvertedDocRef = obj.Value<string?>("converted_doc_ref"),
                         ItemsCount = obj.Value<int?>("items_count") ?? 0,
@@ -825,7 +847,8 @@ namespace StoreFlow.Desktop.Services
             string currentUserId,
             string? activeRegisterId,
             bool applyToDebt,
-            string? notes = null)
+            string? notes = null,
+            string? clientRequestId = null)
         {
             try
             {
@@ -854,6 +877,7 @@ namespace StoreFlow.Desktop.Services
                     if (string.IsNullOrWhiteSpace(resolvedOrigItemId) && !string.IsNullOrWhiteSpace(targetTxId))
                     {
                         var parentItemResponse = await _supabaseService.Client.From<TransactionItem>()
+                            .Select(TransactionItem.SafeSelectColumns)
                             .Where(ti => ti.TransactionId == targetTxId && ti.ProductId == item.ProductId)
                             .Get();
 
@@ -876,6 +900,7 @@ namespace StoreFlow.Desktop.Services
                     });
                 }
 
+                var reqId = string.IsNullOrWhiteSpace(clientRequestId) ? Guid.NewGuid().ToString("N") : clientRequestId.Trim();
                 Guid.TryParse(preOrderId, out var poGuid);
                 var rpcParams = new Dictionary<string, object?>
                 {
@@ -888,7 +913,8 @@ namespace StoreFlow.Desktop.Services
                     { "p_items", rpcItems },
                     { "p_apply_to_debt", applyToDebt },
                     { "p_pre_order_id", poGuid != Guid.Empty ? poGuid.ToString() : null },
-                    { "p_notes", string.IsNullOrWhiteSpace(notes) ? preOrder.Notes : notes.Trim() }
+                    { "p_notes", string.IsNullOrWhiteSpace(notes) ? preOrder.Notes : notes.Trim() },
+                    { "p_client_request_id", reqId }
                 };
 
                 var response = await _supabaseService.Client.Rpc("process_return_transaction", rpcParams!);
@@ -897,6 +923,9 @@ namespace StoreFlow.Desktop.Services
                 if (string.IsNullOrEmpty(newTransactionIdStr))
                     return (false, "Erreur lors du traitement de l'avoir par la base de données.", null);
 
+                var cache = App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache;
+                cache?.InvalidateParties();
+                cache?.InvalidateProducts();
                 return (true, "Avoir validé avec succès.", newTransactionIdStr);
             }
             catch (Exception ex)
@@ -923,6 +952,9 @@ namespace StoreFlow.Desktop.Services
 
                 await _supabaseService.Client.Rpc("cancel_return_transaction", rpcParams!);
 
+                var cache = App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache;
+                cache?.InvalidateParties();
+                cache?.InvalidateProducts();
                 return (true, "Avoir annulé avec succès.");
             }
             catch (Exception ex)

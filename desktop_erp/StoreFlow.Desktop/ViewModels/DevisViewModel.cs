@@ -388,7 +388,12 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task EditDevisAsync(PreOrder? devis)
         {
-            if (devis == null || devis.IsConverted) return;
+            if (devis == null || !devis.CanEdit)
+            {
+                if (devis != null)
+                    ErrorMessage = "Action non autorisée : vous ne pouvez modifier que vos propres proformas non converties.";
+                return;
+            }
             var party = _cachedCustomers.FirstOrDefault(c => c.Id == devis.PartyId)
                         ?? new Profile { Id = devis.PartyId ?? "", Name = devis.PartyName ?? "Client", Role = "customer" };
             await _createPreOrderVM.InitializeForEditAsync(devis, party, _cachedCustomers, _cachedProducts);
@@ -421,7 +426,12 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ConvertRowAsync(PreOrder? devis)
         {
-            if (devis == null || devis.IsConverted) return;
+            if (devis == null || !devis.CanConvert)
+            {
+                if (devis != null)
+                    ErrorMessage = "Conversion non autorisée : vous ne pouvez convertir que vos propres proformas.";
+                return;
+            }
             var items = devis.Items != null && devis.Items.Count > 0
                 ? devis.Items
                 : await _preOrderService.GetPreOrderItemsAsync(devis.Id!);
@@ -485,7 +495,12 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task DeleteDevisAsync(PreOrder? devis)
         {
-            if (devis == null || devis.IsConverted) return;
+            if (devis == null || !devis.CanDelete)
+            {
+                if (devis != null)
+                    ErrorMessage = "Suppression non autorisée : vous ne pouvez supprimer que vos propres proformas non converties.";
+                return;
+            }
             var res = MessageBox.Show($"Supprimer la facture proforma {devis.ShortId} ({devis.PartyName}) ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             if (res != MessageBoxResult.Yes) return;
 
@@ -535,12 +550,21 @@ namespace StoreFlow.Desktop.ViewModels
             finally { IsExporting = false; }
         }
 
-        private async void ShowTransientStatus(string message)
+        private void ShowTransientStatus(string message) => _ = ShowTransientStatusAsync(message);
+
+        private async Task ShowTransientStatusAsync(string message)
         {
-            StatusMessage = message;
-            await Task.Delay(4000);
-            if (StatusMessage == message)
-                StatusMessage = string.Empty;
+            try
+            {
+                StatusMessage = message;
+                await Task.Delay(4000);
+                if (StatusMessage == message)
+                    StatusMessage = string.Empty;
+            }
+            catch
+            {
+                // Ignore transient status timing errors.
+            }
         }
 
         public void Dispose()

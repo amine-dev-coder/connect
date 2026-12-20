@@ -28,10 +28,6 @@
                 <Views:SuppliersView/>
             </DataTemplate>
 
-            <DataTemplate DataType="{x:Type viewModels:TransactionsViewModel}">
-                <Views:TransactionsView/>
-            </DataTemplate>
-
             <DataTemplate DataType="{x:Type viewModels:VentesHistoriqueViewModel}">
                 <Views:VentesHistoriqueView/>
             </DataTemplate>
@@ -93,10 +89,6 @@
 
             <DataTemplate DataType="{x:Type viewModels:CashRegistersViewModel}">
                 <Views:CashRegistersView/>
-            </DataTemplate>
-
-            <DataTemplate DataType="{x:Type viewModels:InventoryViewModel}">
-                <Views:InventoryView/>
             </DataTemplate>
 
             <DataTemplate DataType="{x:Type viewModels:AnalyticsViewModel}">

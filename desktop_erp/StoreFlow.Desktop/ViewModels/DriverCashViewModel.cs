@@ -18,6 +18,8 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly IPdfGenerationService _pdfGenerationService;
         private readonly SupabaseService _supabaseService;
         private List<CashTransaction> _allTransactions = new();
+        private bool _suppressSelectionLoad;
+        private System.Threading.CancellationTokenSource? _txLoadCts;
 
         [ObservableProperty]
         [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
@@ -58,6 +60,14 @@ namespace StoreFlow.Desktop.ViewModels
 
         [ObservableProperty]
         private TransferTargetRegisterOption? _selectedTransferTarget;
+
+        [ObservableProperty]
+        private string _adminCloseTargetLabel = "Caisse Admin";
+
+        private TransferTargetRegisterOption? _adminCloseTarget;
+
+        public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool IsStrictDriverClose => !_supabaseService.IsAdmin;
 
         [ObservableProperty]
         private string _transferAmountText = string.Empty;
@@ -120,15 +130,27 @@ namespace StoreFlow.Desktop.ViewModels
                 ActiveOpenRegister = regs.FirstOrDefault(r => !r.IsClosed);
 
                 var prevId = SelectedRegister?.Id;
-                SelectedRegister = (!string.IsNullOrEmpty(prevId) ? regs.FirstOrDefault(r => r.Id == prevId) : null)
-                    ?? ActiveOpenRegister
-                    ?? regs.FirstOrDefault();
+                _suppressSelectionLoad = true;
+                try
+                {
+                    SelectedRegister = (!string.IsNullOrEmpty(prevId) ? regs.FirstOrDefault(r => r.Id == prevId) : null)
+                        ?? ActiveOpenRegister
+                        ?? regs.FirstOrDefault();
+                }
+                finally
+                {
+                    _suppressSelectionLoad = false;
+                }
 
                 var targets = await _cashRegisterService.GetTransferTargetRegistersAsync();
                 var ownRegId = ActiveOpenRegister?.Id;
                 var filteredTargets = targets.Where(t => !string.Equals(t.RegisterId, ownRegId, StringComparison.OrdinalIgnoreCase)).ToList();
                 TransferTargets = new ObservableCollection<TransferTargetRegisterOption>(filteredTargets);
-                SelectedTransferTarget = TransferTargets.FirstOrDefault();
+                _adminCloseTarget = filteredTargets.FirstOrDefault(t => string.Equals(t.DriverRole, "admin", StringComparison.OrdinalIgnoreCase));
+                AdminCloseTargetLabel = _adminCloseTarget?.DisplayLabel ?? "Caisse Principale (Admin)";
+                SelectedTransferTarget = _supabaseService.IsAdmin
+                    ? TransferTargets.FirstOrDefault()
+                    : (_adminCloseTarget ?? TransferTargets.FirstOrDefault());
 
                 if (ActiveOpenRegister != null)
                 {
@@ -151,6 +173,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         partial void OnSelectedRegisterChanged(CashRegister? value)
         {
+            if (_suppressSelectionLoad) return;
             _ = LoadSelectedRegisterTransactionsAsync();
         }
 
@@ -161,6 +184,11 @@ namespace StoreFlow.Desktop.ViewModels
 
         private async Task LoadSelectedRegisterTransactionsAsync()
         {
+            _txLoadCts?.Cancel();
+            _txLoadCts?.Dispose();
+            _txLoadCts = new System.Threading.CancellationTokenSource();
+            var ct = _txLoadCts.Token;
+
             if (SelectedRegister == null || string.IsNullOrEmpty(SelectedRegister.Id))
             {
                 _allTransactions = new List<CashTransaction>();
@@ -173,6 +201,7 @@ namespace StoreFlow.Desktop.ViewModels
             try
             {
                 var list = (await _cashRegisterService.GetRegisterTransactionsAsync(SelectedRegister.Id)).ToList();
+                if (ct.IsCancellationRequested) return;
                 _allTransactions = list;
                 TotalInflows = list.Where(t => t.IsInflow).Sum(t => t.Amount);
                 TotalOutflows = list.Where(t => !t.IsInflow).Sum(t => t.Amount);
@@ -180,7 +209,8 @@ namespace StoreFlow.Desktop.ViewModels
             }
             catch (Exception ex)
             {
-                ErrorMessage = $"Erreur chargement mouvements : {ex.Message}";
+                if (!ct.IsCancellationRequested)
+                    ErrorMessage = $"Erreur chargement mouvements : {ex.Message}";
             }
         }
 
@@ -283,7 +313,11 @@ namespace StoreFlow.Desktop.ViewModels
             ErrorMessage = string.Empty;
             StatusMessage = string.Empty;
 
-            if (SelectedTransferTarget == null)
+            var effectiveTarget = _supabaseService.IsAdmin
+                ? SelectedTransferTarget
+                : (_adminCloseTarget ?? SelectedTransferTarget);
+
+            if (_supabaseService.IsAdmin && effectiveTarget == null)
             {
                 ErrorMessage = "Veuillez sélectionner la caisse destinataire pour la remise de clôture.";
                 return;
@@ -307,8 +341,12 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
+            var targetLabel = _supabaseService.IsAdmin
+                ? effectiveTarget!.DisplayLabel
+                : AdminCloseTargetLabel;
+
             var confirm = MessageBox.Show(
-                $"Clôturer votre caisse et remettre {counted:N2} DA vers {SelectedTransferTarget.DisplayLabel} ?\n(Solde théorique : {ActiveOpenRegister.CurrentBalance:N2} DA)",
+                $"Clôturer votre caisse et remettre {counted:N2} DA vers {targetLabel} ?\n(Solde théorique : {ActiveOpenRegister.CurrentBalance:N2} DA)",
                 "Clôture de Caisse",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
@@ -318,7 +356,10 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 IsLoading = true;
                 var (ok, msg) = await _cashRegisterService.CloseDriverRegisterAsync(
-                    ActiveOpenRegister.Id, SelectedTransferTarget, counted, ClosingReason);
+                    ActiveOpenRegister.Id,
+                    effectiveTarget ?? new TransferTargetRegisterOption(),
+                    counted,
+                    ClosingReason);
                 if (!ok)
                 {
                     ErrorMessage = msg;

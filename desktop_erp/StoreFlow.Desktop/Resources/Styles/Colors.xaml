@@ -57,6 +57,10 @@
     <SolidColorBrush x:Key="BackgroundBrush" Color="{StaticResource Slate50}"/>
     <SolidColorBrush x:Key="CardBackgroundBrush" Color="{StaticResource WhiteColor}"/>
     <SolidColorBrush x:Key="SidebarBackgroundBrush" Color="{StaticResource Slate900}"/>
+    <LinearGradientBrush x:Key="SidebarGradientBrush" StartPoint="0,0" EndPoint="0.4,1">
+        <GradientStop Color="{StaticResource Slate900}" Offset="0"/>
+        <GradientStop Color="{StaticResource Slate800}" Offset="1"/>
+    </LinearGradientBrush>
     <SolidColorBrush x:Key="HoverBackgroundBrush" Color="{StaticResource Slate100}"/>
     <SolidColorBrush x:Key="WhiteBrush" Color="{StaticResource WhiteColor}"/>
     <SolidColorBrush x:Key="TransparentBrush" Color="{StaticResource TransparentColor}"/>

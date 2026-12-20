@@ -67,7 +67,7 @@ namespace StoreFlow.Desktop.Behaviors
                     // Restore Columns
                     foreach (var column in grid.Columns)
                     {
-                        var colId = GetColumnId(column);
+                        var colId = GetColumnId(grid, column);
                         if (state.Columns.TryGetValue(colId, out var colState))
                         {
                             if (DataGridColumnMenuBehavior.GetIsMenuEnabled(column))
@@ -136,7 +136,7 @@ namespace StoreFlow.Desktop.Behaviors
             state.Columns.Clear();
             foreach (var column in grid.Columns)
             {
-                var colId = GetColumnId(column);
+                var colId = GetColumnId(grid, column);
                 state.Columns[colId] = new ColumnState
                 {
                     DisplayIndex = column.DisplayIndex,
@@ -146,12 +146,16 @@ namespace StoreFlow.Desktop.Behaviors
             }
         }
 
-        private static string GetColumnId(DataGridColumn column)
+        private static string GetColumnId(DataGrid grid, DataGridColumn column)
         {
-            return column.Header?.ToString() ?? column.SortMemberPath ?? Guid.NewGuid().ToString();
+            var header = column.Header?.ToString();
+            if (!string.IsNullOrWhiteSpace(header)) return header;
+            if (!string.IsNullOrWhiteSpace(column.SortMemberPath)) return column.SortMemberPath;
+            int idx = grid.Columns.IndexOf(column);
+            return $"col_{idx}";
         }
 
-        private static ScrollViewer FindScrollViewer(DependencyObject depObj)
+        private static ScrollViewer? FindScrollViewer(DependencyObject depObj)
         {
             if (depObj is ScrollViewer viewer) return viewer;
 

@@ -29,10 +29,12 @@ namespace StoreFlow.Desktop.Services
         public async Task<List<Profile>> GetDriversAsync()
         {
             var response = await _supabaseService.Client.From<Profile>()
+                .Select("id, name, email, role, is_active")
                 .Filter("role", Postgrest.Constants.Operator.Equals, "driver")
                 .Get();
 
             return response.Models
+                .Where(d => d.IsActive != false)
                 .OrderBy(d => d.Name ?? d.Email ?? string.Empty)
                 .ToList();
         }

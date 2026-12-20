@@ -16,7 +16,14 @@ namespace StoreFlow.Desktop.Views
         {
             if (DataContext is KpiTargetSettingsViewModel vm)
             {
-                await vm.EnsureLoadedAsync();
+                try
+                {
+                    await vm.EnsureLoadedAsync();
+                }
+                catch (System.Exception ex)
+                {
+                    System.Diagnostics.Debug.WriteLine($"KpiTargetSettingsView_Loaded error: {ex.Message}");
+                }
             }
         }
     }

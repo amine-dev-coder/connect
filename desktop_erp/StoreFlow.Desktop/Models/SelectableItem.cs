@@ -29,15 +29,15 @@ namespace StoreFlow.Desktop.Models
 
         public string DisplayText { get; set; }
 
-        public SelectableItem(T item, string displayText = null, bool isSelected = false)
+        public SelectableItem(T item, string? displayText = null, bool isSelected = false)
         {
             Item = item;
-            DisplayText = displayText ?? item?.ToString();
+            DisplayText = displayText ?? item?.ToString() ?? string.Empty;
             _isSelected = isSelected;
         }
 
-        public event PropertyChangedEventHandler PropertyChanged;
-        protected void OnPropertyChanged([CallerMemberName] string propertyName = null)
+        public event PropertyChangedEventHandler? PropertyChanged;
+        protected void OnPropertyChanged([CallerMemberName] string? propertyName = null)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
         }

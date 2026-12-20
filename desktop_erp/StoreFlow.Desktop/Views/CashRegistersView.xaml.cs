@@ -13,9 +13,16 @@ namespace StoreFlow.Desktop.Views
 
         private async void UserControl_Loaded(object sender, RoutedEventArgs e)
         {
-            if (DataContext is CashRegistersViewModel viewModel)
+            try
             {
-                await viewModel.InitializeAsync();
+                if (DataContext is CashRegistersViewModel viewModel)
+                {
+                    await viewModel.InitializeAsync();
+                }
+            }
+            catch (System.Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"CashRegistersView Loaded error: {ex.Message}");
             }
         }
     }

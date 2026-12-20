@@ -20,7 +20,6 @@ namespace StoreFlow.Desktop.Services
 
         Task<decimal> GetTotalCustomerDebtsAsync();
         Task<decimal> GetTotalSupplierDebtsAsync();
-        Task<List<Profile>> GetDebtorsAsync(bool isCustomer);
 
         Task<(bool Success, string Message)> ProcessPaymentAllocationAsync(
             string partyId,
@@ -29,7 +28,9 @@ namespace StoreFlow.Desktop.Services
             string paymentMethod,
             string notes,
             string driverId,
-            Guid? registerId = null);
+            Guid? registerId = null,
+            string? clientRequestId = null,
+            decimal discount = 0m);
 
         Task<DebtPaymentAllocationResult> ProcessPaymentAllocationDetailedAsync(
             string partyId,
@@ -38,6 +39,8 @@ namespace StoreFlow.Desktop.Services
             string paymentMethod,
             string notes,
             string driverId,
-            Guid? registerId = null);
+            Guid? registerId = null,
+            string? clientRequestId = null,
+            decimal discount = 0m);
     }
 }

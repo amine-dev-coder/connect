@@ -11,7 +11,7 @@ namespace StoreFlow.Desktop.Models
         public Guid Id { get; set; }
 
         [Column("name")]
-        public string Name { get; set; }
+        public string Name { get; set; } = string.Empty;
 
         [Column("pieces_per_carton")]
         public int? PiecesPerCarton { get; set; }
@@ -26,16 +26,16 @@ namespace StoreFlow.Desktop.Models
         public int? CategoryId { get; set; }
 
         [Column("image_url")]
-        public string ImageUrl { get; set; }
+        public string? ImageUrl { get; set; }
 
         [Column("reference")]
-        public string Reference { get; set; }
+        public string? Reference { get; set; }
 
         [Column("brand")]
-        public string Brand { get; set; }
+        public string? Brand { get; set; }
 
         [Column("barcode")]
-        public string Barcode { get; set; }
+        public string? Barcode { get; set; }
 
         [Column("created_at")]
         public DateTime? CreatedAt { get; set; }
@@ -58,7 +58,7 @@ namespace StoreFlow.Desktop.Models
         // UI-Specific Properties (Ignored by Supabase)
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public string CategoryName { get; set; }
+        public string CategoryName { get; set; } = "-";
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
@@ -82,23 +82,23 @@ namespace StoreFlow.Desktop.Models
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public string StockStatusColor { get; set; }
+        public string StockStatusColor { get; set; } = string.Empty;
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public string StockStatusText { get; set; }
+        public string StockStatusText { get; set; } = string.Empty;
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public string IsActiveStatusIcon { get; set; }
+        public string IsActiveStatusIcon { get; set; } = string.Empty;
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public string IsActiveStatusText { get; set; }
+        public string IsActiveStatusText { get; set; } = string.Empty;
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public string IsActiveStatusColor { get; set; }
+        public string IsActiveStatusColor { get; set; } = string.Empty;
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]

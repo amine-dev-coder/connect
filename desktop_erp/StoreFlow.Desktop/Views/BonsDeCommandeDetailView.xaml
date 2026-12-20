@@ -332,7 +332,9 @@
 
                     <!-- Converted Actions -->
                     <StackPanel Orientation="Horizontal" Visibility="{Binding IsConverted, Converter={StaticResource BoolToVis}}">
-                        <Button Content="Retour en Brouillon" Command="{Binding ReturnToBrouillonCommand}" Background="#F59E0B" Foreground="White" Padding="14,9" BorderThickness="0" Margin="0,0,8,0" FontWeight="SemiBold" Cursor="Hand">
+                        <Button Content="Retour en Brouillon" Command="{Binding ReturnToBrouillonCommand}"
+                                Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}"
+                                Background="#F59E0B" Foreground="White" Padding="14,9" BorderThickness="0" Margin="0,0,8,0" FontWeight="SemiBold" Cursor="Hand">
                             <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                         </Button>
                         <Button Content="Paiement Exclusif (PE)" Command="{Binding OpenExclusivePaymentCommand}" Background="#8B5CF6" Foreground="White" Padding="14,9" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Margin="0,0,8,0">

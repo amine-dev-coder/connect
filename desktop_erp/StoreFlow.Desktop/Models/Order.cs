@@ -9,13 +9,13 @@ namespace StoreFlow.Desktop.Models
     public class Order : BaseModel
     {
         [PrimaryKey("id", false)]
-        public string Id { get; set; }
+        public string Id { get; set; } = string.Empty;
 
         [Column("customer_id")]
-        public string CustomerId { get; set; }
+        public string? CustomerId { get; set; }
 
         [Column("driver_id")]
-        public string DriverId { get; set; }
+        public string? DriverId { get; set; }
 
         [Column("total_amount")]
         public decimal TotalAmount { get; set; }
@@ -24,28 +24,28 @@ namespace StoreFlow.Desktop.Models
         public decimal PaidAmount { get; set; }
 
         [Column("status")]
-        public string Status { get; set; }
+        public string? Status { get; set; }
 
         [Column("created_at")]
         public DateTime CreatedAt { get; set; }
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public DateTime LocalCreatedAt => CreatedAt.Kind == DateTimeKind.Unspecified 
-            ? DateTime.SpecifyKind(CreatedAt, DateTimeKind.Local) 
+        public DateTime LocalCreatedAt => CreatedAt.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(CreatedAt, DateTimeKind.Utc).ToLocalTime()
             : CreatedAt.ToLocalTime();
 
         [Column("delivered_at")]
         public DateTime? DeliveredAt { get; set; }
 
         [Column("delivered_by")]
-        public string DeliveredBy { get; set; }
+        public string? DeliveredBy { get; set; }
 
         [Column("delivery_date")]
         public DateTime? DeliveryDate { get; set; }
 
         [Column("items")]
-        public string ItemsJson { get; set; }
+        public string? ItemsJson { get; set; }
 
         [Column("discount")]
         public decimal Discount { get; set; }

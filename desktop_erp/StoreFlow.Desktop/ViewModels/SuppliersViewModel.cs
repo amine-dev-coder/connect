@@ -18,7 +18,7 @@ using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.ViewModels
 {
-    public partial class SuppliersViewModel : ObservableObject
+    public partial class SuppliersViewModel : ObservableObject, IDisposable
     {
         private readonly ISupplierService _supplierService;
         private readonly SupabaseService _supabaseService;
@@ -36,6 +36,8 @@ namespace StoreFlow.Desktop.ViewModels
         private CancellationTokenSource? _searchCts;
         private CancellationTokenSource? _statsCts;
         private int _statsSeq;
+        private string? _pendingPaymentRequestId;
+        private readonly EventHandler _onCreatePreOrderClosed;
 
         [ObservableProperty]
         private ObservableCollection<Profile> _suppliers = new();
@@ -74,7 +76,11 @@ namespace StoreFlow.Desktop.ViewModels
                     await Task.Delay(180, cts.Token);
                     if (!cts.Token.IsCancellationRequested)
                     {
-                        await Application.Current.Dispatcher.InvokeAsync(ApplyFiltersAndSort);
+                        var dispatcher = Application.Current?.Dispatcher;
+                        if (dispatcher != null)
+                        {
+                            await dispatcher.InvokeAsync(ApplyFiltersAndSort);
+                        }
                     }
                 }
                 catch (TaskCanceledException) { }
@@ -116,21 +122,11 @@ namespace StoreFlow.Desktop.ViewModels
 
         public QuickAddSupplierViewModel QuickAddSupplierVM { get; }
 
-        // Reminders overlay
-        [ObservableProperty]
-        private bool _isCollectionRemindersVisible;
-
-        [ObservableProperty]
-        private CollectionRemindersViewModel _collectionRemindersVM;
-
         [ObservableProperty]
         private bool _isCreatePreOrderVisible;
 
         [ObservableProperty]
         private CreatePreOrderViewModel _createPreOrderVM;
-
-        [ObservableProperty]
-        private int _pendingRemindersCount;
 
         // Invoice Details overlay
         [ObservableProperty]
@@ -244,20 +240,8 @@ namespace StoreFlow.Desktop.ViewModels
                 }
             };
 
-            var customerService = App.AppHost!.Services.GetRequiredService<ICustomerService>();
-            CollectionRemindersVM = new CollectionRemindersViewModel(customerService, supabaseService, debtService);
-            CollectionRemindersVM.CloseRequested += (s, e) =>
-            {
-                IsCollectionRemindersVisible = false;
-                _ = LoadPendingRemindersCountAsync();
-                if (CollectionRemindersVM.AnyPaymentCollected)
-                {
-                    _ = LoadSuppliersAsync(forceRefresh: true);
-                }
-            };
-
             CreatePreOrderVM = createPreOrderVM;
-            CreatePreOrderVM.CloseRequested += (s, e) =>
+            _onCreatePreOrderClosed = (s, e) =>
             {
                 IsCreatePreOrderVisible = false;
                 if (SelectedSupplier != null)
@@ -265,31 +249,9 @@ namespace StoreFlow.Desktop.ViewModels
                     _ = LoadSupplierStatsAsync(SelectedSupplier);
                 }
             };
+            CreatePreOrderVM.CloseRequested += _onCreatePreOrderClosed;
 
             _ = LoadSuppliersAsync(forceRefresh: true);
-            _ = LoadPendingRemindersCountAsync();
-        }
-
-        private async Task LoadPendingRemindersCountAsync()
-        {
-            try
-            {
-                PendingRemindersCount = await _supabaseService.Client
-                    .From<CollectionReminder>()
-                    .Where(x => x.Status == Models.TransactionStatus.Pending)
-                    .Count(Postgrest.Constants.CountType.Exact);
-            }
-            catch
-            {
-                PendingRemindersCount = 0;
-            }
-        }
-
-        [RelayCommand]
-        private async Task OpenCollectionReminders()
-        {
-            IsCollectionRemindersVisible = true;
-            await CollectionRemindersVM.LoadDataAsync();
         }
 
         partial void OnSelectedSupplierChanged(Profile? value)
@@ -585,6 +547,7 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 var invoiceIdStr = invoice.Id.ToString();
                 var response = await _supabaseService.Client.From<TransactionItem>()
+                    .Select(TransactionItem.SafeSelectColumns)
                     .Where(x => x.TransactionId == invoiceIdStr)
                     .Get();
 
@@ -667,6 +630,7 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
+            _pendingPaymentRequestId = null;
             PaymentAmount = 0m;
             PaymentMethod = "Espèces";
             PaymentDate = DateTime.Today;
@@ -681,6 +645,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void CancelPayment()
         {
+            _pendingPaymentRequestId = null;
             IsPaymentOverlayVisible = false;
             PaymentErrorMessage = string.Empty;
         }
@@ -688,7 +653,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task SavePayment()
         {
-            if (SelectedSupplier == null) return;
+            if (IsLoading || SelectedSupplier == null) return;
 
             PaymentErrorMessage = string.Empty;
 
@@ -716,6 +681,7 @@ namespace StoreFlow.Desktop.ViewModels
                 IsLoading = true;
                 var amount = Math.Round(PaymentAmount, 2);
                 var supplierId = SelectedSupplier.Id;
+                _pendingPaymentRequestId ??= Guid.NewGuid().ToString("N");
 
                 var (success, message) = await _debtService.ProcessPaymentAllocationAsync(
                     supplierId,
@@ -723,7 +689,8 @@ namespace StoreFlow.Desktop.ViewModels
                     amount,
                     PaymentMethod,
                     PaymentNotes ?? string.Empty,
-                    currentUserId);
+                    currentUserId,
+                    clientRequestId: _pendingPaymentRequestId);
 
                 if (!success)
                 {
@@ -731,6 +698,7 @@ namespace StoreFlow.Desktop.ViewModels
                     return;
                 }
 
+                _pendingPaymentRequestId = null;
                 IsPaymentOverlayVisible = false;
                 IsLoading = false;
                 await LoadSuppliersAsync(forceRefresh: true);
@@ -919,7 +887,7 @@ namespace StoreFlow.Desktop.ViewModels
                         communeId = TabularImportHelper.ResolveCommuneId(communeRaw, wCommunes);
                     }
 
-                    decimal totalDebt = TabularImportHelper.ParseFlexibleDecimal(debtRaw);
+                    decimal totalDebt = IsAdmin ? TabularImportHelper.ParseFlexibleDecimal(debtRaw) : 0m;
                     string safeEmail = string.IsNullOrWhiteSpace(email)
                         ? $"supplier_{Guid.NewGuid():N}"[..21] + "@storeflow.int"
                         : email.Trim();
@@ -1136,18 +1104,44 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ChangeBonDeCommandeStatus(PreOrder bon)
         {
-            if (bon == null || SelectedSupplier == null) return;
-            if (bon.Status == "Brouillon") await _preOrderService.UpdatePreOrderStatusAsync(bon.Id, "Envoyé");
-            else if (bon.Status == "Envoyé") await _preOrderService.UpdatePreOrderStatusAsync(bon.Id, "Confirmé");
-            await LoadSupplierStatsAsync(SelectedSupplier);
+            if (IsLoading || bon == null || SelectedSupplier == null) return;
+            ErrorMessage = string.Empty;
+            IsLoading = true;
+            try
+            {
+                if (bon.Status == "Brouillon") await _preOrderService.UpdatePreOrderStatusAsync(bon.Id, "Envoyé");
+                else if (bon.Status == "Envoyé") await _preOrderService.UpdatePreOrderStatusAsync(bon.Id, "Confirmé");
+                await LoadSupplierStatsAsync(SelectedSupplier);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors du changement de statut : {ex.Message}";
+            }
+            finally
+            {
+                IsLoading = false;
+            }
         }
 
         [RelayCommand]
         private async Task MarkBonDeCommandeRefused(PreOrder bon)
         {
-            if (bon == null || SelectedSupplier == null) return;
-            await _preOrderService.UpdatePreOrderStatusAsync(bon.Id, "Refusé");
-            await LoadSupplierStatsAsync(SelectedSupplier);
+            if (IsLoading || bon == null || SelectedSupplier == null) return;
+            ErrorMessage = string.Empty;
+            IsLoading = true;
+            try
+            {
+                await _preOrderService.UpdatePreOrderStatusAsync(bon.Id, "Refusé");
+                await LoadSupplierStatsAsync(SelectedSupplier);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors du refus du bon de commande : {ex.Message}";
+            }
+            finally
+            {
+                IsLoading = false;
+            }
         }
 
         [RelayCommand]
@@ -1236,7 +1230,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ConfirmExclusivePayment()
         {
-            if (SelectedInvoice == null || SelectedSupplier == null) return;
+            if (IsLoading || SelectedInvoice == null || SelectedSupplier == null) return;
 
             if (ExclusivePaymentAmount <= 0)
             {
@@ -1275,7 +1269,8 @@ namespace StoreFlow.Desktop.ViewModels
                     ExclusivePaymentMethod,
                     "Paiement exclusif",
                     currentUserId,
-                    IsCashExclusiveMethod ? SelectedExclusiveRegister?.Id : null);
+                    IsCashExclusiveMethod ? SelectedExclusiveRegister?.Id : null,
+                    Guid.NewGuid().ToString("N"));
 
                 if (result.Success)
                 {
@@ -1297,6 +1292,17 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 IsLoading = false;
             }
+        }
+
+        public void Dispose()
+        {
+            CreatePreOrderVM.CloseRequested -= _onCreatePreOrderClosed;
+            QuickAddSupplierVM.OnSupplierAdded = null;
+            QuickAddSupplierVM.OnSupplierUpdated = null;
+            _searchCts?.Cancel();
+            _searchCts?.Dispose();
+            _statsCts?.Cancel();
+            _statsCts?.Dispose();
         }
     }
 }

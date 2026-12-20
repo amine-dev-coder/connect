@@ -18,7 +18,7 @@
         </Grid.ColumnDefinitions>
 
         <!-- Sidebar -->
-        <Border Grid.Column="0" Background="{StaticResource SidebarBackgroundBrush}"
+        <Border Grid.Column="0" Background="{StaticResource SidebarGradientBrush}"
                 MouseEnter="Sidebar_MouseEnter" MouseLeave="Sidebar_MouseLeave"
                 ClipToBounds="True">
             <Border.Style>
@@ -70,7 +70,7 @@
                 <ScrollViewer Grid.Row="1" Margin="0,20" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                     <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarButtonStyle}" 
-                                 Content="Dashboard" Tag="🏠"
+                                 Content="Tableau de bord" Tag="🏠"
                                  IsChecked="{Binding IsAdminUser, Mode=OneWay}"
                                  Visibility="{Binding IsAdminUser, Converter={StaticResource BooleanToVisibilityConverter}}"
                                  Command="{Binding NavigateToDashboardCommand}"/>

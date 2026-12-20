@@ -44,7 +44,11 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private bool _isPEOverlayVisible;
         [ObservableProperty] private decimal _pEAmount;
         [ObservableProperty] private string _pEPaymentMethod = "Espèces";
-        partial void OnPEPaymentMethodChanged(string value) => OnPropertyChanged(nameof(IsCashPEMethod));
+        partial void OnPEPaymentMethodChanged(string value)
+        {
+            OnPropertyChanged(nameof(IsCashPEMethod));
+            ConfirmExclusivePaymentCommand.NotifyCanExecuteChanged();
+        }
         public bool IsCashPEMethod => string.Equals(PEPaymentMethod, "Espèces", StringComparison.OrdinalIgnoreCase);
         [ObservableProperty] private ObservableCollection<ExpenseRegisterOptionDto> _openPERegisters = new();
         [ObservableProperty] private ExpenseRegisterOptionDto? _selectedPERegister;
@@ -56,7 +60,7 @@ namespace StoreFlow.Desktop.ViewModels
         public bool IsAdmin => _supabaseService.IsAdmin;
 
         public bool IsConverted => SelectedDevis?.IsConverted ?? false;
-        public bool CanConvertOrModify => SelectedDevis != null && !IsConverted;
+        public bool CanConvertOrModify => SelectedDevis != null && SelectedDevis.CanEdit && !IsConverted;
         public bool IsExpired => SelectedDevis?.IsExpired ?? false;
         public bool CanMarkSent => CanConvertOrModify && Status == "Brouillon";
         public bool CanMarkConfirmed => CanConvertOrModify && Status is "Brouillon" or "Envoyé";
@@ -314,7 +318,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ReturnToBrouillon()
         {
-            if (SelectedDevis == null || string.IsNullOrEmpty(SelectedDevis.ConvertedTransactionId)) return;
+            if (!IsAdmin || SelectedDevis == null || string.IsNullOrEmpty(SelectedDevis.ConvertedTransactionId)) return;
 
             IsLoading = true;
             try
@@ -398,6 +402,11 @@ namespace StoreFlow.Desktop.ViewModels
         private async Task ConfirmExclusivePayment()
         {
             if (_targetPETransaction == null || SelectedDevis == null) return;
+            if (IsCashPEMethod && SelectedPERegister?.Id == null)
+            {
+                MessageBox.Show("Veuillez sélectionner une caisse ouverte pour un encaissement en espèces.", "Caisse requise", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
 
             IsPEOverlayVisible = false;
             IsLoading = true;
@@ -431,7 +440,8 @@ namespace StoreFlow.Desktop.ViewModels
             }
         }
 
-        private bool CanConfirmPE() => PEAmount > 0m && PEAmount <= RemainingBalance;
+        private bool CanConfirmPE() => PEAmount > 0m && PEAmount <= RemainingBalance && (!IsCashPEMethod || SelectedPERegister?.Id != null);
         partial void OnPEAmountChanged(decimal value) => ConfirmExclusivePaymentCommand.NotifyCanExecuteChanged();
+        partial void OnSelectedPERegisterChanged(ExpenseRegisterOptionDto? value) => ConfirmExclusivePaymentCommand.NotifyCanExecuteChanged();
     }
 }

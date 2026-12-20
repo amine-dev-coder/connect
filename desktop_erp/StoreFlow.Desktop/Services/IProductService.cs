@@ -11,6 +11,8 @@ namespace StoreFlow.Desktop.Services
         public int TotalProducts { get; set; }
         public int ActiveCount { get; set; }
         public int InactiveCount { get; set; }
+        public int InStockCount { get; set; }
+        public int NormalStockCount { get; set; }
         public int LowStockCount { get; set; }
         public int OutOrNegativeCount { get; set; }
         public int NegativeStockCount { get; set; }

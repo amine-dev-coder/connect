@@ -42,7 +42,8 @@ namespace StoreFlow.Desktop.Services
             Guid? registerId = null,
             string? notes = null,
             bool allowRefusedOrCancelled = false,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken = default,
+            string? clientRequestId = null);
 
         Task<List<PreOrder>> GetPreOrdersAsync(string type, string? partyId = null);
         Task<PreOrder?> GetPreOrderByIdAsync(string preOrderId);
@@ -89,7 +90,8 @@ namespace StoreFlow.Desktop.Services
             string currentUserId,
             string? activeRegisterId,
             bool applyToDebt,
-            string? notes = null);
+            string? notes = null,
+            string? clientRequestId = null);
 
         Task<(bool Success, string Message)> CancelValidatedAvoirAsync(string preOrderId, string currentUserId);
     }

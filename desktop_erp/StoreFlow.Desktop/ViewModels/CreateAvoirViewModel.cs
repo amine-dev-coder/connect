@@ -904,6 +904,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         private async Task ExecuteValidateAsync(bool printPdf)
         {
+            if (IsLoading) return;
             if (!ValidateFormBeforePersist(out var validLines, out var partyGuid, out var settlementMode, out var registerGuid))
                 return;
 
@@ -920,7 +921,8 @@ namespace StoreFlow.Desktop.ViewModels
                     currentUserId,
                     registerGuid?.ToString(),
                     applyToDebt,
-                    MotifRetour);
+                    MotifRetour,
+                    Guid.NewGuid().ToString("N"));
 
                 if (!valRes.Success)
                 {

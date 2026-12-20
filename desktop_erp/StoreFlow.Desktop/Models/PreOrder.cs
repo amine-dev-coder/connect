@@ -202,11 +202,27 @@ namespace StoreFlow.Desktop.Models
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public bool CanConvert => !IsConverted && !IsValidatedAvoir && !IsCancelledAvoir;
+        public bool? CanEditPermission { get; set; }
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public bool CanEditOrDelete => !IsConverted && !IsValidatedAvoir && !IsCancelledAvoir;
+        public bool? CanDeletePermission { get; set; }
+
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool CanEdit => (CanEditPermission ?? true) && !IsConverted && !IsValidatedAvoir && !IsCancelledAvoir;
+
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool CanDelete => (CanDeletePermission ?? true) && !IsConverted && !IsValidatedAvoir && !IsCancelledAvoir;
+
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool CanConvert => CanEdit;
+
+        [Newtonsoft.Json.JsonIgnore]
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool CanEditOrDelete => CanEdit && CanDelete;
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]

@@ -82,34 +82,54 @@ namespace StoreFlow.Desktop.ViewModels
 
                 var remindersTask = _supabaseService.Client
                     .From<CollectionReminder>()
+                    .Select("id, customer_id, amount, due_date, notes, status, created_at")
                     .Where(x => x.Status == StoreFlow.Desktop.Models.TransactionStatus.Pending)
                     .Get();
-                var customersTask = _customerService.GetCustomersAsync();
                 var driversTask = _supabaseService.Client
                     .From<Profile>()
-                    .Filter("role", Postgrest.Constants.Operator.In, new System.Collections.Generic.List<object> { "driver", "seller" })
+                    .Select("id, name, role")
+                    .Filter("role", Postgrest.Constants.Operator.Equals, "driver")
                     .Get();
 
-                await Task.WhenAll(remindersTask, customersTask, driversTask);
+                await Task.WhenAll(remindersTask, driversTask);
 
                 var reminders = (await remindersTask).Models;
-                var customers = await customersTask;
                 AvailableDrivers = new ObservableCollection<Profile>((await driversTask).Models);
 
-                var joinedReminders = reminders.Select(r => 
+                var customerMap = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var customerIds = reminders
+                    .Select(r => r.CustomerId)
+                    .Where(id => !string.IsNullOrWhiteSpace(id))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+
+                for (int i = 0; i < customerIds.Count; i += 100)
                 {
-                    var customer = customers.FirstOrDefault(c => c.Id == r.CustomerId);
-                    return new CollectionReminderWithCustomer
+                    var batch = customerIds.Skip(i).Take(100).Cast<object>().ToList();
+                    var custResp = await _supabaseService.Client
+                        .From<Profile>()
+                        .Select("id, name")
+                        .Filter("id", Postgrest.Constants.Operator.In, batch)
+                        .Get();
+                    foreach (var c in custResp.Models)
                     {
-                        Id = r.Id,
-                        CustomerId = r.CustomerId,
-                        Amount = r.Amount,
-                        DueDate = r.DueDate,
-                        Notes = r.Notes,
-                        Status = r.Status,
-                        CreatedAt = r.CreatedAt,
-                        CustomerName = customer?.Name ?? "Client Inconnu"
-                    };
+                        if (!string.IsNullOrWhiteSpace(c.Id))
+                            customerMap[c.Id] = c.Name ?? "Client Inconnu";
+                    }
+                }
+
+                var joinedReminders = reminders.Select(r => new CollectionReminderWithCustomer
+                {
+                    Id = r.Id,
+                    CustomerId = r.CustomerId,
+                    Amount = r.Amount,
+                    DueDate = r.DueDate,
+                    Notes = r.Notes,
+                    Status = r.Status,
+                    CreatedAt = r.CreatedAt,
+                    CustomerName = !string.IsNullOrWhiteSpace(r.CustomerId) && customerMap.TryGetValue(r.CustomerId, out var cname)
+                        ? cname
+                        : "Client Inconnu"
                 }).OrderBy(x => x.DueDate).ToList();
 
                 ScheduledReminders = new ObservableCollection<CollectionReminderWithCustomer>(joinedReminders);
@@ -292,7 +312,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task CollectPayment(CollectionReminderWithCustomer reminder)
         {
-            if (reminder == null) return;
+            if (IsLoading || reminder == null) return;
 
             var confirm = MessageBox.Show(
                 $"Confirmer l'encaissement de {reminder.Amount:N2} DA pour « {reminder.CustomerName} » ?\n" +

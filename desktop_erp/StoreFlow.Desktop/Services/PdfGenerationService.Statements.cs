@@ -37,6 +37,8 @@ namespace StoreFlow.Desktop.Services
             var legalParts = new List<string>();
             if (!string.IsNullOrWhiteSpace(settings?.Rc)) legalParts.Add($"RC:{settings!.Rc.Trim()}");
             if (!string.IsNullOrWhiteSpace(settings?.Nif)) legalParts.Add($"NIF:{settings!.Nif.Trim()}");
+            if (!string.IsNullOrWhiteSpace(settings?.Nis)) legalParts.Add($"NIS:{settings!.Nis.Trim()}");
+            if (!string.IsNullOrWhiteSpace(settings?.Ai)) legalParts.Add($"AI:{settings!.Ai.Trim()}");
 
             var document = Document.Create(container =>
             {
@@ -73,11 +75,11 @@ namespace StoreFlow.Desktop.Services
                         if (!string.IsNullOrWhiteSpace(transaction.PartyName))
                         {
                             var role = isPurchase ? "Fournisseur" : "Client";
-                            WriteLocalizedText(col.Item(), $"{role} : {transaction.PartyName.Trim()}", s => s.FontSize(8f).SemiBold());
+                            WritePrefixedLocalizedText(col.Item(), $"{role} : ", transaction.PartyName.Trim(), s => s.FontSize(8f).SemiBold());
                         }
 
                         if (transaction.DisplayDriverOrCreator != "—")
-                            col.Item().Text($"Opérateur : {transaction.DisplayDriverOrCreator}").FontSize(7.5f).FontColor("#475569");
+                            WritePrefixedLocalizedText(col.Item(), "Opérateur : ", transaction.DisplayDriverOrCreator, s => s.FontSize(7.5f).FontColor("#475569"));
 
                         col.Item().PaddingVertical(2).LineHorizontal(0.5f).LineColor("#94A3B8");
 
@@ -196,7 +198,7 @@ namespace StoreFlow.Desktop.Services
                         if (!string.IsNullOrWhiteSpace(transaction.Notes))
                         {
                             col.Item().PaddingTop(2).LineHorizontal(0.5f).LineColor("#CBD5E1");
-                            WriteLocalizedText(col.Item(), $"Note : {transaction.Notes.Trim()}", s => s.FontSize(7.5f).Italic().FontColor("#475569"));
+                            WritePrefixedLocalizedText(col.Item(), "Note : ", transaction.Notes.Trim(), s => s.FontSize(7.5f).Italic().FontColor("#475569"));
                         }
 
                         col.Item().PaddingTop(4).LineHorizontal(0.8f).LineColor("#0F172A");
@@ -207,7 +209,7 @@ namespace StoreFlow.Desktop.Services
             });
 
             var cleanRef = refNo.Replace("#", "");
-            return SaveAndOpenPdf(document, $"Ticket_80mm_{cleanRef}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"Ticket_80mm_{cleanRef}.pdf");
         }
 
         public Task<string> GenerateCustomerStatementPdfAsync(
@@ -241,15 +243,29 @@ namespace StoreFlow.Desktop.Services
                 : (balance < 0 ? "AVANCE CLIENT" : "CRÉANCE ACTUELLE");
 
             var txList = (activeTransactions ?? new List<TransactionWithParty>()).Where(t => !t.IsCancelled).ToList();
-            var invList = (activeInvoices ?? new List<TransactionWithParty>()).Where(i => !i.IsCancelled).ToList();
+            var invoiceCat = isSupplier ? TransactionCategory.Purchase : TransactionCategory.Sale;
+            var returnCat = isSupplier ? TransactionCategory.PurchaseReturn : TransactionCategory.SaleReturn;
 
-            var openInvoices = invList
+            var invOnly = (activeInvoices ?? new List<TransactionWithParty>())
+                .Where(i => !i.IsCancelled && string.Equals(i.Category, invoiceCat, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var returns = txList
+                .Where(t => string.Equals(t.Category, returnCat, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+
+            var openInvoices = invOnly
                 .Where(i => i.RemainingAmount > 0m)
                 .OrderByDescending(i => i.CreatedAt)
                 .ToList();
 
-            var totalPurchases = invList.Sum(i => i.TotalAmount);
-            var totalPaidOnInvoices = invList.Sum(i => i.AmountPaid);
+            var grossVolume = invOnly.Sum(i => i.TotalAmount);
+            var returnsTotal = returns.Sum(r => r.TotalAmount);
+            var netVolume = Math.Round(grossVolume - returnsTotal, 2);
+            var totalPaidOnInvoices = invOnly.Sum(i => i.AmountPaid);
+            var netVolumeSubtitle = returns.Count > 0
+                ? $"{invOnly.Count} fact. - {returns.Count} avoir(s) ({FormatMoney(returnsTotal)})"
+                : $"{invOnly.Count} facture(s) active(s)";
 
             var historyRows = txList
                 .OrderByDescending(t => t.CreatedAt)
@@ -296,7 +312,7 @@ namespace StoreFlow.Desktop.Services
                                 });
                             }
 
-                            AddKpi(volumeTitle, FormatMoney(totalPurchases), $"{invList.Count} facture(s) active(s)", "#0F172A");
+                            AddKpi(volumeTitle, FormatMoney(netVolume), netVolumeSubtitle, "#0F172A");
                             AddKpi(settledTitle, FormatMoney(totalPaidOnInvoices), "Montant imputé sur factures", "#059669");
                             AddKpi(balanceLabel, FormatMoney(balance), $"{openInvoices.Count} facture(s) impayée(s)", balance > 0 ? "#DC2626" : "#059669");
                         });
@@ -382,7 +398,7 @@ namespace StoreFlow.Desktop.Services
 
                                 table.Cell().Element(Cell).Text(tx.DisplayReference).FontSize(8).SemiBold().FontColor("#3730A3");
                                 table.Cell().Element(Cell).Text(AlgiersTimeHelper.FormatDateTime(tx.CreatedAt)).FontSize(7.8f);
-                                table.Cell().Element(Cell).Text(typeDesc).FontSize(8);
+                                WriteLocalizedText(table.Cell().Element(Cell), typeDesc, s => s.FontSize(8));
                                 table.Cell().Element(Cell).Text(tx.DisplayPaymentMethod).FontSize(7.8f);
                                 table.Cell().Element(Cell).AlignRight().Text($"{tx.TotalAmount:N2}").FontSize(8);
                                 table.Cell().Element(Cell).AlignRight().Text($"{tx.AmountPaid:N2}").FontSize(8).FontColor("#059669");
@@ -402,7 +418,7 @@ namespace StoreFlow.Desktop.Services
                 });
             });
 
-            return SaveAndOpenPdf(document, $"{prefix}_{safeName}_{AlgiersTimeHelper.Now:yyyyMMdd_HHmm}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"{prefix}_{safeName}_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}.pdf");
         }
     }
 }

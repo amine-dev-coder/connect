@@ -163,7 +163,7 @@
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Command="{Binding OpenCollectionRemindersCommand}"
-                            Visibility="{Binding IsClientContext, Converter={StaticResource BoolToVis}}"
+                            Visibility="{Binding CanShowRemindersButton, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource OutlineBtn}" Margin="0,0,8,0">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="🔔 Rappels"/>

@@ -172,6 +172,14 @@
                         <StackPanel>
                             <TextBlock Text="🔒 Clôturer &amp; Remettre la Caisse" FontSize="14" FontWeight="Bold" Foreground="#991B1B" Margin="0,0,0,10"/>
 
+                            <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,8"
+                                    Visibility="{Binding IsStrictDriverClose, Converter={StaticResource BoolToVis}}">
+                                <TextBlock FontSize="11.5" Foreground="#991B1B" TextWrapping="Wrap">
+                                    <Run Text="Destination de clôture : "/>
+                                    <Run Text="{Binding AdminCloseTargetLabel, Mode=OneWay}" FontWeight="Bold"/>
+                                </TextBlock>
+                            </Border>
+
                             <TextBlock Text="Montant compté en espèces (DA)" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
                             <TextBox Text="{Binding ClosingCountedAmountText, UpdateSourceTrigger=PropertyChanged}"
                                      Height="36" Padding="10,0" VerticalContentAlignment="Center" Margin="0,0,0,8"/>

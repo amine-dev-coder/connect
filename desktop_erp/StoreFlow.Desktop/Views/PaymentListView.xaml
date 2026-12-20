@@ -1,4 +1,4 @@
-﻿<UserControl x:Class="StoreFlow.Desktop.Views.PaymentListView"
+<UserControl x:Class="StoreFlow.Desktop.Views.PaymentListView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" 
@@ -59,7 +59,11 @@
                     <DataGridTemplateColumn Header="Actions" Width="*">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <Button Content="Annuler ce Paiement" Command="{Binding DataContext.CancelPaymentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Background="#EF4444" Foreground="White" Padding="10,5" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Left" Margin="10,0">
+                                <Button Content="Annuler ce Paiement"
+                                        Command="{Binding DataContext.CancelPaymentCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding}"
+                                        Visibility="{Binding DataContext.IsAdmin, RelativeSource={RelativeSource AncestorType=UserControl}, Converter={StaticResource BoolToVis}}"
+                                        Background="#EF4444" Foreground="White" Padding="10,5" BorderThickness="0" Cursor="Hand" HorizontalAlignment="Left" Margin="10,0">
                                     <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="4"/></Style></Button.Resources>
                                 </Button>
                             </DataTemplate>

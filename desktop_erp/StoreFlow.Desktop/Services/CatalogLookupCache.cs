@@ -78,21 +78,31 @@ namespace StoreFlow.Desktop.Services
             if (parties == null) return;
             EnsureSameSessionUser();
 
-            var list = parties
-                .Where(p => p != null && !string.IsNullOrWhiteSpace(p.Id))
-                .Select(CloneParty)
-                .ToList();
+            var isSupplier = string.Equals(role, "supplier", StringComparison.OrdinalIgnoreCase);
+            var gate = isSupplier ? _supplierGate : _customerGate;
+            gate.Wait();
+            try
+            {
+                var list = parties
+                    .Where(p => p != null && !string.IsNullOrWhiteSpace(p.Id))
+                    .Select(CloneParty)
+                    .ToList();
 
-            var nowUtc = DateTime.UtcNow.AddSeconds(-2);
-            if (string.Equals(role, "supplier", StringComparison.OrdinalIgnoreCase))
-            {
-                _suppliers = list;
-                _lastSuppliersSyncUtc = nowUtc;
+                var syncAnchor = MaxUpdatedAtOrDefault(list.Select(p => p.UpdatedAt), DateTime.UtcNow.AddSeconds(-5));
+                if (isSupplier)
+                {
+                    _suppliers = list;
+                    _lastSuppliersSyncUtc = syncAnchor;
+                }
+                else
+                {
+                    _customers = list;
+                    _lastCustomersSyncUtc = syncAnchor;
+                }
             }
-            else
+            finally
             {
-                _customers = list;
-                _lastCustomersSyncUtc = nowUtc;
+                gate.Release();
             }
         }
 
@@ -101,15 +111,23 @@ namespace StoreFlow.Desktop.Services
             if (products == null) return;
             EnsureSameSessionUser();
 
-            var list = new List<Product>();
-            foreach (var p in products.Where(x => x != null && x.Id != Guid.Empty))
+            _productGate.Wait();
+            try
             {
-                var copy = CloneProduct(p);
-                ProductService.ApplyComputedUiFields(copy);
-                list.Add(copy);
+                var list = new List<Product>();
+                foreach (var p in products.Where(x => x != null && x.Id != Guid.Empty))
+                {
+                    var copy = CloneProduct(p);
+                    ProductService.ApplyComputedUiFields(copy);
+                    list.Add(copy);
+                }
+                _products = list;
+                _lastProductsSyncUtc = MaxUpdatedAtOrDefault(list.Select(p => p.UpdatedAt), DateTime.UtcNow.AddSeconds(-5));
             }
-            _products = list;
-            _lastProductsSyncUtc = DateTime.UtcNow.AddSeconds(-2);
+            finally
+            {
+                _productGate.Release();
+            }
         }
 
         public async Task<List<Profile>> GetPartiesAsync(string role, bool deltaRefresh = true, CancellationToken cancellationToken = default)
@@ -164,13 +182,13 @@ namespace StoreFlow.Desktop.Services
                             _customers = merged;
 
                         existing = merged;
-                    }
 
-                    var nextSync = MaxUpdatedAtOrDefault(delta.Select(p => p.UpdatedAt), DateTime.UtcNow.AddSeconds(-2));
-                    if (isSupplier)
-                        _lastSuppliersSyncUtc = nextSync;
-                    else
-                        _lastCustomersSyncUtc = nextSync;
+                        var nextSync = MaxUpdatedAtOrDefault(delta.Select(p => p.UpdatedAt), lastSync.Value);
+                        if (isSupplier)
+                            _lastSuppliersSyncUtc = nextSync;
+                        else
+                            _lastCustomersSyncUtc = nextSync;
+                    }
                 }
 
                 return existing.Select(CloneParty).ToList();
@@ -222,9 +240,9 @@ namespace StoreFlow.Desktop.Services
                         _products = map.Values
                             .OrderBy(p => p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                             .ToList();
-                    }
 
-                    _lastProductsSyncUtc = MaxUpdatedAtOrDefault(delta.Select(p => p.UpdatedAt), DateTime.UtcNow.AddSeconds(-2));
+                        _lastProductsSyncUtc = MaxUpdatedAtOrDefault(delta.Select(p => p.UpdatedAt), _lastProductsSyncUtc.Value);
+                    }
                 }
 
                 return _products.Select(CloneProduct).ToList();
@@ -326,53 +344,89 @@ namespace StoreFlow.Desktop.Services
 
             var copy = CloneParty(party);
             bool isSupplier = string.Equals(copy.Role, "supplier", StringComparison.OrdinalIgnoreCase);
-            var target = isSupplier ? _suppliers : _customers;
-            if (target == null) return;
+            var gate = isSupplier ? _supplierGate : _customerGate;
+            gate.Wait();
+            try
+            {
+                var target = isSupplier ? _suppliers : _customers;
+                if (target == null) return;
 
-            var idx = target.FindIndex(p => string.Equals(p.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
-            if (idx >= 0)
-                target[idx] = copy;
-            else
-                target.Insert(0, copy);
+                var idx = target.FindIndex(p => string.Equals(p.Id, copy.Id, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0)
+                    target[idx] = copy;
+                else
+                    target.Insert(0, copy);
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
 
         public void UpsertProduct(Product product)
         {
             if (product == null || product.Id == Guid.Empty) return;
             EnsureSameSessionUser();
-            if (_products == null) return;
+            _productGate.Wait();
+            try
+            {
+                if (_products == null) return;
 
-            var copy = CloneProduct(product);
-            ProductService.ApplyComputedUiFields(copy);
-            var idx = _products.FindIndex(p => p.Id == copy.Id);
-            if (idx >= 0)
-                _products[idx] = copy;
-            else
-                _products.Insert(0, copy);
+                var copy = CloneProduct(product);
+                ProductService.ApplyComputedUiFields(copy);
+                var idx = _products.FindIndex(p => p.Id == copy.Id);
+                if (idx >= 0)
+                    _products[idx] = copy;
+                else
+                    _products.Insert(0, copy);
+            }
+            finally
+            {
+                _productGate.Release();
+            }
         }
 
         public void ApplySalePatch(Guid customerId, decimal customerNewDebt, IEnumerable<(Guid ProductId, int SoldQty)> lines)
         {
             EnsureSameSessionUser();
-            if (_customers != null)
+            _customerGate.Wait();
+            try
             {
-                var cust = _customers.FirstOrDefault(c => string.Equals(c.Id, customerId.ToString(), StringComparison.OrdinalIgnoreCase));
-                if (cust != null)
+                if (_customers != null)
                 {
-                    cust.TotalDebt = Math.Round(customerNewDebt, 2);
+                    var cust = _customers.FirstOrDefault(c => string.Equals(c.Id, customerId.ToString(), StringComparison.OrdinalIgnoreCase));
+                    if (cust != null)
+                    {
+                        cust.TotalDebt = Math.Round(customerNewDebt, 2);
+                    }
                 }
             }
-
-            if (_products != null && lines != null)
+            finally
             {
-                foreach (var (prodId, soldQty) in lines)
+                _customerGate.Release();
+            }
+
+            if (lines != null)
+            {
+                _productGate.Wait();
+                try
                 {
-                    var prod = _products.FirstOrDefault(p => p.Id == prodId);
-                    if (prod != null)
+                    if (_products != null)
                     {
-                        prod.StockActuel = (prod.StockActuel ?? 0) - soldQty;
-                        ProductService.ApplyComputedUiFields(prod);
+                        foreach (var (prodId, soldQty) in lines)
+                        {
+                            var prod = _products.FirstOrDefault(p => p.Id == prodId);
+                            if (prod != null)
+                            {
+                                prod.StockActuel = (prod.StockActuel ?? 0) - soldQty;
+                                ProductService.ApplyComputedUiFields(prod);
+                            }
+                        }
                     }
+                }
+                finally
+                {
+                    _productGate.Release();
                 }
             }
         }
@@ -383,34 +437,53 @@ namespace StoreFlow.Desktop.Services
             IEnumerable<(Guid ProductId, int BoughtQty, decimal NetUnitCost, bool UpdateSellingPrices, decimal RetailPrice, decimal WholesalePrice)> lines)
         {
             EnsureSameSessionUser();
-            if (_suppliers != null)
+            _supplierGate.Wait();
+            try
             {
-                var sup = _suppliers.FirstOrDefault(s => string.Equals(s.Id, supplierId.ToString(), StringComparison.OrdinalIgnoreCase));
-                if (sup != null)
+                if (_suppliers != null)
                 {
-                    sup.TotalDebt = Math.Round(supplierNewDebt, 2);
+                    var sup = _suppliers.FirstOrDefault(s => string.Equals(s.Id, supplierId.ToString(), StringComparison.OrdinalIgnoreCase));
+                    if (sup != null)
+                    {
+                        sup.TotalDebt = Math.Round(supplierNewDebt, 2);
+                    }
                 }
             }
-
-            if (_products != null && lines != null)
+            finally
             {
-                foreach (var line in lines)
+                _supplierGate.Release();
+            }
+
+            if (lines != null)
+            {
+                _productGate.Wait();
+                try
                 {
-                    var prod = _products.FirstOrDefault(p => p.Id == line.ProductId);
-                    if (prod != null)
+                    if (_products != null)
                     {
-                        prod.StockActuel = (prod.StockActuel ?? 0) + line.BoughtQty;
-                        if (line.NetUnitCost > 0m)
+                        foreach (var line in lines)
                         {
-                            prod.BuyingPrice = Math.Round(line.NetUnitCost, 2);
+                            var prod = _products.FirstOrDefault(p => p.Id == line.ProductId);
+                            if (prod != null)
+                            {
+                                prod.StockActuel = (prod.StockActuel ?? 0) + line.BoughtQty;
+                                if (line.NetUnitCost > 0m)
+                                {
+                                    prod.BuyingPrice = Math.Round(line.NetUnitCost, 2);
+                                }
+                                if (line.UpdateSellingPrices)
+                                {
+                                    prod.PricePerUnit = Math.Round(line.RetailPrice, 2);
+                                    prod.PricePerCarton = Math.Round(line.WholesalePrice, 2);
+                                }
+                                ProductService.ApplyComputedUiFields(prod);
+                            }
                         }
-                        if (line.UpdateSellingPrices)
-                        {
-                            prod.PricePerUnit = Math.Round(line.RetailPrice, 2);
-                            prod.PricePerCarton = Math.Round(line.WholesalePrice, 2);
-                        }
-                        ProductService.ApplyComputedUiFields(prod);
                     }
+                }
+                finally
+                {
+                    _productGate.Release();
                 }
             }
         }
@@ -419,31 +492,65 @@ namespace StoreFlow.Desktop.Services
         {
             if (string.IsNullOrWhiteSpace(role) || string.Equals(role, "customer", StringComparison.OrdinalIgnoreCase))
             {
-                _customers = null;
-                _lastCustomersSyncUtc = null;
+                _customerGate.Wait();
+                try
+                {
+                    _customers = null;
+                    _lastCustomersSyncUtc = null;
+                }
+                finally { _customerGate.Release(); }
             }
             if (string.IsNullOrWhiteSpace(role) || string.Equals(role, "supplier", StringComparison.OrdinalIgnoreCase))
             {
-                _suppliers = null;
-                _lastSuppliersSyncUtc = null;
+                _supplierGate.Wait();
+                try
+                {
+                    _suppliers = null;
+                    _lastSuppliersSyncUtc = null;
+                }
+                finally { _supplierGate.Release(); }
             }
         }
 
         public void InvalidateProducts()
         {
-            _products = null;
-            _lastProductsSyncUtc = null;
+            _productGate.Wait();
+            try
+            {
+                _products = null;
+                _lastProductsSyncUtc = null;
+                _categoryNames = null;
+            }
+            finally { _productGate.Release(); }
         }
 
         public void Clear()
         {
-            _customers = null;
-            _lastCustomersSyncUtc = null;
-            _suppliers = null;
-            _lastSuppliersSyncUtc = null;
-            _products = null;
-            _lastProductsSyncUtc = null;
-            _categoryNames = null;
+            _customerGate.Wait();
+            try
+            {
+                _customers = null;
+                _lastCustomersSyncUtc = null;
+            }
+            finally { _customerGate.Release(); }
+
+            _supplierGate.Wait();
+            try
+            {
+                _suppliers = null;
+                _lastSuppliersSyncUtc = null;
+            }
+            finally { _supplierGate.Release(); }
+
+            _productGate.Wait();
+            try
+            {
+                _products = null;
+                _lastProductsSyncUtc = null;
+                _categoryNames = null;
+            }
+            finally { _productGate.Release(); }
+
             _cacheUserId = null;
         }
 

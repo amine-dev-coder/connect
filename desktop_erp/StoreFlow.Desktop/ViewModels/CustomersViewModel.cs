@@ -19,7 +19,7 @@ using StoreFlow.Desktop.Services;
 
 namespace StoreFlow.Desktop.ViewModels
 {
-    public partial class CustomersViewModel : ObservableObject
+    public partial class CustomersViewModel : ObservableObject, IDisposable
     {
         private readonly ICustomerService _customerService;
 
@@ -184,6 +184,9 @@ namespace StoreFlow.Desktop.ViewModels
         private CancellationTokenSource? _searchDebounceCts;
         private CancellationTokenSource? _statsCts;
         private int _statsSeq;
+        private string? _pendingPaymentRequestId;
+        private readonly EventHandler _onCollectionRemindersClosed;
+        private readonly EventHandler _onCreatePreOrderClosed;
 
         public CustomersViewModel(
             ICustomerService customerService, 
@@ -213,7 +216,7 @@ namespace StoreFlow.Desktop.ViewModels
             };
 
             CollectionRemindersVM = new CollectionRemindersViewModel(customerService, supabaseService, debtService);
-            CollectionRemindersVM.CloseRequested += async (s, e) => 
+            _onCollectionRemindersClosed = async (s, e) =>
             {
                 IsCollectionRemindersVisible = false;
                 _ = LoadPendingRemindersCountAsync();
@@ -222,9 +225,10 @@ namespace StoreFlow.Desktop.ViewModels
                     await LoadCustomersAsync(forceRefresh: true);
                 }
             };
+            CollectionRemindersVM.CloseRequested += _onCollectionRemindersClosed;
 
             CreatePreOrderVM = createPreOrderVM;
-            CreatePreOrderVM.CloseRequested += (s, e) => 
+            _onCreatePreOrderClosed = (s, e) =>
             {
                 IsCreatePreOrderVisible = false;
                 if (SelectedCustomer != null)
@@ -232,6 +236,7 @@ namespace StoreFlow.Desktop.ViewModels
                     _ = LoadCustomerStatsAsync(SelectedCustomer);
                 }
             };
+            CreatePreOrderVM.CloseRequested += _onCreatePreOrderClosed;
 
             _ = LoadCustomersAsync(forceRefresh: true);
             _ = LoadPendingRemindersCountAsync();
@@ -239,6 +244,11 @@ namespace StoreFlow.Desktop.ViewModels
 
         private async Task LoadPendingRemindersCountAsync()
         {
+            if (!IsAdmin)
+            {
+                PendingRemindersCount = 0;
+                return;
+            }
             try
             {
                 PendingRemindersCount = await _supabaseService.Client
@@ -255,6 +265,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenCollectionReminders()
         {
+            if (!IsAdmin) return;
             IsCollectionRemindersVisible = true;
             await CollectionRemindersVM.LoadDataAsync();
         }
@@ -556,6 +567,7 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 var invoiceIdStr = invoice.Id.ToString();
                 var response = await _supabaseService.Client.From<TransactionItem>()
+                    .Select(TransactionItem.SafeSelectColumns)
                     .Where(x => x.TransactionId == invoiceIdStr)
                     .Get();
 
@@ -639,6 +651,7 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
+            _pendingPaymentRequestId = null;
             PaymentAmount = 0;
             PaymentMethod = "Espèces";
             PaymentDate = DateTime.Today;
@@ -653,6 +666,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void CancelPayment()
         {
+            _pendingPaymentRequestId = null;
             IsPaymentOverlayVisible = false;
             PaymentErrorMessage = string.Empty;
         }
@@ -660,7 +674,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task SavePayment()
         {
-            if (SelectedCustomer == null) return;
+            if (IsLoading || SelectedCustomer == null) return;
 
             PaymentErrorMessage = string.Empty;
 
@@ -688,6 +702,7 @@ namespace StoreFlow.Desktop.ViewModels
                 IsLoading = true;
                 var amount = Math.Round(PaymentAmount, 2);
                 var customerId = SelectedCustomer.Id;
+                _pendingPaymentRequestId ??= Guid.NewGuid().ToString("N");
 
                 var (success, message) = await _debtService.ProcessPaymentAllocationAsync(
                     customerId,
@@ -695,7 +710,8 @@ namespace StoreFlow.Desktop.ViewModels
                     amount,
                     PaymentMethod,
                     PaymentNotes ?? string.Empty,
-                    currentUserId);
+                    currentUserId,
+                    clientRequestId: _pendingPaymentRequestId);
 
                 if (!success)
                 {
@@ -703,6 +719,7 @@ namespace StoreFlow.Desktop.ViewModels
                     return;
                 }
 
+                _pendingPaymentRequestId = null;
                 IsPaymentOverlayVisible = false;
                 IsLoading = false;
                 await LoadCustomersAsync(forceRefresh: true);
@@ -877,7 +894,7 @@ namespace StoreFlow.Desktop.ViewModels
                         communeId = ResolveCommuneId(communeRaw, wCommunes);
                     }
 
-                    decimal totalDebt = ParseFlexibleDecimal(debtRaw);
+                    decimal totalDebt = IsAdmin ? ParseFlexibleDecimal(debtRaw) : 0m;
                     string safeEmail = string.IsNullOrWhiteSpace(email)
                         ? $"customer_{Guid.NewGuid():N}"[..21] + "@storeflow.int"
                         : email.Trim();
@@ -1127,23 +1144,45 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ChangeDevisStatus(PreOrder devis)
         {
-            if (devis == null) return;
-            
-            // In a real UI, you might open a dialog to select the status.
-            // For now, we will just cycle through a few or set it based on a parameter.
-            // A common action is "Marquer comme Envoyé" or "Marquer comme Confirmé"
-            if (devis.Status == "Brouillon") await _preOrderService.UpdatePreOrderStatusAsync(devis.Id, "Envoyé");
-            else if (devis.Status == "Envoyé") await _preOrderService.UpdatePreOrderStatusAsync(devis.Id, "Confirmé");
-            
-            await LoadCustomerStatsAsync(SelectedCustomer);
+            if (IsLoading || devis == null) return;
+            ErrorMessage = string.Empty;
+            IsLoading = true;
+            try
+            {
+                if (devis.Status == "Brouillon") await _preOrderService.UpdatePreOrderStatusAsync(devis.Id, "Envoyé");
+                else if (devis.Status == "Envoyé") await _preOrderService.UpdatePreOrderStatusAsync(devis.Id, "Confirmé");
+
+                await LoadCustomerStatsAsync(SelectedCustomer);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors du changement de statut : {ex.Message}";
+            }
+            finally
+            {
+                IsLoading = false;
+            }
         }
 
         [RelayCommand]
         private async Task MarkDevisRefused(PreOrder devis)
         {
-            if (devis == null) return;
-            await _preOrderService.UpdatePreOrderStatusAsync(devis.Id, "Refusé");
-            await LoadCustomerStatsAsync(SelectedCustomer);
+            if (IsLoading || devis == null) return;
+            ErrorMessage = string.Empty;
+            IsLoading = true;
+            try
+            {
+                await _preOrderService.UpdatePreOrderStatusAsync(devis.Id, "Refusé");
+                await LoadCustomerStatsAsync(SelectedCustomer);
+            }
+            catch (Exception ex)
+            {
+                ErrorMessage = $"Erreur lors du refus de la proforma : {ex.Message}";
+            }
+            finally
+            {
+                IsLoading = false;
+            }
         }
 
         [RelayCommand]
@@ -1190,6 +1229,18 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 IsLoading = false;
             }
+        }
+
+        public void Dispose()
+        {
+            CollectionRemindersVM.CloseRequested -= _onCollectionRemindersClosed;
+            CreatePreOrderVM.CloseRequested -= _onCreatePreOrderClosed;
+            QuickAddClientVM.OnClientAdded = null;
+            QuickAddClientVM.OnClientUpdated = null;
+            _searchDebounceCts?.Cancel();
+            _searchDebounceCts?.Dispose();
+            _statsCts?.Cancel();
+            _statsCts?.Dispose();
         }
     }
 }

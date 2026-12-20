@@ -1,14 +1,13 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using StoreFlow.Desktop.Models;
-using Postgrest;
 
 namespace StoreFlow.Desktop.Services
 {
     public interface ILocationService
     {
-        // Triggers dotnet watch rebuild
         Task<List<Wilaya>> GetWilayasAsync();
         Task<List<Commune>> GetCommunesAsync(int wilayaId);
         Task InitializeCacheAsync(bool force = false);
@@ -17,6 +16,7 @@ namespace StoreFlow.Desktop.Services
     public class LocationService : ILocationService
     {
         private readonly SupabaseService _supabaseService;
+        private readonly SemaphoreSlim _initGate = new(1, 1);
         private List<Wilaya> _cachedWilayas;
         private List<Commune> _cachedCommunes;
         private bool _isInitialized;
@@ -32,18 +32,20 @@ namespace StoreFlow.Desktop.Services
         {
             if (_isInitialized && !force) return;
 
+            await _initGate.WaitAsync();
             try
             {
-                var wilayasTask = _supabaseService.Client.From<Wilaya>().Get();
-                var communesTask = _supabaseService.Client.From<Commune>().Get();
+                if (_isInitialized && !force) return;
+
+                var wilayasTask = FetchAllWilayasAsync();
+                var communesTask = FetchAllCommunesAsync();
 
                 await Task.WhenAll(wilayasTask, communesTask);
 
-                _cachedWilayas = (await wilayasTask).Models.OrderBy(w => w.WilayaId).ToList();
-                _cachedCommunes = (await communesTask).Models.ToList();
-                
+                _cachedWilayas = (await wilayasTask).OrderBy(w => w.WilayaId).ToList();
+                _cachedCommunes = await communesTask;
+
                 System.Console.WriteLine($"LocationService: Loaded {_cachedWilayas.Count} wilayas and {_cachedCommunes.Count} communes.");
-                
                 _isInitialized = true;
             }
             catch (System.Exception ex)
@@ -51,6 +53,52 @@ namespace StoreFlow.Desktop.Services
                 System.Console.WriteLine($"LocationService Error: {ex}");
                 throw;
             }
+            finally
+            {
+                _initGate.Release();
+            }
+        }
+
+        private async Task<List<Wilaya>> FetchAllWilayasAsync()
+        {
+            const int pageSize = 1000;
+            var all = new List<Wilaya>();
+            int offset = 0;
+
+            while (true)
+            {
+                var resp = await _supabaseService.Client.From<Wilaya>()
+                    .Order(w => w.WilayaId, Postgrest.Constants.Ordering.Ascending)
+                    .Range(offset, offset + pageSize - 1)
+                    .Get();
+                var batch = resp?.Models ?? new List<Wilaya>();
+                if (batch.Count == 0) break;
+                all.AddRange(batch);
+                if (batch.Count < pageSize) break;
+                offset += pageSize;
+            }
+            return all;
+        }
+
+        private async Task<List<Commune>> FetchAllCommunesAsync()
+        {
+            const int pageSize = 1000;
+            var all = new List<Commune>();
+            int offset = 0;
+
+            while (true)
+            {
+                var resp = await _supabaseService.Client.From<Commune>()
+                    .Order(c => c.CommuneId, Postgrest.Constants.Ordering.Ascending)
+                    .Range(offset, offset + pageSize - 1)
+                    .Get();
+                var batch = resp?.Models ?? new List<Commune>();
+                if (batch.Count == 0) break;
+                all.AddRange(batch);
+                if (batch.Count < pageSize) break;
+                offset += pageSize;
+            }
+            return all;
         }
 
         public async Task<List<Wilaya>> GetWilayasAsync()

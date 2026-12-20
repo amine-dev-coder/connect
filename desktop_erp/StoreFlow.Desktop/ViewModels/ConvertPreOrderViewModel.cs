@@ -188,8 +188,9 @@ namespace StoreFlow.Desktop.ViewModels
                     AmountPaid,
                     AmountPaid > 0m ? PaymentMethod : "Non spécifié",
                     regId,
-                    Notes,
-                    allowRefusedOrCancelled: IsRefusedOrCancelled);
+                    notes: Notes,
+                    allowRefusedOrCancelled: IsRefusedOrCancelled,
+                    clientRequestId: Guid.NewGuid().ToString("N"));
 
                 ConversionSucceeded?.Invoke(this, result);
             }

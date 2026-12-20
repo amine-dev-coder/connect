@@ -28,12 +28,15 @@ namespace StoreFlow.Desktop.ViewModels
                 {
                     OnPropertyChanged(nameof(IsCreateMode));
                     OnPropertyChanged(nameof(IsEditMode));
+                    OnPropertyChanged(nameof(CanSetInitialDebt));
                 }
             }
         }
 
+        public bool IsAdmin => _supplierService.IsAdmin;
         public bool IsCreateMode => string.IsNullOrEmpty(EditId);
         public bool IsEditMode => !IsCreateMode;
+        public bool CanSetInitialDebt => IsAdmin && IsCreateMode;
 
         [ObservableProperty]
         private bool _isOpen;
@@ -250,16 +253,26 @@ namespace StoreFlow.Desktop.ViewModels
                         return;
                     }
 
-                    var newSupplier = await _supplierService.QuickAddSupplierAsync(cleanName, cleanPhone, cleanAddress);
-                    newSupplier.ContactName = cleanContact;
-                    if (!string.IsNullOrWhiteSpace(cleanEmail)) newSupplier.Email = cleanEmail;
-                    newSupplier.RC = cleanRc;
-                    newSupplier.NIF = cleanNif;
-                    newSupplier.WilayaId = SelectedWilaya?.WilayaId;
-                    newSupplier.CommuneId = SelectedCommune?.CommuneId;
-                    newSupplier.TotalDebt = Math.Round(SoldeInitial, 2);
+                    var newSupplier = new Profile
+                    {
+                        Id = Guid.NewGuid().ToString(),
+                        Name = cleanName,
+                        ContactName = cleanContact,
+                        Phone = cleanPhone,
+                        Email = string.IsNullOrWhiteSpace(cleanEmail)
+                            ? $"supplier_{Guid.NewGuid():N}"[..21] + "@storeflow.int"
+                            : cleanEmail,
+                        RC = cleanRc,
+                        NIF = cleanNif,
+                        Address = string.IsNullOrWhiteSpace(cleanAddress) ? null : cleanAddress,
+                        WilayaId = SelectedWilaya?.WilayaId,
+                        CommuneId = SelectedCommune?.CommuneId,
+                        Role = "supplier",
+                        CreatedAt = DateTime.UtcNow,
+                        TotalDebt = IsAdmin ? Math.Round(SoldeInitial, 2) : 0m
+                    };
 
-                    await _supplierService.UpdateSupplierAsync(newSupplier);
+                    await _supplierService.AddSupplierAsync(newSupplier);
 
                     SuccessMessage = "Fournisseur ajouté avec succès !";
                     await Task.Delay(700);

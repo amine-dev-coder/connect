@@ -375,9 +375,9 @@ namespace StoreFlow.Desktop.ViewModels
         private async Task EditAvoirAsync(PreOrder? avoir)
         {
             if (avoir == null) return;
-            if (!avoir.IsDraftAvoir)
+            if (!avoir.IsDraftAvoir || !avoir.CanEdit)
             {
-                MessageBox.Show("Seuls les avoirs au statut Brouillon peuvent être modifiés.", "Action non autorisée", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("Action non autorisée : vous ne pouvez modifier que vos propres brouillons d'avoir.", "Action non autorisée", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -409,9 +409,9 @@ namespace StoreFlow.Desktop.ViewModels
         private async Task ValidateAvoirAsync(PreOrder? avoir)
         {
             if (avoir == null || string.IsNullOrEmpty(avoir.Id)) return;
-            if (!avoir.IsDraftAvoir)
+            if (!avoir.IsDraftAvoir || !avoir.CanEdit)
             {
-                MessageBox.Show("Cet avoir est déjà validé ou annulé.", "Information", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("Cet avoir est déjà validé/annulé ou vous n'avez pas l'autorisation de le valider.", "Information", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
@@ -504,9 +504,9 @@ namespace StoreFlow.Desktop.ViewModels
         private async Task DeleteAvoirAsync(PreOrder? avoir)
         {
             if (avoir == null || string.IsNullOrEmpty(avoir.Id)) return;
-            if (!avoir.IsDraftAvoir)
+            if (!avoir.IsDraftAvoir || !avoir.CanDelete)
             {
-                MessageBox.Show("Seuls les brouillons non validés peuvent être supprimés.", "Suppression refusée", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("Suppression refusée : vous ne pouvez supprimer que vos propres brouillons non validés.", "Suppression refusée", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 

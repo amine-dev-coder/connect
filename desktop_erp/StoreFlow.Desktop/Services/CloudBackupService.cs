@@ -87,6 +87,7 @@ namespace StoreFlow.Desktop.Services
         public async Task<List<BackupJobRecord>> GetRecentJobsAsync(int limit = 25)
         {
             var resp = await _supabaseService.Client.From<BackupJobRecord>()
+                .Select("id, action, status, backup_filename, pre_restore_filename, requested_by, requested_by_name, github_run_id, error_message, created_at, started_at, completed_at")
                 .Order(j => j.CreatedAt, Postgrest.Constants.Ordering.Descending)
                 .Range(0, Math.Max(limit - 1, 0))
                 .Get();

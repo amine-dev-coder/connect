@@ -116,9 +116,12 @@ namespace StoreFlow.Desktop.Services
             string paymentMethod,
             string? notes,
             Guid? registerId,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? clientRequestId = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            var reqId = string.IsNullOrWhiteSpace(clientRequestId) ? Guid.NewGuid().ToString("N") : clientRequestId.Trim();
 
             var payloadItems = items.Select(i => new Dictionary<string, object>
             {
@@ -137,7 +140,8 @@ namespace StoreFlow.Desktop.Services
                 { "p_payment_method", string.IsNullOrWhiteSpace(paymentMethod) ? "Espèces" : paymentMethod },
                 { "p_notes", string.IsNullOrWhiteSpace(notes) ? null : notes.Trim() },
                 { "p_register_id", registerId },
-                { "p_source", "desktop_sale" }
+                { "p_source", "desktop_sale" },
+                { "p_client_request_id", reqId }
             };
 
             var response = await _supabaseService.Client.Rpc("process_sale_transaction", parameters);
@@ -147,15 +151,20 @@ namespace StoreFlow.Desktop.Services
                 throw new Exception("Réponse vide du serveur lors de l'enregistrement de la vente.");
 
             var obj = JObject.Parse(response.Content);
+            var paidTotal = obj.Value<decimal?>("amount_paid") ?? 0m;
             return new PosSaleResult
             {
                 Success = obj.Value<bool?>("success") ?? false,
+                IdempotentReplay = obj.Value<bool?>("idempotent_replay") ?? false,
                 TransactionId = Guid.TryParse(obj.Value<string?>("transaction_id"), out var tid) ? tid : Guid.Empty,
                 DocRef = obj.Value<string?>("doc_ref") ?? string.Empty,
                 Subtotal = obj.Value<decimal?>("subtotal") ?? 0m,
                 Discount = obj.Value<decimal?>("discount") ?? 0m,
                 TotalAmount = obj.Value<decimal?>("total_amount") ?? 0m,
-                AmountPaid = obj.Value<decimal?>("amount_paid") ?? 0m,
+                AmountPaid = paidTotal,
+                InvoiceAmountPaid = obj.Value<decimal?>("invoice_amount_paid") ?? paidTotal,
+                ExcessFifoPaid = obj.Value<decimal?>("excess_fifo_paid") ?? 0m,
+                ExcessPaymentId = Guid.TryParse(obj.Value<string?>("excess_payment_id"), out var exId) ? exId : null,
                 DebtBefore = obj.Value<decimal?>("debt_before") ?? 0m,
                 DebtAfter = obj.Value<decimal?>("debt_after") ?? 0m,
                 TotalFifoCogs = obj.Value<decimal?>("total_fifo_cogs") ?? 0m,

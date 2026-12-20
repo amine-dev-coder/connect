@@ -46,8 +46,16 @@
                 </StackPanel>
             </Grid>
             <TextBox x:Name="AmountTextBox" TextChanged="AmountTextBox_TextChanged" FontSize="15" FontWeight="SemiBold"
-                     Height="38" Padding="10,0" VerticalContentAlignment="Center" Margin="0,0,0,6"
+                     Height="38" Padding="10,0" VerticalContentAlignment="Center" Margin="0,0,0,8"
                      BorderBrush="#CBD5E1" BorderThickness="1"/>
+
+            <!-- Optional Discount / Remise (FIFO allocations only) -->
+            <StackPanel x:Name="DiscountPanel" Margin="0,0,0,8">
+                <TextBlock Text="Remise / Escompte accordé (DA) — optionnel :" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                <TextBox x:Name="DiscountTextBox" Text="0" TextChanged="DiscountTextBox_TextChanged" FontSize="14" FontWeight="SemiBold"
+                         Height="34" Padding="10,0" VerticalContentAlignment="Center"
+                         BorderBrush="#CBD5E1" BorderThickness="1"/>
+            </StackPanel>
 
             <!-- Live Preview & Advance/Overpayment Warning -->
             <Grid Margin="0,0,0,10">

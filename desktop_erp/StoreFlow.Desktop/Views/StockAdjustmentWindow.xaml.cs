@@ -15,6 +15,8 @@ namespace StoreFlow.Desktop.Views
         private readonly InventoryValueBreakdown _product;
         private readonly IInventoryService _inventoryService;
         private readonly int _currentStock;
+        private decimal _positiveFifoStock;
+        private bool _positiveFifoLoaded;
 
         public StockAdjustmentWindow(InventoryValueBreakdown product, IInventoryService inventoryService)
         {
@@ -22,6 +24,7 @@ namespace StoreFlow.Desktop.Views
             _product = product;
             _inventoryService = inventoryService;
             _currentStock = (int)Math.Round(product.Quantity);
+            _positiveFifoStock = Math.Max(0m, product.Quantity);
 
             TxtProductName.Text = $"{product.ProductName}" +
                 (string.IsNullOrWhiteSpace(product.Reference) ? "" : $"  •  Réf: {product.Reference}");
@@ -31,6 +34,13 @@ namespace StoreFlow.Desktop.Views
             TxtCurrentStock.Foreground = _currentStock <= 0
                 ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#DC2626"))
                 : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#059669"));
+
+            Loaded += async (_, _) =>
+            {
+                _positiveFifoStock = await _inventoryService.GetPositiveFifoStockAsync(_product.ProductId, Math.Max(0m, _product.Quantity));
+                _positiveFifoLoaded = true;
+                UpdatePreview();
+            };
 
             UpdatePreview();
         }
@@ -154,10 +164,19 @@ namespace StoreFlow.Desktop.Views
                     if (zeroConfirm != MessageBoxResult.Yes) return;
                 }
             }
-            else if (qty > _currentStock)
+            else
             {
-                ShowError($"Impossible de déduire {qty} u (stock disponible : {_currentStock} u).");
-                return;
+                if (!_positiveFifoLoaded)
+                {
+                    _positiveFifoStock = await _inventoryService.GetPositiveFifoStockAsync(_product.ProductId, Math.Max(0m, _product.Quantity));
+                    _positiveFifoLoaded = true;
+                }
+
+                if (qty > _positiveFifoStock)
+                {
+                    ShowError($"Impossible de déduire {qty} u (stock FIFO positif disponible : {_positiveFifoStock:N0} u).");
+                    return;
+                }
             }
 
             if (string.IsNullOrWhiteSpace(TxtReason.Text))

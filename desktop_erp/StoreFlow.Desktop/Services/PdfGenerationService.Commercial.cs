@@ -97,6 +97,7 @@ namespace StoreFlow.Desktop.Services
                 imputationLabel: imputationLabel,
                 operatorName: avoir.CreatedByName,
                 notes: avoir.Notes,
+                headerDiscount: avoir.Discount,
                 totalAmount: avoir.TotalAmount,
                 isCancelled: string.Equals(avoir.Status, "Annulé", StringComparison.OrdinalIgnoreCase),
                 cancelledAt: null,
@@ -155,6 +156,7 @@ namespace StoreFlow.Desktop.Services
                 imputationLabel: imputationLabel,
                 operatorName: tx.DisplayDriverOrCreator == "—" ? null : tx.DisplayDriverOrCreator,
                 notes: tx.Notes,
+                headerDiscount: tx.Discount,
                 totalAmount: tx.TotalAmount,
                 isCancelled: tx.IsCancelled,
                 cancelledAt: tx.CancelledAt,
@@ -173,6 +175,7 @@ namespace StoreFlow.Desktop.Services
             string imputationLabel,
             string? operatorName,
             string? notes,
+            decimal headerDiscount,
             decimal totalAmount,
             bool isCancelled,
             DateTime? cancelledAt,
@@ -236,7 +239,7 @@ namespace StoreFlow.Desktop.Services
                                 box.Item().Text(settlementText).FontSize(9.5f).SemiBold().FontColor(accentHex);
                                 box.Item().Text($"Imputation : {imputationLabel}").FontSize(9).FontColor("#334155");
                                 if (!string.IsNullOrWhiteSpace(operatorName))
-                                    box.Item().Text($"Opérateur : {operatorName}").FontSize(9).FontColor("#475569");
+                                    WritePrefixedLocalizedText(box.Item(), "Opérateur : ", operatorName, s => s.FontSize(9).FontColor("#475569"));
                             });
                         });
 
@@ -297,8 +300,21 @@ namespace StoreFlow.Desktop.Services
                         }
 
                         var totalUnits = items.Sum(i => i.Quantity);
-                        var grossLines = Math.Round(items.Sum(i => i.Quantity * i.UnitPrice), 2);
-                        var lineDiscounts = Math.Max(0m, Math.Round(grossLines - items.Sum(i => i.TotalPrice), 2));
+                        var grossLines = items.Count > 0
+                            ? Math.Round(items.Sum(i => i.Quantity * i.UnitPrice), 2)
+                            : Math.Round(totalAmount + headerDiscount, 2);
+                        var netLinesTotal = items.Count > 0
+                            ? Math.Round(items.Sum(i => i.TotalPrice), 2)
+                            : grossLines;
+                        var lineDiscounts = items.Count > 0
+                            ? Math.Max(0m, Math.Round(grossLines - netLinesTotal, 2))
+                            : 0m;
+                        var globalDiscount = headerDiscount > 0m
+                            ? Math.Round(headerDiscount, 2)
+                            : (items.Count > 0 ? Math.Max(0m, Math.Round(netLinesTotal - totalAmount, 2)) : 0m);
+                        var headerVariance = items.Count > 0
+                            ? Math.Round(totalAmount - (netLinesTotal - globalDiscount), 2)
+                            : 0m;
 
                         col.Item().AlignRight().Width(275).Background("#F8FAFC").Border(0.8f).BorderColor("#CBD5E1").Padding(10).Column(c =>
                         {
@@ -308,17 +324,36 @@ namespace StoreFlow.Desktop.Services
                                 row.RelativeItem().Text("Quantité retournée :").FontSize(9).SemiBold().FontColor("#475569");
                                 row.RelativeItem().AlignRight().Text($"{totalUnits:N0} unité(s)").FontSize(9).SemiBold();
                             });
-                            if (lineDiscounts > 0)
+                            if (lineDiscounts > 0 || globalDiscount > 0)
                             {
                                 c.Item().Row(row =>
                                 {
                                     row.RelativeItem().Text("Total Brut avant remise :").FontSize(9).FontColor("#64748B");
                                     row.RelativeItem().AlignRight().Text(FormatMoney(grossLines)).FontSize(9);
                                 });
+                            }
+                            if (lineDiscounts > 0)
+                            {
                                 c.Item().Row(row =>
                                 {
-                                    row.RelativeItem().Text("Remises déduites :").FontSize(9).FontColor("#DC2626");
+                                    row.RelativeItem().Text("Remises lignes déduites :").FontSize(9).FontColor("#DC2626");
                                     row.RelativeItem().AlignRight().Text($"-{FormatMoney(lineDiscounts)}").FontSize(9).FontColor("#DC2626");
+                                });
+                            }
+                            if (globalDiscount > 0)
+                            {
+                                c.Item().Row(row =>
+                                {
+                                    row.RelativeItem().Text("Remise Globale / Prorata :").FontSize(9).FontColor("#DC2626");
+                                    row.RelativeItem().AlignRight().Text($"-{FormatMoney(globalDiscount)}").FontSize(9).FontColor("#DC2626");
+                                });
+                            }
+                            if (Math.Abs(headerVariance) >= 0.01m)
+                            {
+                                c.Item().Row(row =>
+                                {
+                                    row.RelativeItem().Text("Écart / Ajustement net :").FontSize(9).FontColor("#475569");
+                                    row.RelativeItem().AlignRight().Text($"{(headerVariance >= 0 ? "+" : "")}{FormatMoney(headerVariance)}").FontSize(9);
                                 });
                             }
                             c.Item().PaddingTop(4).BorderTop(1).BorderColor("#CBD5E1").PaddingTop(5).Row(row =>
@@ -334,7 +369,7 @@ namespace StoreFlow.Desktop.Services
             });
 
             var cleanRef = refNo.Replace("#", "");
-            return SaveAndOpenPdf(document, $"Avoir_{cleanRef}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"Avoir_{cleanRef}.pdf");
         }
 
         private async Task<string> GenerateInvoicePdfInternalAsync(TransactionWithParty tx, List<TransactionItem> items)
@@ -527,7 +562,7 @@ namespace StoreFlow.Desktop.Services
 
             var filePrefix = isPurchase ? "Facture_Achat" : "Facture";
             var cleanRef = refNo.Replace("#", "");
-            return SaveAndOpenPdf(document, $"{filePrefix}_{cleanRef}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"{filePrefix}_{cleanRef}.pdf");
         }
 
         private async Task<string> GeneratePaymentReceiptPdfInternalAsync(TransactionWithParty tx)
@@ -653,7 +688,7 @@ namespace StoreFlow.Desktop.Services
 
             var cleanRef = refNo.Replace("#", "");
             var prefix = isSupplier ? "Recu_Fournisseur" : "Recu_Client";
-            return SaveAndOpenPdf(document, $"{prefix}_{cleanRef}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"{prefix}_{cleanRef}.pdf");
         }
 
         private async Task<string> GeneratePreOrderPdfInternalAsync(PreOrder doc, List<PreOrderItem> items, Profile? party)
@@ -788,7 +823,7 @@ namespace StoreFlow.Desktop.Services
             });
 
             var filePrefix = isBc ? "Bon_Commande" : "Proforma";
-            return SaveAndOpenPdf(document, $"{filePrefix}_{shortHex}.pdf");
+            return await SaveAndOpenPdfAsync(document, $"{filePrefix}_{shortHex}.pdf");
         }
 
         private static void ComposeCancelledBanner(IContainer container, DateTime? cancelledAt, string? reason)

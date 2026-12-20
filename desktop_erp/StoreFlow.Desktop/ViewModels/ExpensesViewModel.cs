@@ -1039,11 +1039,15 @@ namespace StoreFlow.Desktop.ViewModels
                 try
                 {
                     await Task.Delay(4500, cts.Token);
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    var dispatcher = Application.Current?.Dispatcher;
+                    if (dispatcher != null)
                     {
-                        if (!cts.IsCancellationRequested)
-                            InfoMessage = null;
-                    });
+                        await dispatcher.InvokeAsync(() =>
+                        {
+                            if (!cts.IsCancellationRequested)
+                                InfoMessage = null;
+                        });
+                    }
                 }
                 catch (OperationCanceledException) { }
             });

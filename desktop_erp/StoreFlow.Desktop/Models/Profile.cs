@@ -22,6 +22,9 @@ namespace StoreFlow.Desktop.Models
         [Column("role")]
         public string? Role { get; set; }
 
+        [Column("is_active")]
+        public bool? IsActive { get; set; }
+
         [Column("address")]
         public string? Address { get; set; }
 

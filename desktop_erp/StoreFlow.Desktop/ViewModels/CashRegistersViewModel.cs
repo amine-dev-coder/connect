@@ -20,11 +20,13 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ICashRegisterService _cashRegisterService;
         private readonly ITransactionService _transactionService;
         private readonly IPdfGenerationService _pdfGenerationService;
+        private readonly SupabaseService _supabaseService;
 
         // Toutes les caisses récupérées depuis la base
         private List<CashRegister> _allRegisters = new();
         private List<CashTransaction> _allSelectedRegisterTransactions = new();
         private DateTime? _selectedRegisterClosedAt;
+        private bool _isInitialized;
 
         [ObservableProperty]
         private ObservableCollection<CashRegister> _employeeRegisters = new();
@@ -67,8 +69,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
 
-        [ObservableProperty]
-        private bool _isAdmin = true; // Pour les tests, on assume le rôle Admin
+        public bool IsAdmin => _supabaseService.IsAdmin;
 
         [ObservableProperty]
         private CashRegister? _selectedEmployeeRegister;
@@ -216,38 +217,42 @@ namespace StoreFlow.Desktop.ViewModels
         public CashRegistersViewModel(
             ICashRegisterService cashRegisterService,
             ITransactionService transactionService,
-            IPdfGenerationService pdfGenerationService)
+            IPdfGenerationService pdfGenerationService,
+            SupabaseService supabaseService)
         {
             _cashRegisterService = cashRegisterService;
             _transactionService = transactionService;
             _pdfGenerationService = pdfGenerationService;
+            _supabaseService = supabaseService;
         }
 
         public async Task InitializeAsync()
         {
+            if (_isInitialized) return;
+            _isInitialized = true;
             await LoadDashboardDataAsync();
         }
 
         [RelayCommand]
         public async Task LoadDashboardDataAsync()
         {
+            if (IsLoading) return;
             IsLoading = true;
             ErrorMessage = string.Empty;
             
             try
             {
-                MyOpenRegister = await _cashRegisterService.GetMyOpenRegisterAsync();
-                
-                _allRegisters = (await _cashRegisterService.GetAllRegistersAsync()).ToList();
-                MyOpenRegister ??= _allRegisters.FirstOrDefault(r => r.IsAdminRegister && !r.IsClosed);
+                var workspace = await _cashRegisterService.GetCashArchiveWorkspaceAsync(limit: 200);
+                _allRegisters = workspace.Registers;
+                MyOpenRegister = _allRegisters.FirstOrDefault(r => r.IsAdminRegister && !r.IsClosed);
 
                 ApplyFilter();
                 NotifyLiquiditySummaryChanged();
 
-                if (MyOpenRegister != null)
+                if (MyOpenRegister != null && !string.IsNullOrEmpty(MyOpenRegister.Id))
                 {
-                    var trans = await _cashRegisterService.GetRegisterTransactionsAsync(MyOpenRegister.Id!);
-                    RecentTransactions = new ObservableCollection<CashTransaction>(trans.Take(50));
+                    var details = await _cashRegisterService.GetCashRegisterDetailsAsync(MyOpenRegister.Id, txLimit: 50);
+                    RecentTransactions = new ObservableCollection<CashTransaction>(details.Transactions);
                 }
                 else
                 {
@@ -510,12 +515,9 @@ namespace StoreFlow.Desktop.ViewModels
             
             try
             {
-                var transTask = _cashRegisterService.GetRegisterTransactionsAsync(register.Id!);
-                var logsTask = _cashRegisterService.GetRegisterAuditLogsAsync(register.Id!);
-                await Task.WhenAll(transTask, logsTask);
-
-                var rawTransactions = (await transTask).ToList();
-                var auditLogs = await logsTask;
+                var details = await _cashRegisterService.GetCashRegisterDetailsAsync(register.Id!, txLimit: 500);
+                var rawTransactions = details.Transactions;
+                var auditLogs = details.AuditLogs;
 
                 // Compute chronological running balance on full ledger before filtering
                 var chronological = rawTransactions

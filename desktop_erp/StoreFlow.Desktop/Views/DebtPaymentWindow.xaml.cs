@@ -18,6 +18,7 @@ namespace StoreFlow.Desktop.Views
         private bool _isReady;
 
         public decimal PaymentAmount { get; private set; }
+        public decimal PaymentDiscount { get; private set; }
         public string PaymentMethod { get; private set; } = "Espèces";
         public string Notes { get; private set; } = string.Empty;
         public Guid? SelectedRegisterId { get; private set; }
@@ -75,9 +76,14 @@ namespace StoreFlow.Desktop.Views
 
             if (isExclusive)
             {
+                DiscountPanel.Visibility = Visibility.Collapsed;
                 PrintReceiptCheckBox.Visibility = Visibility.Visible;
                 PrintReceiptCheckBox.IsChecked = true;
                 NotesTextBox.Text = $"Paiement exclusif {targetInvoice!.DocRef}";
+            }
+            else
+            {
+                DiscountPanel.Visibility = Visibility.Visible;
             }
 
             _isReady = true;
@@ -102,6 +108,13 @@ namespace StoreFlow.Desktop.Views
         private void AmountTextBox_TextChanged(object sender, TextChangedEventArgs e)
         {
             if (!_isReady) return;
+            UpdateRegisterVisibility();
+            UpdatePreview();
+        }
+
+        private void DiscountTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!_isReady) return;
             UpdatePreview();
         }
 
@@ -113,7 +126,8 @@ namespace StoreFlow.Desktop.Views
 
         private void UpdateRegisterVisibility()
         {
-            bool isCash = IsCashSelected();
+            decimal amount = TryParseAmount(AmountTextBox.Text, out var parsed) ? parsed : 0m;
+            bool isCash = IsCashSelected() && amount > 0m;
             RegisterPanel.Visibility = isCash ? Visibility.Visible : Visibility.Collapsed;
 
             if (isCash && _registers.Count == 0)
@@ -135,30 +149,42 @@ namespace StoreFlow.Desktop.Views
                    tag.Equals("cash", StringComparison.OrdinalIgnoreCase);
         }
 
+        private decimal ParsedDiscount()
+        {
+            if (_targetInvoice != null) return 0m;
+            var raw = DiscountTextBox?.Text;
+            if (string.IsNullOrWhiteSpace(raw)) return 0m;
+            return TryParseAmount(raw, out var d) ? d : -1m;
+        }
+
         private void UpdatePreview()
         {
-            if (!TryParseAmount(AmountTextBox.Text, out var parsed) || parsed < 0)
+            decimal amount = string.IsNullOrWhiteSpace(AmountTextBox.Text) ? 0m : (TryParseAmount(AmountTextBox.Text, out var a) ? a : -1m);
+            decimal discount = ParsedDiscount();
+
+            if (amount < 0m || discount < 0m)
             {
                 EstimatedBalanceText.Text = $"{_currentDebt:N2} DA";
                 OverpaymentWarningBorder.Visibility = Visibility.Collapsed;
                 return;
             }
 
-            decimal newDebt = Math.Round(_currentDebt - parsed, 2);
+            decimal totalSettled = Math.Round(amount + discount, 2);
+            decimal newDebt = Math.Round(_currentDebt - totalSettled, 2);
             EstimatedBalanceText.Text = $"{newDebt:N2} DA";
             EstimatedBalanceText.Foreground = newDebt < 0
                 ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#047857"))
                 : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0F172A"));
 
-            if (_targetInvoice == null && parsed > Math.Max(0m, _currentDebt) && parsed > 0m)
+            if (_targetInvoice == null && totalSettled > Math.Max(0m, _currentDebt) && totalSettled > 0m)
             {
-                decimal surplus = Math.Round(parsed - Math.Max(0m, _currentDebt), 2);
+                decimal surplus = Math.Round(totalSettled - Math.Max(0m, _currentDebt), 2);
                 OverpaymentWarningText.Text = _isClientContext
-                    ? $"Attention : ce montant dépasse la créance de {surplus:N2} DA. Le solde client deviendra négatif (avance client : {Math.Abs(newDebt):N2} DA)."
-                    : $"Attention : ce montant dépasse la dette de {surplus:N2} DA. Le solde fournisseur deviendra négatif (avance fournisseur : {Math.Abs(newDebt):N2} DA).";
+                    ? $"Attention : ce règlement dépasse la créance de {surplus:N2} DA. Le solde client deviendra négatif (avance client : {Math.Abs(newDebt):N2} DA)."
+                    : $"Attention : ce règlement dépasse la dette de {surplus:N2} DA. Le solde fournisseur deviendra négatif (avance fournisseur : {Math.Abs(newDebt):N2} DA).";
                 OverpaymentWarningBorder.Visibility = Visibility.Visible;
             }
-            else if (_targetInvoice != null && parsed > _targetInvoice.RemainingAmount)
+            else if (_targetInvoice != null && amount > _targetInvoice.RemainingAmount)
             {
                 OverpaymentWarningText.Text = $"Le paiement exclusif ne peut pas dépasser le reste à payer de cette facture ({_targetInvoice.RemainingAmount:N2} DA).";
                 OverpaymentWarningBorder.Visibility = Visibility.Visible;
@@ -179,13 +205,34 @@ namespace StoreFlow.Desktop.Views
 
         private void ConfirmButton_Click(object sender, RoutedEventArgs e)
         {
-            if (!TryParseAmount(AmountTextBox.Text, out decimal amount) || amount <= 0m)
+            decimal amount = 0m;
+            if (!string.IsNullOrWhiteSpace(AmountTextBox.Text) && !TryParseAmount(AmountTextBox.Text, out amount))
             {
-                MessageBox.Show("Veuillez entrer un montant valide supérieur à 0.", "Montant invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show("Veuillez entrer un montant numérique valide.", "Montant invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            decimal discount = ParsedDiscount();
+            if (amount < 0m || discount < 0m)
+            {
+                MessageBox.Show("Le montant et la remise ne peuvent pas être négatifs.", "Montant invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
             amount = Math.Round(amount, 2);
+            discount = Math.Round(discount, 2);
+
+            if (amount <= 0m && discount <= 0m)
+            {
+                MessageBox.Show("Veuillez entrer un montant ou une remise supérieure à 0.", "Montant invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (_targetInvoice != null && amount <= 0m)
+            {
+                MessageBox.Show("Veuillez entrer un montant valide supérieur à 0.", "Montant invalide", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
 
             if (_targetInvoice != null && amount > _targetInvoice.RemainingAmount)
             {
@@ -195,12 +242,14 @@ namespace StoreFlow.Desktop.Views
                 return;
             }
 
+            decimal totalSettled = Math.Round(amount + discount, 2);
+
             // Overpayment / advance credit rule: warn clearly and ask confirmation (never silently allow or hard-block)
-            if (_targetInvoice == null && amount > Math.Max(0m, _currentDebt))
+            if (_targetInvoice == null && totalSettled > Math.Max(0m, _currentDebt))
             {
-                decimal newDebt = Math.Round(_currentDebt - amount, 2);
+                decimal newDebt = Math.Round(_currentDebt - totalSettled, 2);
                 var ask = MessageBox.Show(
-                    $"Le montant saisi ({amount:N2} DA) est supérieur à la dette actuelle ({Math.Max(0m, _currentDebt):N2} DA).\n\n" +
+                    $"Le règlement total ({totalSettled:N2} DA) est supérieur à la dette actuelle ({Math.Max(0m, _currentDebt):N2} DA).\n\n" +
                     $"Confirmer la création d'une avance / crédit de {Math.Abs(newDebt):N2} DA sur le compte ?",
                     "Confirmation d'avance / crédit",
                     MessageBoxButton.YesNo,
@@ -210,7 +259,7 @@ namespace StoreFlow.Desktop.Views
             }
 
             Guid? registerId = null;
-            if (IsCashSelected())
+            if (amount > 0m && IsCashSelected())
             {
                 if (RegisterComboBox.SelectedItem is not RegisterDisplayItem selectedReg)
                 {
@@ -231,7 +280,8 @@ namespace StoreFlow.Desktop.Views
 
             var selectedMethod = PaymentMethodComboBox.SelectedItem as ComboBoxItem;
             PaymentAmount = amount;
-            PaymentMethod = selectedMethod?.Tag?.ToString() ?? "Espèces";
+            PaymentDiscount = discount;
+            PaymentMethod = amount == 0m ? "Remise" : (selectedMethod?.Tag?.ToString() ?? "Espèces");
             Notes = NotesTextBox.Text?.Trim() ?? string.Empty;
             SelectedRegisterId = registerId;
             PrintReceipt = PrintReceiptCheckBox.IsChecked == true;

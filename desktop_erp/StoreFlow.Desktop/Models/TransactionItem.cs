@@ -7,6 +7,9 @@ namespace StoreFlow.Desktop.Models
     [Table("transaction_items")]
     public class TransactionItem : BaseModel
     {
+        public const string SafeSelectColumns =
+            "id, transaction_id, product_id, product_name, quantity, returned_quantity, unit_price, discount_percent, total_price, original_transaction_id, product_brand, product_reference";
+
         [PrimaryKey("id", false)]
         public string? Id { get; set; }
 

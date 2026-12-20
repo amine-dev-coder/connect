@@ -50,3 +50,13 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# .NET / Visual Studio / Desktop ERP build artifacts & temp backups
+desktop_erp/**/bin/
+desktop_erp/**/obj/
+desktop_erp/**/*.user
+desktop_erp/**/*.suo
+desktop_erp/**/publish/
+desktop_erp/**/Release/
+*.bak
+*_corrupted.cs

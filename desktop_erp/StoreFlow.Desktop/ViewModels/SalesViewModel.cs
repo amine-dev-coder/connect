@@ -664,6 +664,8 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private Task SaveAndPrintThermal80mmAsync() => SaveSaleInternalAsync(printPdfAfter: false, printThermalAfter: true);
 
+        private string? _pendingSaleRequestId;
+
         private async Task SaveSaleInternalAsync(bool printPdfAfter, bool printThermalAfter = false)
         {
             if (IsLoading) return;
@@ -747,6 +749,7 @@ namespace StoreFlow.Desktop.ViewModels
 
                 Guid? regId = (IsCashRegisterRequired && AmountPaid > 0) ? SelectedRegister?.Id : null;
                 string custName = SelectedCustomer.Name ?? "Client";
+                _pendingSaleRequestId ??= Guid.NewGuid().ToString("N");
 
                 var saleRes = await _salesService.ProcessSaleAsync(
                     customerId,
@@ -755,15 +758,21 @@ namespace StoreFlow.Desktop.ViewModels
                     AmountPaid,
                     PaymentMethod,
                     SaleNotes,
-                    regId);
+                    regId,
+                    clientRequestId: _pendingSaleRequestId);
 
+                _pendingSaleRequestId = null;
                 LastSavedSale = saleRes;
                 LastSavedCustomerName = custName;
                 OnPropertyChanged(nameof(HasLastSavedSale));
 
+                string fifoNote = saleRes.ExcessFifoPaid > 0m
+                    ? $" (Facture : {saleRes.InvoiceAmountPaid:N2} DA + Excédent FIFO : {saleRes.ExcessFifoPaid:N2} DA)"
+                    : string.Empty;
+
                 SuccessMessage = IsAdmin
-                    ? $"Vente {saleRes.DocRef} enregistrée pour « {custName} » — Net : {saleRes.TotalAmount:N2} DA | Payé : {saleRes.AmountPaid:N2} DA | Marge : {saleRes.EstimatedMargin:N2} DA."
-                    : $"Vente {saleRes.DocRef} enregistrée pour « {custName} » — Net : {saleRes.TotalAmount:N2} DA | Payé : {saleRes.AmountPaid:N2} DA.";
+                    ? $"Vente {saleRes.DocRef} enregistrée pour « {custName} » — Net : {saleRes.TotalAmount:N2} DA | Payé : {saleRes.AmountPaid:N2} DA{fifoNote} | Marge : {saleRes.EstimatedMargin:N2} DA."
+                    : $"Vente {saleRes.DocRef} enregistrée pour « {custName} » — Net : {saleRes.TotalAmount:N2} DA | Payé : {saleRes.AmountPaid:N2} DA{fifoNote}.";
 
                 _catalogCache.ApplySalePatch(
                     customerId,
@@ -906,6 +915,7 @@ namespace StoreFlow.Desktop.ViewModels
             AmountPaidText = "0";
             SaleNotes = string.Empty;
             PaymentMethod = "Espèces";
+            _pendingSaleRequestId = null;
 
             if (clearLastSaved)
             {

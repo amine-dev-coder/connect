@@ -70,7 +70,6 @@ namespace StoreFlow.Desktop.Services
 
     public interface ITransactionService
     {
-        Task<List<TransactionWithParty>> GetTransactionsAsync();
         Task<SalesHistoryWorkspaceResult> GetSalesHistoryWorkspaceAsync(
             string category = "sale",
             DateTime? startDate = null,
@@ -95,13 +94,12 @@ namespace StoreFlow.Desktop.Services
             int page = 1,
             int pageSize = 25,
             CancellationToken cancellationToken = default);
-        Task<(List<TransactionWithParty> Items, int TotalCount)> GetTransactionsPaginatedAsync(int page, int pageSize, string category = null, string searchQuery = null, DateTime? startDate = null, DateTime? endDate = null, string paymentMethod = null, string source = null);
         Task<TransactionWithParty?> GetTransactionByIdAsync(string id);
         Task<(bool Success, string Message)> ExecuteRetourEnBrouillonAsync(string preOrderId, string userId, string reason);
-        Task<(bool Success, string Message)> ExecuteExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null);
-        Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null);
-        Task<(bool Success, string Message)> ExecuteSupplierExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null);
-        Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteSupplierExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null);
+        Task<(bool Success, string Message)> ExecuteExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null, string? clientRequestId = null);
+        Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null, string? clientRequestId = null);
+        Task<(bool Success, string Message)> ExecuteSupplierExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null, string? clientRequestId = null);
+        Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteSupplierExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null, string? clientRequestId = null);
         Task<(bool Success, string Message)> RegisterSupplierPaymentAsync(string supplierId, decimal amount, string paymentMethod, string notes, string userId);
         Task<(bool Success, string Message)> RegisterCustomerPaymentAsync(string customerId, decimal amount, string paymentMethod, string notes, string userId);
         Task<(bool Success, string Message)> CancelTransactionUnifiedAsync(string transactionId, string userId, string reason, string category, string? source = null);

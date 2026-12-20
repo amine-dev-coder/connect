@@ -181,6 +181,12 @@ namespace StoreFlow.Desktop.Services
                 return (false, "Accès refusé. L'application Desktop est réservée aux administrateurs et vendeurs.");
             }
 
+            if (profile.IsActive == false)
+            {
+                await LogoutAsync();
+                return (false, "Ce compte a été désactivé par l'administrateur.");
+            }
+
             return (true, null);
         }
 
@@ -215,7 +221,7 @@ namespace StoreFlow.Desktop.Services
             try
             {
                 var response = await _client.From<Models.Profile>()
-                    .Select("id, name, email, role")
+                    .Select("id, name, email, role, is_active")
                     .Where(p => p.Id == userId)
                     .Single();
 
@@ -267,7 +273,7 @@ namespace StoreFlow.Desktop.Services
                 }
 
                 var response = await _client.From<Models.Profile>()
-                    .Select("id, name, email, role")
+                    .Select("id, name, email, role, is_active")
                     .Where(p => p.Id == userId)
                     .Single();
 

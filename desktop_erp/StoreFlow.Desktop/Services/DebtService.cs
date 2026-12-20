@@ -54,13 +54,21 @@ namespace StoreFlow.Desktop.Services
             {
                 result.Summary = new DebtWorkspaceSummaryDto
                 {
-                    TotalReceivable = sumObj.Value<decimal?>("total_receivable") ?? 0m,
+                    TotalReceivable = sumObj.Value<decimal?>("total_debt")
+                        ?? sumObj.Value<decimal?>("total_receivable")
+                        ?? 0m,
                     DebtorCount = sumObj.Value<int?>("debtor_count") ?? 0,
                     OpenInvoicesCount = sumObj.Value<int?>("open_invoices_count") ?? 0,
-                    OpenInvoicesTotal = sumObj.Value<decimal?>("open_invoices_total") ?? 0m,
-                    Overdue30Amount = sumObj.Value<decimal?>("overdue_30_amount") ?? 0m,
+                    OpenInvoicesTotal = sumObj.Value<decimal?>("reconciled_open_invoices_total")
+                        ?? sumObj.Value<decimal?>("open_invoices_total")
+                        ?? 0m,
+                    Overdue30Amount = sumObj.Value<decimal?>("overdue_30_total")
+                        ?? sumObj.Value<decimal?>("overdue_30_amount")
+                        ?? 0m,
                     Overdue30Count = sumObj.Value<int?>("overdue_30_count") ?? 0,
-                    Overdue60Amount = sumObj.Value<decimal?>("overdue_60_amount") ?? 0m,
+                    Overdue60Amount = sumObj.Value<decimal?>("overdue_60_total")
+                        ?? sumObj.Value<decimal?>("overdue_60_amount")
+                        ?? 0m,
                     AdvanceCreditTotal = sumObj.Value<decimal?>("advance_credit_total") ?? 0m,
                     AdvanceCreditCount = sumObj.Value<int?>("advance_credit_count") ?? 0
                 };
@@ -146,69 +154,22 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<decimal> GetTotalCustomerDebtsAsync()
         {
-            try
+            var response = await _supabaseService.Client.Rpc("get_total_customer_debts", new Dictionary<string, object>());
+            if (response != null && decimal.TryParse(response.Content, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var debt))
             {
-                var response = await _supabaseService.Client.Rpc("get_total_customer_debts", new Dictionary<string, object>());
-                if (response != null && decimal.TryParse(response.Content, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var debt))
-                {
-                    return debt;
-                }
-                return 0m;
+                return debt;
             }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Error fetching customer debts: {ex.Message}");
-                return 0m;
-            }
+            throw new InvalidOperationException("Réponse invalide lors du chargement du total des créances clients.");
         }
 
         public async Task<decimal> GetTotalSupplierDebtsAsync()
         {
-            try
+            var response = await _supabaseService.Client.Rpc("get_total_supplier_debts", new Dictionary<string, object>());
+            if (response != null && decimal.TryParse(response.Content, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var debt))
             {
-                var response = await _supabaseService.Client.Rpc("get_total_supplier_debts", new Dictionary<string, object>());
-                if (response != null && decimal.TryParse(response.Content, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var debt))
-                {
-                    return debt;
-                }
-                return 0m;
+                return debt;
             }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Error fetching supplier debts: {ex.Message}");
-                return 0m;
-            }
-        }
-
-        public async Task<List<Profile>> GetDebtorsAsync(bool isCustomer)
-        {
-            var role = isCustomer ? "customer" : "supplier";
-            const int pageSize = 1000;
-            var allModels = new List<Profile>();
-            int offset = 0;
-
-            while (true)
-            {
-                var response = await _supabaseService.Client
-                    .From<Profile>()
-                    .Select("*")
-                    .Filter("role", Constants.Operator.Equals, role)
-                    .Filter("total_debt", Constants.Operator.GreaterThan, "0")
-                    .Order(x => x.Name, Constants.Ordering.Ascending)
-                    .Range(offset, offset + pageSize - 1)
-                    .Get();
-
-                if (response.Models == null || response.Models.Count == 0)
-                    break;
-
-                allModels.AddRange(response.Models);
-                if (response.Models.Count < pageSize)
-                    break;
-
-                offset += pageSize;
-            }
-
-            return allModels;
+            throw new InvalidOperationException("Réponse invalide lors du chargement du total des dettes fournisseurs.");
         }
 
         public async Task<(bool Success, string Message)> ProcessPaymentAllocationAsync(
@@ -218,9 +179,11 @@ namespace StoreFlow.Desktop.Services
             string paymentMethod,
             string notes,
             string driverId,
-            Guid? registerId = null)
+            Guid? registerId = null,
+            string? clientRequestId = null,
+            decimal discount = 0m)
         {
-            var res = await ProcessPaymentAllocationDetailedAsync(partyId, partyType, amount, paymentMethod, notes, driverId, registerId);
+            var res = await ProcessPaymentAllocationDetailedAsync(partyId, partyType, amount, paymentMethod, notes, driverId, registerId, clientRequestId, discount);
             return (res.Success, res.Message);
         }
 
@@ -231,10 +194,13 @@ namespace StoreFlow.Desktop.Services
             string paymentMethod,
             string notes,
             string driverId,
-            Guid? registerId = null)
+            Guid? registerId = null,
+            string? clientRequestId = null,
+            decimal discount = 0m)
         {
             try
             {
+                var reqId = string.IsNullOrWhiteSpace(clientRequestId) ? Guid.NewGuid().ToString("N") : clientRequestId.Trim();
                 var parameters = new Dictionary<string, object?>
                 {
                     { "p_party_id", partyId },
@@ -243,7 +209,9 @@ namespace StoreFlow.Desktop.Services
                     { "p_payment_method", paymentMethod },
                     { "p_notes", notes ?? string.Empty },
                     { "p_driver_id", driverId },
-                    { "p_register_id", registerId?.ToString() }
+                    { "p_register_id", registerId?.ToString() },
+                    { "p_client_request_id", reqId },
+                    { "p_discount", Math.Round(discount, 2) }
                 };
 
                 var response = await _supabaseService.Client.Rpc("process_payment_allocation", parameters!);
@@ -253,6 +221,7 @@ namespace StoreFlow.Desktop.Services
                     var json = JObject.Parse(response.Content);
                     if (json.Value<bool?>("success") == true)
                     {
+                        (App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache)?.InvalidateParties(partyType);
                         return new DebtPaymentAllocationResult
                         {
                             Success = true,

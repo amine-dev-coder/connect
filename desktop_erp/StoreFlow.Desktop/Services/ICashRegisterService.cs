@@ -5,8 +5,27 @@ using StoreFlow.Desktop.Models;
 
 namespace StoreFlow.Desktop.Services
 {
+    public sealed class CashArchiveWorkspaceResult
+    {
+        public decimal TotalLiquidity { get; set; }
+        public decimal AdminBalance { get; set; }
+        public decimal OpenDriversBalance { get; set; }
+        public int OpenDriversCount { get; set; }
+        public int DiscrepanciesCount { get; set; }
+        public int TotalCount { get; set; }
+        public List<CashRegister> Registers { get; set; } = new();
+    }
+
+    public sealed class CashRegisterDetailsResult
+    {
+        public List<CashTransaction> Transactions { get; set; } = new();
+        public List<CashRegisterAuditLog> AuditLogs { get; set; } = new();
+    }
+
     public interface ICashRegisterService
     {
+        Task<CashArchiveWorkspaceResult> GetCashArchiveWorkspaceAsync(int limit = 120);
+        Task<CashRegisterDetailsResult> GetCashRegisterDetailsAsync(string registerId, int txLimit = 200);
         Task<IEnumerable<CashRegister>> GetAllRegistersAsync();
         Task<List<ExpenseRegisterOptionDto>> GetOpenRegisterOptionsAsync();
         Task<CashRegister?> GetMyOpenRegisterAsync();

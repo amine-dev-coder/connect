@@ -71,11 +71,21 @@
 
                     <TextBlock Text="Dette initiale / Solde (DA)" FontWeight="SemiBold" Margin="0,0,0,5" Foreground="#6B7280"/>
                     <TextBox Text="{Binding SoldeInitial, UpdateSourceTrigger=PropertyChanged, StringFormat='{}{0:0.##}'}"
-                             IsEnabled="{Binding IsCreateMode}"
+                             IsEnabled="{Binding CanSetInitialDebt}"
                              Height="35" Padding="5,0" VerticalContentAlignment="Center" Margin="0,0,0,4" />
-                    <TextBlock Text="Solde verrouillé en modification (utilisez l'onglet Solde → Enregistrer un paiement)."
-                               Visibility="{Binding IsEditMode, Converter={StaticResource BoolToVis}}"
-                               FontSize="11" Foreground="#6B7280" TextWrapping="Wrap" Margin="0,0,0,12"/>
+                    <TextBlock Text="Solde initial réservé à la création par un administrateur (utilisez l'onglet Solde → Enregistrer un paiement)."
+                               FontSize="11" Foreground="#6B7280" TextWrapping="Wrap" Margin="0,0,0,12">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CanSetInitialDebt}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
 
                     <!-- Error Message -->
                     <Border Background="#FFEBEE" BorderBrush="#FFCDD2" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,15">

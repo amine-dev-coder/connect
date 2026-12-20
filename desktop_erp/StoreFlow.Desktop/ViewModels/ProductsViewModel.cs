@@ -26,8 +26,10 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly IAnalyticsService _analyticsService;
         private readonly SupabaseService _supabaseService;
         private CancellationTokenSource? _loadCts;
+        private CancellationTokenSource? _searchDebounceCts;
         private bool _suppressFilter;
-        private List<Product> _allProductsCache = new();
+        private readonly HashSet<Guid> _selectedProductIds = new();
+        private bool _lookupsLoaded;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
         public bool IsDriver => !_supabaseService.IsAdmin;
@@ -73,6 +75,8 @@ namespace StoreFlow.Desktop.ViewModels
         {
             _loadCts?.Cancel();
             _loadCts?.Dispose();
+            _searchDebounceCts?.Cancel();
+            _searchDebounceCts?.Dispose();
         }
 
         // ============================================================
@@ -103,6 +107,8 @@ namespace StoreFlow.Desktop.ViewModels
             foreach (var p in ProductsList)
             {
                 p.IsSelected = value;
+                if (value) _selectedProductIds.Add(p.Id);
+                else _selectedProductIds.Remove(p.Id);
             }
             UpdateHasSelectedProducts();
         }
@@ -110,9 +116,14 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void UpdateHasSelectedProducts()
         {
-            int totalChecked = _allProductsCache.Count(p => p.IsSelected);
-            SelectedCount = totalChecked;
-            HasSelectedProducts = totalChecked > 0;
+            foreach (var p in ProductsList)
+            {
+                if (p.IsSelected) _selectedProductIds.Add(p.Id);
+                else _selectedProductIds.Remove(p.Id);
+            }
+
+            SelectedCount = _selectedProductIds.Count;
+            HasSelectedProducts = SelectedCount > 0;
 
             _isUpdatingAllSelected = true;
             IsAllSelected = ProductsList.Count > 0 && ProductsList.All(p => p.IsSelected);
@@ -123,7 +134,8 @@ namespace StoreFlow.Desktop.ViewModels
         private void ClearSelection()
         {
             _isUpdatingAllSelected = true;
-            foreach (var p in _allProductsCache) p.IsSelected = false;
+            _selectedProductIds.Clear();
+            foreach (var p in ProductsList) p.IsSelected = false;
             IsAllSelected = false;
             _isUpdatingAllSelected = false;
             SelectedCount = 0;
@@ -194,12 +206,26 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty]
         private int _totalItems;
 
+        [ObservableProperty]
+        private int _currentPage = 1;
+
+        [ObservableProperty]
+        private int _pageSize = 50;
+
+        public int TotalPages => Math.Max(1, (int)Math.Ceiling(TotalItems / (double)Math.Max(PageSize, 1)));
+        public bool HasPagination => TotalPages > 1;
+        public bool CanGoPrevPage => !IsBusy && CurrentPage > 1;
+        public bool CanGoNextPage => !IsBusy && CurrentPage < TotalPages;
+        public string PageSummaryText => TotalItems == 0
+            ? "Page 0 / 0"
+            : $"Page {CurrentPage} / {TotalPages}";
+
         public string FilteredCountText =>
             TotalItems == 0
                 ? "0 produit affiché"
                 : (TotalItems == KpiTotalProducts || KpiTotalProducts == 0
-                    ? $"{TotalItems} produit(s)"
-                    : $"{TotalItems} produit(s) affiché(s) sur {KpiTotalProducts}");
+                    ? $"{ProductsList.Count} affiché(s) • {TotalItems} produit(s)"
+                    : $"{ProductsList.Count} affiché(s) • {TotalItems} sur {KpiTotalProducts}");
 
         public string KpiActiveSubtitle => $"{KpiTotalProducts} au total  •  {KpiInactiveCount} archivé(s)";
         public string KpiFifoSubtitle => $"{KpiTotalUnits:N0} unité(s) positive(s) en stock";
@@ -282,33 +308,71 @@ namespace StoreFlow.Desktop.ViewModels
 
         partial void OnSearchQueryChanged(string value)
         {
-            if (!_suppressFilter) ApplyFilters();
+            if (_suppressFilter) return;
+            _searchDebounceCts?.Cancel();
+            _searchDebounceCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _searchDebounceCts = cts;
+            _ = DebounceReloadAsync(cts.Token);
+        }
+
+        private async Task DebounceReloadAsync(CancellationToken token)
+        {
+            try
+            {
+                await Task.Delay(250, token);
+                if (!token.IsCancellationRequested)
+                {
+                    CurrentPage = 1;
+                    await LoadAsync();
+                }
+            }
+            catch (OperationCanceledException) { }
         }
 
         partial void OnSelectedStatusFilterChanged(string value)
         {
-            if (!_suppressFilter) ApplyFilters();
+            if (!_suppressFilter)
+            {
+                CurrentPage = 1;
+                _ = LoadAsync();
+            }
         }
 
         partial void OnSelectedCategoryChanged(Category? value)
         {
-            if (!_suppressFilter) ApplyFilters();
+            if (!_suppressFilter)
+            {
+                CurrentPage = 1;
+                _ = LoadAsync();
+            }
         }
 
         partial void OnSelectedBrandChanged(string value)
         {
-            if (!_suppressFilter) ApplyFilters();
+            if (!_suppressFilter)
+            {
+                CurrentPage = 1;
+                _ = LoadAsync();
+            }
         }
 
         partial void OnStockFilterChanged(string value)
         {
-            if (!_suppressFilter) ApplyFilters();
+            if (!_suppressFilter)
+            {
+                CurrentPage = 1;
+                _ = LoadAsync();
+            }
         }
 
         partial void OnSelectedSearchColumnChanged(string value)
         {
             if (!_suppressFilter && !string.IsNullOrWhiteSpace(SearchQuery))
-                ApplyFilters();
+            {
+                CurrentPage = 1;
+                _ = LoadAsync();
+            }
         }
 
         [RelayCommand]
@@ -326,12 +390,13 @@ namespace StoreFlow.Desktop.ViewModels
                 SelectedBrand = "Toutes les marques";
                 StockFilter = "Tous";
                 SelectedSearchColumn = "Tous";
+                CurrentPage = 1;
             }
             finally
             {
                 _suppressFilter = false;
             }
-            ApplyFilters();
+            _ = LoadAsync();
         }
 
         [RelayCommand]
@@ -342,12 +407,13 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 SelectedStatusFilter = "Produits actifs";
                 StockFilter = "En stock (> 0)";
+                CurrentPage = 1;
             }
             finally
             {
                 _suppressFilter = false;
             }
-            ApplyFilters();
+            _ = LoadAsync();
         }
 
         [RelayCommand]
@@ -358,12 +424,13 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 SelectedStatusFilter = "Produits actifs";
                 StockFilter = "Stock faible (<= min)";
+                CurrentPage = 1;
             }
             finally
             {
                 _suppressFilter = false;
             }
-            ApplyFilters();
+            _ = LoadAsync();
         }
 
         [RelayCommand]
@@ -374,20 +441,45 @@ namespace StoreFlow.Desktop.ViewModels
             {
                 SelectedStatusFilter = "Produits actifs";
                 StockFilter = "Ruptures & Négatifs (<= 0)";
+                CurrentPage = 1;
             }
             finally
             {
                 _suppressFilter = false;
             }
-            ApplyFilters();
+            _ = LoadAsync();
+        }
+
+        [RelayCommand(CanExecute = nameof(CanGoPrevPage))]
+        private async Task PrevPageAsync()
+        {
+            if (CurrentPage <= 1) return;
+            CurrentPage--;
+            await LoadAsync();
+        }
+
+        [RelayCommand(CanExecute = nameof(CanGoNextPage))]
+        private async Task NextPageAsync()
+        {
+            if (CurrentPage >= TotalPages) return;
+            CurrentPage++;
+            await LoadAsync();
         }
 
         [RelayCommand]
         private Task LoadProductsAsync() => LoadAsync();
 
         // ============================================================
-        // Chunked Server Load + Instant Local Virtualized Filtering
+        // Server-Paginated Workspace Load via get_products_workspace
         // ============================================================
+
+        private int? GetFilterCategoryId() =>
+            SelectedCategory != null && SelectedCategory.Id > 0 ? SelectedCategory.Id : null;
+
+        private string GetFilterBrand() =>
+            string.IsNullOrWhiteSpace(SelectedBrand) || SelectedBrand == "Toutes les marques"
+                ? "Tous"
+                : SelectedBrand;
 
         public async Task LoadAsync()
         {
@@ -396,57 +488,43 @@ namespace StoreFlow.Desktop.ViewModels
             var cts = new CancellationTokenSource();
             _loadCts = cts;
 
-            var checkedIds = _allProductsCache
-                .Where(p => p.IsSelected)
-                .Select(p => p.Id)
-                .ToHashSet();
-
             IsBusy = true;
+            PrevPageCommand.NotifyCanExecuteChanged();
+            NextPageCommand.NotifyCanExecuteChanged();
             ErrorMessage = null;
 
             try
             {
-                const int chunkSize = 500;
-                int page = 1;
-                var loaded = new List<Product>();
-                ProductsWorkspaceResult? firstResult = null;
+                var pageResult = await _productService.GetProductsWorkspaceAsync(
+                    statusFilter: SelectedStatusFilter,
+                    categoryId: GetFilterCategoryId(),
+                    brand: GetFilterBrand(),
+                    stockFilter: StockFilter,
+                    search: SearchQuery,
+                    searchColumn: SelectedSearchColumn,
+                    page: CurrentPage,
+                    pageSize: PageSize,
+                    cancellationToken: cts.Token);
 
-                while (true)
+                if (cts.Token.IsCancellationRequested) return;
+
+                foreach (var p in pageResult.Items)
                 {
-                    var pageResult = await _productService.GetProductsWorkspaceAsync(
-                        statusFilter: "Tous les produits",
-                        categoryId: null,
-                        brand: "Tous",
-                        stockFilter: "Tous",
-                        search: null,
-                        searchColumn: "Tous",
-                        page: page,
-                        pageSize: chunkSize,
-                        cancellationToken: cts.Token);
-
-                    if (cts.Token.IsCancellationRequested) return;
-
-                    firstResult ??= pageResult;
-                    if (pageResult.Items.Count > 0)
-                    {
-                        loaded.AddRange(pageResult.Items);
-                    }
-
-                    if (loaded.Count >= pageResult.TotalCount || pageResult.Items.Count < chunkSize || page >= 50)
-                        break;
-
-                    page++;
-                }
-
-                foreach (var p in loaded)
-                {
-                    if (checkedIds.Contains(p.Id))
+                    if (_selectedProductIds.Contains(p.Id))
                         p.IsSelected = true;
                 }
 
-                _allProductsCache = loaded;
+                ProductsList = new ObservableCollection<Product>(pageResult.Items);
+                TotalItems = pageResult.TotalCount;
+                FilteredFifoValue = Math.Round(pageResult.FilteredFifoValue, 2);
 
-                if (firstResult != null)
+                int computedPages = Math.Max(1, (int)Math.Ceiling(TotalItems / (double)Math.Max(PageSize, 1)));
+                if (CurrentPage > computedPages)
+                {
+                    CurrentPage = computedPages;
+                }
+
+                if (!_lookupsLoaded || CategoryOptions.Count <= 1)
                 {
                     _suppressFilter = true;
                     try
@@ -454,43 +532,49 @@ namespace StoreFlow.Desktop.ViewModels
                         int prevCatId = SelectedCategory?.Id ?? 0;
                         CategoryOptions.Clear();
                         CategoryOptions.Add(new Category { Id = 0, Name = "Toutes les catégories" });
-                        foreach (var c in firstResult.Categories) CategoryOptions.Add(c);
+                        foreach (var c in pageResult.Categories) CategoryOptions.Add(c);
                         SelectedCategory = CategoryOptions.FirstOrDefault(c => c.Id == prevCatId) ?? CategoryOptions[0];
 
                         string prevBrand = SelectedBrand ?? "Toutes les marques";
                         BrandOptions.Clear();
                         BrandOptions.Add("Toutes les marques");
                         BrandOptions.Add("Sans marque");
-                        foreach (var b in firstResult.Brands) BrandOptions.Add(b);
+                        foreach (var b in pageResult.Brands) BrandOptions.Add(b);
                         SelectedBrand = BrandOptions.FirstOrDefault(b => string.Equals(b, prevBrand, StringComparison.OrdinalIgnoreCase))
                             ?? "Toutes les marques";
+                        _lookupsLoaded = true;
                     }
                     finally
                     {
                         _suppressFilter = false;
                     }
-
-                    KpiTotalProducts = firstResult.Summary.TotalProducts;
-                    KpiActiveCount = firstResult.Summary.ActiveCount;
-                    KpiInactiveCount = firstResult.Summary.InactiveCount;
-                    KpiFifoStockValue = firstResult.Summary.FifoStockValue;
-                    KpiTotalUnits = firstResult.Summary.TotalUnitsInStock;
-                    KpiLowStockCount = firstResult.Summary.LowStockCount;
-                    KpiOutOrNegativeCount = firstResult.Summary.OutOrNegativeCount;
-                    KpiNegativeStockCount = firstResult.Summary.NegativeStockCount;
-                    KpiInStockCount = _allProductsCache.Count(p => p.IsActiveFlag && (p.StockActuel ?? 0) > 0);
-                    KpiNormalStockCount = _allProductsCache.Count(p => p.IsActiveFlag && (p.StockActuel ?? 0) > (p.StockMinimum ?? 10));
-
-                    OnPropertyChanged(nameof(KpiActiveSubtitle));
-                    OnPropertyChanged(nameof(KpiFifoSubtitle));
-                    OnPropertyChanged(nameof(KpiInStockSubtitle));
-                    OnPropertyChanged(nameof(KpiLowStockSubtitle));
-                    OnPropertyChanged(nameof(KpiOutSubtitle));
-                    OnPropertyChanged(nameof(ShowDeficitAlertBanner));
-                    OnPropertyChanged(nameof(DeficitAlertBannerText));
                 }
 
-                ApplyFilters();
+                KpiTotalProducts = pageResult.Summary.TotalProducts;
+                KpiActiveCount = pageResult.Summary.ActiveCount;
+                KpiInactiveCount = pageResult.Summary.InactiveCount;
+                KpiInStockCount = pageResult.Summary.InStockCount;
+                KpiNormalStockCount = pageResult.Summary.NormalStockCount;
+                KpiFifoStockValue = pageResult.Summary.FifoStockValue;
+                KpiTotalUnits = pageResult.Summary.TotalUnitsInStock;
+                KpiLowStockCount = pageResult.Summary.LowStockCount;
+                KpiOutOrNegativeCount = pageResult.Summary.OutOrNegativeCount;
+                KpiNegativeStockCount = pageResult.Summary.NegativeStockCount;
+
+                OnPropertyChanged(nameof(KpiActiveSubtitle));
+                OnPropertyChanged(nameof(KpiFifoSubtitle));
+                OnPropertyChanged(nameof(KpiInStockSubtitle));
+                OnPropertyChanged(nameof(KpiLowStockSubtitle));
+                OnPropertyChanged(nameof(KpiOutSubtitle));
+                OnPropertyChanged(nameof(ShowDeficitAlertBanner));
+                OnPropertyChanged(nameof(DeficitAlertBannerText));
+                OnPropertyChanged(nameof(FilteredCountText));
+                OnPropertyChanged(nameof(TotalPages));
+                OnPropertyChanged(nameof(HasPagination));
+                OnPropertyChanged(nameof(CanGoPrevPage));
+                OnPropertyChanged(nameof(CanGoNextPage));
+                OnPropertyChanged(nameof(PageSummaryText));
+                UpdateHasSelectedProducts();
             }
             catch (OperationCanceledException)
             {
@@ -505,75 +589,46 @@ namespace StoreFlow.Desktop.ViewModels
                 if (!cts.Token.IsCancellationRequested)
                 {
                     IsBusy = false;
+                    PrevPageCommand.NotifyCanExecuteChanged();
+                    NextPageCommand.NotifyCanExecuteChanged();
                     OnPropertyChanged(nameof(IsEmptyState));
                 }
             }
         }
 
-        private void ApplyFilters()
+        private async Task<List<Product>> ResolveTargetProductsAsync(bool useAllFilteredWhenNoneSelected)
         {
-            IEnumerable<Product> query = _allProductsCache;
-
-            // 1. Status
-            if (SelectedStatusFilter == "Produits inactifs")
-                query = query.Where(p => !p.IsActiveFlag);
-            else if (SelectedStatusFilter == "Produits actifs")
-                query = query.Where(p => p.IsActiveFlag);
-
-            // 2. Category
-            if (SelectedCategory != null && SelectedCategory.Id > 0)
-                query = query.Where(p => p.CategoryId == SelectedCategory.Id);
-
-            // 3. Brand
-            if (!string.IsNullOrWhiteSpace(SelectedBrand) && SelectedBrand != "Toutes les marques")
+            if (_selectedProductIds.Count > 0)
             {
-                if (SelectedBrand == "Sans marque")
-                    query = query.Where(p => string.IsNullOrWhiteSpace(p.Brand));
-                else
-                    query = query.Where(p => string.Equals(p.Brand?.Trim(), SelectedBrand, StringComparison.OrdinalIgnoreCase));
+                var visibleMatches = ProductsList.Where(p => _selectedProductIds.Contains(p.Id)).ToList();
+                if (visibleMatches.Count == _selectedProductIds.Count)
+                    return visibleMatches;
+
+                var allWs = await _productService.GetProductsWorkspaceAsync(
+                    statusFilter: "Tous les produits",
+                    categoryId: null,
+                    brand: "Tous",
+                    stockFilter: "Tous",
+                    search: null,
+                    searchColumn: "Tous",
+                    page: 1,
+                    pageSize: 5000);
+                return allWs.Items.Where(p => _selectedProductIds.Contains(p.Id)).ToList();
             }
 
-            // 4. Stock
-            if (StockFilter == "En stock (> 0)")
-                query = query.Where(p => (p.StockActuel ?? 0) > 0);
-            else if (StockFilter == "En stock (normal > min)")
-                query = query.Where(p => (p.StockActuel ?? 0) > (p.StockMinimum ?? 10));
-            else if (StockFilter == "Stock faible (<= min)")
-                query = query.Where(p => (p.StockActuel ?? 0) > 0 && (p.StockActuel ?? 0) <= (p.StockMinimum ?? 10));
-            else if (StockFilter == "Ruptures & Négatifs (<= 0)")
-                query = query.Where(p => (p.StockActuel ?? 0) <= 0);
-            else if (StockFilter == "Déficits FIFO (< 0)")
-                query = query.Where(p => (p.StockActuel ?? 0) < 0);
+            if (!useAllFilteredWhenNoneSelected || TotalItems <= ProductsList.Count)
+                return ProductsList.ToList();
 
-            // 5. Text Search
-            if (!string.IsNullOrWhiteSpace(SearchQuery))
-            {
-                string term = SearchQuery.Trim();
-                query = SelectedSearchColumn switch
-                {
-                    "Nom du produit" => query.Where(p => p.Name?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
-                    "Référence" => query.Where(p => p.Reference?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
-                    "Code-barres" => query.Where(p => p.Barcode?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
-                    "Catégorie" => query.Where(p => p.CategoryName?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
-                    "Marque" => query.Where(p => p.Brand?.Contains(term, StringComparison.OrdinalIgnoreCase) == true),
-                    "Prix d'achat" when IsAdmin => query.Where(p => (p.BuyingPrice?.ToString() ?? "").Contains(term, StringComparison.OrdinalIgnoreCase)),
-                    _ => query.Where(p =>
-                        (p.Name?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
-                        (p.Reference?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
-                        (p.Barcode?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
-                        (p.CategoryName?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
-                        (p.Brand?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
-                        (IsAdmin && ((p.BuyingPrice?.ToString() ?? "").Contains(term, StringComparison.OrdinalIgnoreCase))))
-                };
-            }
-
-            var filtered = query.ToList();
-            ProductsList = new ObservableCollection<Product>(filtered);
-            TotalItems = filtered.Count;
-            FilteredFifoValue = Math.Round(filtered.Sum(p => p.FifoValue), 2);
-            OnPropertyChanged(nameof(FilteredCountText));
-            OnPropertyChanged(nameof(IsEmptyState));
-            UpdateHasSelectedProducts();
+            var filteredWs = await _productService.GetProductsWorkspaceAsync(
+                statusFilter: SelectedStatusFilter,
+                categoryId: GetFilterCategoryId(),
+                brand: GetFilterBrand(),
+                stockFilter: StockFilter,
+                search: SearchQuery,
+                searchColumn: SelectedSearchColumn,
+                page: 1,
+                pageSize: 5000);
+            return filteredWs.Items;
         }
 
         // ============================================================
@@ -780,8 +835,8 @@ namespace StoreFlow.Desktop.ViewModels
         private async Task DeleteSelectedAsync()
         {
             if (!IsAdmin) return;
-            var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
-            if (selected.Count == 0) return;
+            var selected = await ResolveTargetProductsAsync(useAllFilteredWhenNoneSelected: false);
+            if (_selectedProductIds.Count == 0 || selected.Count == 0) return;
 
             int usedCount = selected.Count(p => !p.CanHardDelete);
 
@@ -821,8 +876,8 @@ namespace StoreFlow.Desktop.ViewModels
         private async Task ReactivateSelectedAsync()
         {
             if (!IsAdmin) return;
-            var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
-            if (selected.Count == 0) return;
+            var selected = await ResolveTargetProductsAsync(useAllFilteredWhenNoneSelected: false);
+            if (_selectedProductIds.Count == 0 || selected.Count == 0) return;
 
             IsBusy = true;
             ErrorMessage = null;
@@ -859,8 +914,8 @@ namespace StoreFlow.Desktop.ViewModels
             try
             {
                 ErrorMessage = null;
-                var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
-                var targets = selected.Count > 0 ? selected : ProductsList.ToList();
+                IsBusy = true;
+                var targets = await ResolveTargetProductsAsync(useAllFilteredWhenNoneSelected: true);
 
                 if (targets.Count == 0)
                 {
@@ -876,7 +931,6 @@ namespace StoreFlow.Desktop.ViewModels
                     if (confirm != MessageBoxResult.Yes) return;
                 }
 
-                IsBusy = true;
                 var path = await _pdfGenerationService.GenerateProductLabelsPdfAsync(targets);
                 InfoMessage = $"Planche d'étiquettes générée ({targets.Count} produit(s)) : {Path.GetFileName(path)}";
             }
@@ -922,8 +976,8 @@ namespace StoreFlow.Desktop.ViewModels
             try
             {
                 ErrorMessage = null;
-                var selected = _allProductsCache.Where(p => p.IsSelected).ToList();
-                var rowsToExport = selected.Count > 0 ? selected : ProductsList.ToList();
+                IsBusy = true;
+                var rowsToExport = await ResolveTargetProductsAsync(useAllFilteredWhenNoneSelected: true);
 
                 if (rowsToExport.Count == 0)
                 {
@@ -940,7 +994,6 @@ namespace StoreFlow.Desktop.ViewModels
                 };
                 if (dialog.ShowDialog() != true) return;
 
-                IsBusy = true;
                 bool includeCostColumns = IsAdmin;
                 await Task.Run(() => BuildProductsExcelWorkbook(dialog.FileName, rowsToExport, includeCostColumns));
                 InfoMessage = $"Export Excel réussi ({rowsToExport.Count} produit(s)).";

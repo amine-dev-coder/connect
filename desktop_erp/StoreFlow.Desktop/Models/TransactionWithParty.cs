@@ -57,8 +57,8 @@ namespace StoreFlow.Desktop.Models
 
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public DateTime LocalCreatedAt => CreatedAt.Kind == DateTimeKind.Unspecified 
-            ? DateTime.SpecifyKind(CreatedAt, DateTimeKind.Local) 
+        public DateTime LocalCreatedAt => CreatedAt.Kind == DateTimeKind.Unspecified
+            ? DateTime.SpecifyKind(CreatedAt, DateTimeKind.Utc).ToLocalTime()
             : CreatedAt.ToLocalTime();
 
         [Newtonsoft.Json.JsonIgnore]
@@ -212,7 +212,7 @@ namespace StoreFlow.Desktop.Models
         {
             "desktop_sale" => "Vente Bureau (ERP)",
             "direct_sale" => "Vente Directe Mobile",
-            "order" or "mobile_order" => "Commande Mobile",
+            "order" or "mobile_order" or "order_delivery" => "Commande Mobile",
             "devis" => "Facture Proforma",
             "desktop_purchase" => "Achat Direct (ERP)",
             "bon_commande" or "bon_de_commande" or "purchase_order" => "Bon de Commande",

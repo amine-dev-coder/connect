@@ -13,7 +13,7 @@ namespace StoreFlow.Desktop.Services
     {
         private const string LogoBucketName = "company-assets";
         private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(10);
-        private static readonly HttpClient _http = new();
+        private static readonly HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(15) };
         private readonly SupabaseService _supabaseService;
         private readonly object _cacheLock = new();
         private CompanySettings? _cachedSettings;
@@ -60,8 +60,11 @@ namespace StoreFlow.Desktop.Services
             if (settings == null)
             {
                 settings = new CompanySettings { CompanyName = "CONNECT" };
-                var insertResponse = await _supabaseService.Client.From<CompanySettings>().Insert(settings);
-                settings = insertResponse.Models.FirstOrDefault() ?? settings;
+                if (_supabaseService.IsAdmin)
+                {
+                    var insertResponse = await _supabaseService.Client.From<CompanySettings>().Insert(settings);
+                    settings = insertResponse.Models.FirstOrDefault() ?? settings;
+                }
             }
 
             await EnsureLocalLogoCachedAsync(settings);
@@ -125,8 +128,11 @@ namespace StoreFlow.Desktop.Services
                 }
             }
 
-            settings.UpdatedAt = DateTime.UtcNow;
-            await _supabaseService.Client.From<CompanySettings>().Update(settings);
+            var dbPayload = CloneSettings(settings);
+            dbPayload.LogoPath = string.Empty; // Never persist machine-local %LocalAppData% paths in shared DB
+            dbPayload.UpdatedAt = DateTime.UtcNow;
+            await _supabaseService.Client.From<CompanySettings>().Update(dbPayload);
+            settings.UpdatedAt = dbPayload.UpdatedAt;
             InvalidateCache();
         }
 
@@ -231,8 +237,7 @@ namespace StoreFlow.Desktop.Services
                 string? cachedMarker = ReadCacheMarker(cachePath);
 
                 bool isCacheFresh = File.Exists(cachePath)
-                    && string.Equals(cachedMarker, settings.LogoUrl, StringComparison.Ordinal)
-                    && (!settings.UpdatedAt.HasValue || File.GetLastWriteTimeUtc(cachePath) >= settings.UpdatedAt.Value.ToUniversalTime().AddSeconds(-5));
+                    && string.Equals(cachedMarker, settings.LogoUrl, StringComparison.Ordinal);
 
                 if (isCacheFresh)
                 {

@@ -23,6 +23,8 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty]
         private bool _isLoading;
 
+        public bool IsAdmin => _supabaseService.IsAdmin;
+
         private string? _currentTransactionId;
 
         public PaymentListViewModel(IPaymentService paymentService, SupabaseService supabaseService)
@@ -30,6 +32,13 @@ namespace StoreFlow.Desktop.ViewModels
             _paymentService = paymentService;
             _supabaseService = supabaseService;
         }
+
+        partial void OnIsLoadingChanged(bool value)
+        {
+            CancelPaymentCommand.NotifyCanExecuteChanged();
+        }
+
+        private bool CanCancelPayment(CashTransaction? payment) => IsAdmin && !IsLoading && payment != null;
 
         public async Task InitializeAsync(string transactionId)
         {
@@ -63,10 +72,17 @@ namespace StoreFlow.Desktop.ViewModels
             CloseRequested?.Invoke(this, EventArgs.Empty);
         }
 
-        [RelayCommand]
-        private async Task CancelPayment(CashTransaction payment)
+        [RelayCommand(CanExecute = nameof(CanCancelPayment))]
+        private async Task CancelPayment(CashTransaction? payment)
         {
-            if (payment == null) return;
+            if (!IsAdmin || payment == null || string.IsNullOrWhiteSpace(payment.Id)) return;
+
+            var userId = _supabaseService.Client.Auth.CurrentUser?.Id;
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                MessageBox.Show("Session utilisateur expirée. Veuillez vous reconnecter.", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
 
             var result = MessageBox.Show($"Voulez-vous vraiment annuler ce paiement de {payment.Amount} DA ? Cette action est irréversible et affectera la dette du client.", "Confirmation d'annulation", MessageBoxButton.YesNo, MessageBoxImage.Warning);
             
@@ -75,8 +91,7 @@ namespace StoreFlow.Desktop.ViewModels
                 IsLoading = true;
                 try
                 {
-                    var userId = _supabaseService.Client.Auth.CurrentUser?.Id;
-                    var response = await _paymentService.CancelPaymentAsync(payment.Id!, userId!, "Annulation demandée depuis l'interface Devis/Facture.");
+                    var response = await _paymentService.CancelPaymentAsync(payment.Id, userId, "Annulation demandée depuis l'interface Devis/Facture.");
                     
                     if (response.Success)
                     {
@@ -88,6 +103,10 @@ namespace StoreFlow.Desktop.ViewModels
                     {
                         MessageBox.Show(response.Message, "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
                     }
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show($"Erreur lors de l'annulation : {ex.Message}", "Erreur", MessageBoxButton.OK, MessageBoxImage.Error);
                 }
                 finally
                 {

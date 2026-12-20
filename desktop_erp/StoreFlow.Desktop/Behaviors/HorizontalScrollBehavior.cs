@@ -15,12 +15,18 @@ namespace StoreFlow.Desktop.Behaviors
         public static bool GetEnable(DependencyObject obj) => (bool)obj.GetValue(EnableProperty);
         public static void SetEnable(DependencyObject obj, bool value) => obj.SetValue(EnableProperty, value);
 
-        private static ScrollViewer _currentScrollViewer;
+        private static WeakReference<ScrollViewer>? _currentScrollViewer;
 
         private static void OnEnableChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             if (d is DataGrid grid)
             {
+                grid.Loaded -= Grid_Loaded;
+                grid.Unloaded -= Grid_Unloaded;
+                grid.MouseEnter -= Grid_MouseEnter;
+                grid.MouseLeave -= Grid_MouseLeave;
+                grid.PreviewMouseWheel -= Grid_PreviewMouseWheel;
+
                 if ((bool)e.NewValue)
                 {
                     grid.Loaded += Grid_Loaded;
@@ -30,26 +36,24 @@ namespace StoreFlow.Desktop.Behaviors
                     grid.PreviewMouseWheel += Grid_PreviewMouseWheel;
                     ScrollViewer.SetPanningMode(grid, PanningMode.Both);
                 }
-                else
-                {
-                    grid.Loaded -= Grid_Loaded;
-                    grid.Unloaded -= Grid_Unloaded;
-                    grid.MouseEnter -= Grid_MouseEnter;
-                    grid.MouseLeave -= Grid_MouseLeave;
-                    grid.PreviewMouseWheel -= Grid_PreviewMouseWheel;
-                }
             }
         }
 
         private static void Grid_MouseEnter(object sender, MouseEventArgs e)
         {
-            _currentScrollViewer = FindScrollViewer(sender as DependencyObject);
+            var sv = FindScrollViewer(sender as DependencyObject);
+            _currentScrollViewer = sv != null ? new WeakReference<ScrollViewer>(sv) : null;
         }
 
         private static void Grid_MouseLeave(object sender, MouseEventArgs e)
         {
-            if (_currentScrollViewer == FindScrollViewer(sender as DependencyObject))
+            var leftSv = FindScrollViewer(sender as DependencyObject);
+            if (_currentScrollViewer != null
+                && _currentScrollViewer.TryGetTarget(out var activeSv)
+                && ReferenceEquals(activeSv, leftSv))
+            {
                 _currentScrollViewer = null;
+            }
         }
 
         private static void Grid_Loaded(object sender, RoutedEventArgs e)
@@ -57,12 +61,23 @@ namespace StoreFlow.Desktop.Behaviors
             if (sender is UIElement element)
             {
                 var source = PresentationSource.FromVisual(element) as HwndSource;
-                source?.AddHook(WndProc);
+                if (source != null)
+                {
+                    source.RemoveHook(WndProc);
+                    source.AddHook(WndProc);
+                }
             }
         }
 
         private static void Grid_Unloaded(object sender, RoutedEventArgs e)
         {
+            var unloadedSv = FindScrollViewer(sender as DependencyObject);
+            if (_currentScrollViewer != null
+                && (!_currentScrollViewer.TryGetTarget(out var activeSv) || ReferenceEquals(activeSv, unloadedSv)))
+            {
+                _currentScrollViewer = null;
+            }
+
             if (sender is UIElement element)
             {
                 var source = PresentationSource.FromVisual(element) as HwndSource;
@@ -74,16 +89,18 @@ namespace StoreFlow.Desktop.Behaviors
 
         private static IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == WM_MOUSEHWHEEL && _currentScrollViewer != null)
+            if (msg == WM_MOUSEHWHEEL
+                && _currentScrollViewer != null
+                && _currentScrollViewer.TryGetTarget(out var scrollViewer))
             {
                 int delta = (short)((wParam.ToInt64() >> 16) & 0xFFFF);
                 if (delta > 0)
                 {
-                    for (int i=0; i<3; i++) _currentScrollViewer.LineRight();
+                    for (int i = 0; i < 3; i++) scrollViewer.LineRight();
                 }
                 else if (delta < 0)
                 {
-                    for (int i=0; i<3; i++) _currentScrollViewer.LineLeft();
+                    for (int i = 0; i < 3; i++) scrollViewer.LineLeft();
                 }
                 handled = true;
             }
@@ -106,8 +123,9 @@ namespace StoreFlow.Desktop.Behaviors
             }
         }
 
-        private static ScrollViewer FindScrollViewer(DependencyObject depObj)
+        private static ScrollViewer? FindScrollViewer(DependencyObject? depObj)
         {
+            if (depObj == null) return null;
             if (depObj is ScrollViewer viewer) return viewer;
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(depObj); i++)
             {

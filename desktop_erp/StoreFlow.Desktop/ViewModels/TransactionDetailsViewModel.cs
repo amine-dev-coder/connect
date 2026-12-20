@@ -264,6 +264,7 @@ namespace StoreFlow.Desktop.ViewModels
             try
             {
                 var response = await _supabaseService.Client.From<TransactionItem>()
+                    .Select(TransactionItem.SafeSelectColumns)
                     .Filter("transaction_id", Postgrest.Constants.Operator.Equals, Transaction.Id.ToString())
                     .Get();
 
@@ -647,15 +648,22 @@ namespace StoreFlow.Desktop.ViewModels
 
         private async Task LoadPreOrderInfoAsync()
         {
-            var preOrderId = await _transactionService.GetPreOrderIdFromTransactionAsync(TransactionId);
-            if (!string.IsNullOrEmpty(preOrderId))
+            try
             {
-                System.Windows.Application.Current.Dispatcher.Invoke(() =>
+                var preOrderId = await _transactionService.GetPreOrderIdFromTransactionAsync(TransactionId);
+                if (!string.IsNullOrEmpty(preOrderId))
                 {
-                    PreOrderId = preOrderId;
-                    OnPropertyChanged(nameof(CanReturnToDraft));
-                    OnPropertyChanged(nameof(CanViewLinkedDoc));
-                });
+                    System.Windows.Application.Current?.Dispatcher?.Invoke(() =>
+                    {
+                        PreOrderId = preOrderId;
+                        OnPropertyChanged(nameof(CanReturnToDraft));
+                        OnPropertyChanged(nameof(CanViewLinkedDoc));
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"LoadPreOrderInfoAsync error: {ex.Message}");
             }
         }
     }

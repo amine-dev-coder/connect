@@ -1338,15 +1338,24 @@ namespace StoreFlow.Desktop.ViewModels
             ErrorMessage = message;
         }
 
-        private async void ShowStatus(string message)
+        private void ShowStatus(string message) => _ = ShowStatusAsync(message);
+
+        private async Task ShowStatusAsync(string message)
         {
-            HasErrorMessage = false;
-            StatusMessage = message;
-            HasStatusMessage = true;
-            await Task.Delay(4500);
-            if (StatusMessage == message)
+            try
             {
-                HasStatusMessage = false;
+                HasErrorMessage = false;
+                StatusMessage = message;
+                HasStatusMessage = true;
+                await Task.Delay(4500);
+                if (StatusMessage == message)
+                {
+                    HasStatusMessage = false;
+                }
+            }
+            catch
+            {
+                // Ignore transient status timing errors.
             }
         }
     }

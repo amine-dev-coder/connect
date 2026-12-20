@@ -48,7 +48,6 @@ namespace StoreFlow.Desktop
                     services.AddTransient<CustomersViewModel>();
                     services.AddTransient<SuppliersViewModel>();
                     services.AddTransient<SalesViewModel>();
-                    services.AddTransient<TransactionsViewModel>();
                     services.AddTransient<VentesHistoriqueViewModel>();
                     services.AddTransient<AchatsHistoriqueViewModel>();
                     services.AddTransient<PurchasesViewModel>();
@@ -72,7 +71,6 @@ namespace StoreFlow.Desktop
                     services.AddTransient<DebtsViewModel>();
                     services.AddTransient<ExpensesViewModel>();
                     services.AddTransient<CashRegistersViewModel>();
-                    services.AddTransient<InventoryViewModel>();
                     services.AddTransient<AnalyticsViewModel>();
 
                     services.AddTransient<KpiTargetSettingsViewModel>();
@@ -90,7 +88,6 @@ namespace StoreFlow.Desktop
                     services.AddTransient<Views.AvoirsView>();
                     services.AddTransient<Views.CreateAvoirView>();
                     services.AddTransient<Views.ExpensesView>();
-                    services.AddTransient<Views.InventoryView>();
                 })
                 .Build();
         }

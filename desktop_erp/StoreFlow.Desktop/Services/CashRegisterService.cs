@@ -24,6 +24,118 @@ namespace StoreFlow.Desktop.Services
         private string CurrentUserId => _supabaseService.Client.Auth.CurrentUser?.Id 
                                         ?? throw new UnauthorizedAccessException("Utilisateur non authentifié.");
 
+        public async Task<CashArchiveWorkspaceResult> GetCashArchiveWorkspaceAsync(int limit = 120)
+        {
+            var resp = await _supabaseService.Client.Rpc("get_cash_archive_workspace", new Dictionary<string, object?>
+            {
+                { "p_limit", Math.Clamp(limit, 1, 500) }
+            });
+
+            var result = new CashArchiveWorkspaceResult();
+            if (resp == null || string.IsNullOrWhiteSpace(resp.Content))
+                return result;
+
+            var root = JObject.Parse(resp.Content);
+            if (root["summary"] is JObject sumObj)
+            {
+                result.TotalLiquidity = sumObj.Value<decimal?>("total_liquidity") ?? 0m;
+                result.AdminBalance = sumObj.Value<decimal?>("admin_balance") ?? 0m;
+                result.OpenDriversBalance = sumObj.Value<decimal?>("open_drivers_balance") ?? 0m;
+                result.OpenDriversCount = sumObj.Value<int?>("open_drivers_count") ?? 0;
+                result.DiscrepanciesCount = sumObj.Value<int?>("discrepancies_count") ?? 0;
+                result.TotalCount = sumObj.Value<int?>("total_count") ?? 0;
+            }
+
+            if (root["registers"] is JArray arr)
+            {
+                foreach (var obj in arr.OfType<JObject>())
+                {
+                    result.Registers.Add(new CashRegister
+                    {
+                        Id = obj.Value<string?>("id"),
+                        DriverId = obj.Value<string?>("driver_id"),
+                        DriverName = obj.Value<string?>("driver_name") ?? "Inconnu",
+                        Date = obj.Value<DateTime?>("date") ?? DateTime.UtcNow.Date,
+                        Type = obj.Value<string?>("type") ?? "driver",
+                        Status = obj.Value<string?>("status") ?? "open",
+                        IsClosed = obj.Value<bool?>("is_closed") ?? false,
+                        OpeningBalance = obj.Value<decimal?>("opening_balance") ?? 0m,
+                        CurrentBalance = obj.Value<decimal?>("current_balance") ?? 0m,
+                        ActualClosingBalance = obj.Value<decimal?>("actual_closing_balance"),
+                        DiscrepancyAmount = obj.Value<decimal?>("discrepancy_amount"),
+                        DiscrepancyReason = obj.Value<string?>("discrepancy_reason"),
+                        CreatedAt = obj.Value<DateTime?>("created_at") ?? DateTime.UtcNow,
+                        ClosedAt = obj.Value<DateTime?>("closed_at"),
+                        ReopenedAt = obj.Value<DateTime?>("reopened_at"),
+                        ReopenedBy = obj.Value<string?>("reopened_by")
+                    });
+                }
+            }
+
+            return result;
+        }
+
+        public async Task<CashRegisterDetailsResult> GetCashRegisterDetailsAsync(string registerId, int txLimit = 200)
+        {
+            if (!Guid.TryParse(registerId, out var regGuid))
+                return new CashRegisterDetailsResult();
+
+            var resp = await _supabaseService.Client.Rpc("get_cash_register_details", new Dictionary<string, object?>
+            {
+                { "p_register_id", regGuid.ToString() },
+                { "p_tx_limit", Math.Clamp(txLimit, 1, 500) }
+            });
+
+            var result = new CashRegisterDetailsResult();
+            if (resp == null || string.IsNullOrWhiteSpace(resp.Content))
+                return result;
+
+            var root = JObject.Parse(resp.Content);
+            if (root["transactions"] is JArray txArr)
+            {
+                foreach (var obj in txArr.OfType<JObject>())
+                {
+                    var ts = obj.Value<DateTime?>("timestamp") ?? DateTime.UtcNow;
+                    result.Transactions.Add(new CashTransaction
+                    {
+                        Id = obj.Value<string?>("id"),
+                        RegisterId = obj.Value<string?>("register_id"),
+                        Title = obj.Value<string?>("title"),
+                        Amount = obj.Value<decimal?>("amount") ?? 0m,
+                        IsInflow = obj.Value<bool?>("is_inflow") ?? false,
+                        Type = obj.Value<string?>("type"),
+                        Category = obj.Value<string?>("category"),
+                        ExpenseCategoryId = obj.Value<string?>("expense_category_id"),
+                        TransactionId = obj.Value<string?>("transaction_id"),
+                        OrderId = obj.Value<string?>("order_id"),
+                        Timestamp = ts,
+                        CreatedAt = ts
+                    });
+                }
+
+                await PopulateTransferCounterpartiesAsync(result.Transactions);
+            }
+
+            if (root["audit_logs"] is JArray audArr)
+            {
+                foreach (var obj in audArr.OfType<JObject>())
+                {
+                    result.AuditLogs.Add(new CashRegisterAuditLog
+                    {
+                        Id = obj.Value<string?>("id"),
+                        CashRegisterId = obj.Value<string?>("cash_register_id"),
+                        ActionType = obj.Value<string?>("action_type"),
+                        PerformedBy = obj.Value<string?>("performed_by"),
+                        PerformedByName = obj.Value<string?>("performed_by_name") ?? "Système",
+                        PerformedAt = obj.Value<DateTime?>("performed_at") ?? DateTime.UtcNow,
+                        Reason = obj.Value<string?>("reason")
+                    });
+                }
+            }
+
+            return result;
+        }
+
         public async Task<IEnumerable<CashRegister>> GetAllRegistersAsync()
         {
             try
@@ -35,17 +147,7 @@ namespace StoreFlow.Desktop.Services
                     
                 var registers = response.Models;
 
-                var openBalances = await _supabaseService.Client.From<OpenRegisterBalance>().Get();
-                var openDict = openBalances.Models.ToDictionary(o => o.RegisterId ?? "");
-
-                foreach (var reg in registers)
-                {
-                    if (!reg.IsClosed && reg.Id != null && openDict.TryGetValue(reg.Id, out var openBal))
-                    {
-                        reg.CurrentBalance = openBal.ExpectedBalance;
-                    }
-                }
-
+                await ApplyOpenRegisterBalancesAsync(registers);
                 await PopulateDriverNamesAsync(registers);
                 return registers;
             }
@@ -53,6 +155,40 @@ namespace StoreFlow.Desktop.Services
             {
                 _logger.LogError(ex, "Erreur lors de la récupération des caisses");
                 throw;
+            }
+        }
+
+        private async Task ApplyOpenRegisterBalancesAsync(List<CashRegister> registers, bool forCurrentDriverOnly = false)
+        {
+            var openRegisters = registers.Where(r => !r.IsClosed && !string.IsNullOrWhiteSpace(r.Id)).ToList();
+            if (openRegisters.Count == 0) return;
+
+            var query = _supabaseService.Client.From<OpenRegisterBalance>().Select("register_id, expected_balance");
+            if (forCurrentDriverOnly)
+            {
+                query = query.Filter("driver_id", Postgrest.Constants.Operator.Equals, CurrentUserId);
+            }
+
+            var openBalances = await query.Get();
+            var openDict = (openBalances.Models ?? new List<OpenRegisterBalance>())
+                .Where(o => !string.IsNullOrWhiteSpace(o.RegisterId))
+                .ToDictionary(o => o.RegisterId!, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var reg in openRegisters)
+            {
+                if (reg.Id != null && openDict.TryGetValue(reg.Id, out var openBal))
+                {
+                    reg.CurrentBalance = Math.Round(openBal.ExpectedBalance, 2);
+                }
+                else if (forCurrentDriverOnly && string.Equals(reg.DriverId, CurrentUserId, StringComparison.OrdinalIgnoreCase))
+                {
+                    var balanceResp = await _supabaseService.Client.Rpc("get_user_cash_balance", new Dictionary<string, object> { { "arg_user_id", CurrentUserId } });
+                    if (balanceResp?.Content != null &&
+                        decimal.TryParse(balanceResp.Content.Trim('"'), NumberStyles.Any, CultureInfo.InvariantCulture, out var liveBal))
+                    {
+                        reg.CurrentBalance = Math.Round(liveBal, 2);
+                    }
+                }
             }
         }
 
@@ -557,6 +693,7 @@ namespace StoreFlow.Desktop.Services
                 .Get();
 
             var registers = response.Models ?? new List<CashRegister>();
+            await ApplyOpenRegisterBalancesAsync(registers, forCurrentDriverOnly: true);
             await PopulateDriverNamesAsync(registers);
             return registers;
         }

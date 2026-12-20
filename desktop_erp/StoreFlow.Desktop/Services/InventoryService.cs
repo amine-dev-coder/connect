@@ -68,6 +68,28 @@ namespace StoreFlow.Desktop.Services
             return new List<InventoryTrendItem>();
         }
 
+        public async Task<decimal> GetPositiveFifoStockAsync(Guid productId, decimal fallback = 0m)
+        {
+            try
+            {
+                var response = await _supabase.Rpc("get_product_positive_fifo_qty", new Dictionary<string, object>
+                {
+                    { "p_product_id", productId }
+                });
+                var raw = response?.Content?.Trim().Trim('"');
+                if (!string.IsNullOrWhiteSpace(raw) &&
+                    decimal.TryParse(raw, System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out var qty))
+                {
+                    return qty;
+                }
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine($"GetPositiveFifoStockAsync Error: {ex.Message}");
+            }
+            return Math.Max(0m, fallback);
+        }
+
         public async Task<(bool Success, string Message)> ProcessStockAdjustmentAsync(Guid productId, decimal qty, decimal cost, string reason, Guid driverId, Guid? registerId = null)
         {
             try
@@ -83,6 +105,7 @@ namespace StoreFlow.Desktop.Services
                 };
 
                 await _supabase.Rpc("process_stock_adjustment", parameters);
+                (App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache)?.InvalidateProducts();
                 return (true, "Ajustement de stock enregistré avec succès.");
             }
             catch (Exception ex)

@@ -10,7 +10,8 @@
         MinWidth="960" MinHeight="620"
         WindowStartupLocation="CenterOwner"
         Background="#F8FAFC"
-        FlowDirection="LeftToRight">
+        FlowDirection="LeftToRight"
+        PreviewKeyDown="Window_PreviewKeyDown">
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -45,7 +46,7 @@
         </Style>
 
         <Style x:Key="PrimaryBtn" TargetType="Button">
-            <Setter Property="Background" Value="#2563EB"/>
+            <Setter Property="Background" Value="#4F46E5"/>
             <Setter Property="Foreground" Value="White"/>
             <Setter Property="BorderThickness" Value="0"/>
             <Setter Property="Padding" Value="13,7"/>
@@ -60,7 +61,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#1D4ED8"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#4338CA"/>
                             </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter TargetName="Bd" Property="Background" Value="#94A3B8"/>
@@ -468,7 +469,7 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="🔍" FontSize="13" Foreground="#94A3B8" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            <TextBox Grid.Column="1" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                            <TextBox x:Name="SearchInput" Grid.Column="1" Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                      BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" FontSize="12.5" Foreground="#0F172A"/>
                             <TextBlock Grid.Column="1" Text="Rechercher par réf. pièce (#FAC, #ACH...), client/fournisseur, opérateur ou note..."
                                        Foreground="#94A3B8" FontSize="12" VerticalAlignment="Center" IsHitTestVisible="False">

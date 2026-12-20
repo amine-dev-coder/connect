@@ -11,10 +11,10 @@ namespace StoreFlow.Desktop.ViewModels
     public partial class MainViewModel : ObservableObject
     {
         [ObservableProperty]
-        private string _title = "CONNECT - Dashboard";
+        private string _title = "CONNECT - Tableau de bord";
 
         [ObservableProperty]
-        private object _currentView;
+        private object? _currentView;
 
         [ObservableProperty]
         private string _adminName = "Administrateur";
@@ -38,12 +38,12 @@ namespace StoreFlow.Desktop.ViewModels
         private bool _isDriverUser;
 
         [ObservableProperty]
-        private string _roleSubtitle = "Admin Panel";
+        private string _roleSubtitle = "Administration";
 
         [ObservableProperty]
         private string _roleBadgeText = "Admin";
 
-        partial void OnCurrentViewChanging(object oldValue, object newValue)
+        partial void OnCurrentViewChanging(object? oldValue, object? newValue)
         {
             if (oldValue is IDisposable disposable && !ReferenceEquals(oldValue, newValue))
             {
@@ -90,13 +90,31 @@ namespace StoreFlow.Desktop.ViewModels
             var role = profile?.Role?.Trim().ToLowerInvariant();
             IsAdminUser = role == "admin";
             IsDriverUser = role == "driver";
-            RoleSubtitle = IsAdminUser ? "Admin Panel" : (IsDriverUser ? "Espace Vendeur" : "Session");
+            RoleSubtitle = IsAdminUser ? "Administration" : (IsDriverUser ? "Espace Vendeur" : "Session");
             RoleBadgeText = IsAdminUser ? "Admin" : (IsDriverUser ? "Vendeur" : "");
         }
 
-        private bool RequireAdmin(string featureName)
+        private async System.Threading.Tasks.Task<bool> RequireAdminAsync(string featureName)
         {
+            if (_supabaseService == null)
+                return false;
+
+            var profile = await _supabaseService.GetCurrentUserProfileAsync(forceRefresh: true);
+            ApplyAdminProfile(profile);
+
+            if (profile?.IsActive == false)
+            {
+                System.Windows.MessageBox.Show(
+                    "Ce compte a été désactivé par l'administrateur.",
+                    "Compte désactivé",
+                    System.Windows.MessageBoxButton.OK,
+                    System.Windows.MessageBoxImage.Warning);
+                await LogoutAsync();
+                return false;
+            }
+
             if (IsAdminUser) return true;
+
             System.Windows.MessageBox.Show(
                 $"Accès refusé : le module « {featureName} » est réservé aux administrateurs.",
                 "Accès restreint",
@@ -127,7 +145,7 @@ namespace StoreFlow.Desktop.ViewModels
                 NavigateToDriverDashboard();
                 return;
             }
-            Title = "CONNECT - Dashboard";
+            Title = "CONNECT - Tableau de bord";
             var vm = _serviceProvider.GetService(typeof(DashboardViewModel)) as DashboardViewModel;
             if (vm != null)
             {
@@ -149,7 +167,7 @@ namespace StoreFlow.Desktop.ViewModels
                     {
                         case "sales": NavigateToSales(); break;
                         case "debts": NavigateToCustomerDebts(); break;
-                        case "cash": NavigateToCashRegisters(); break;
+                        case "cash": _ = NavigateToCashRegistersAsync(); break;
                     }
                 });
                 _ = vm.InitializeAsync();
@@ -193,7 +211,7 @@ namespace StoreFlow.Desktop.ViewModels
             if (vm != null)
             {
                 vm.IsClientContext = true;
-                vm.LoadDataAsync();
+                _ = vm.LoadDataAsync();
                 CurrentView = vm;
             }
         }
@@ -206,7 +224,7 @@ namespace StoreFlow.Desktop.ViewModels
             if (vm != null)
             {
                 vm.IsClientContext = true;
-                vm.LoadDataAsync();
+                _ = vm.LoadDataAsync();
                 CurrentView = vm;
             }
         }
@@ -226,7 +244,7 @@ namespace StoreFlow.Desktop.ViewModels
             if (vm != null)
             {
                 vm.IsClientContext = false;
-                vm.LoadDataAsync();
+                _ = vm.LoadDataAsync();
                 CurrentView = vm;
             }
         }
@@ -239,7 +257,7 @@ namespace StoreFlow.Desktop.ViewModels
             if (vm != null)
             {
                 vm.IsClientContext = false;
-                vm.LoadDataAsync();
+                _ = vm.LoadDataAsync();
                 CurrentView = vm;
             }
         }
@@ -273,9 +291,9 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void NavigateToExpenses()
+        private async System.Threading.Tasks.Task NavigateToExpensesAsync()
         {
-            if (!RequireAdmin("Dépenses")) return;
+            if (!await RequireAdminAsync("Dépenses")) return;
             Title = "CONNECT - Gestion des Dépenses";
             var vm = (ExpensesViewModel)_serviceProvider.GetService(typeof(ExpensesViewModel));
             _ = vm.InitializeAsync();
@@ -283,7 +301,7 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void NavigateToCashRegisters()
+        private async System.Threading.Tasks.Task NavigateToCashRegistersAsync()
         {
             if (IsDriverUser && !IsAdminUser)
             {
@@ -297,7 +315,7 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-            if (!RequireAdmin("Trésorerie")) return;
+            if (!await RequireAdminAsync("Trésorerie")) return;
             Title = "CONNECT - Trésorerie (Caisses)";
             var vm = (CashRegistersViewModel)_serviceProvider.GetService(typeof(CashRegistersViewModel));
             _ = vm.InitializeAsync();
@@ -307,16 +325,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async System.Threading.Tasks.Task NavigateToSettingsAsync()
         {
-            var profile = _supabaseService?.CurrentUserProfile ?? await (_supabaseService?.GetCurrentUserProfileAsync() ?? Task.FromResult<Profile?>(null));
-            if (profile == null || !string.Equals(profile.Role?.Trim(), "admin", StringComparison.OrdinalIgnoreCase))
-            {
-                System.Windows.MessageBox.Show(
-                    "Accès refusé : seul un administrateur peut modifier la configuration de l'entreprise.",
-                    "Accès restreint",
-                    System.Windows.MessageBoxButton.OK,
-                    System.Windows.MessageBoxImage.Warning);
-                return;
-            }
+            if (!await RequireAdminAsync("Configuration de l'entreprise")) return;
 
             Title = "CONNECT - Configuration";
             var vm = (CompanySettingsViewModel)_serviceProvider.GetService(typeof(CompanySettingsViewModel));
@@ -327,16 +336,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async System.Threading.Tasks.Task NavigateToCloudBackupsAsync()
         {
-            var profile = _supabaseService?.CurrentUserProfile ?? await (_supabaseService?.GetCurrentUserProfileAsync() ?? Task.FromResult<Profile?>(null));
-            if (profile == null || !string.Equals(profile.Role?.Trim(), "admin", StringComparison.OrdinalIgnoreCase))
-            {
-                System.Windows.MessageBox.Show(
-                    "Accès refusé : seul un administrateur peut accéder au module Sauvegardes & Restauration.",
-                    "Accès restreint",
-                    System.Windows.MessageBoxButton.OK,
-                    System.Windows.MessageBoxImage.Warning);
-                return;
-            }
+            if (!await RequireAdminAsync("Sauvegardes & Restauration")) return;
 
             Title = "CONNECT - Sauvegardes & Restauration";
             var vm = _serviceProvider.GetService(typeof(CloudBackupViewModel)) as CloudBackupViewModel;
@@ -350,25 +350,17 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void NavigateToKpiSettings()
+        private async System.Threading.Tasks.Task NavigateToKpiSettingsAsync()
         {
-            if (!RequireAdmin("Objectifs & KPIs")) return;
+            if (!await RequireAdminAsync("Objectifs & KPIs")) return;
             Title = "CONNECT - Objectifs & KPIs";
             CurrentView = _serviceProvider.GetService(typeof(KpiTargetSettingsViewModel));
         }
 
         [RelayCommand]
-        private void NavigateToInventory()
+        private async System.Threading.Tasks.Task NavigateToCollectionRemindersAsync()
         {
-            if (!RequireAdmin("Gestion des Stocks")) return;
-            Title = "CONNECT - Gestion des Stocks (FIFO)";
-            CurrentView = _serviceProvider.GetService(typeof(InventoryViewModel));
-        }
-
-        [RelayCommand]
-        private void NavigateToCollectionReminders()
-        {
-            if (!RequireAdmin("Rappels de Recouvrement")) return;
+            if (!await RequireAdminAsync("Rappels de Recouvrement")) return;
             Title = "CONNECT - Rappels de Recouvrement";
             var vm = _serviceProvider.GetService(typeof(CollectionRemindersViewModel)) as CollectionRemindersViewModel;
             if (vm != null)
@@ -379,9 +371,9 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void NavigateToFinancialReport(string? targetTab)
+        private async System.Threading.Tasks.Task NavigateToFinancialReportAsync(string? targetTab)
         {
-            if (!RequireAdmin("Rapport Financier")) return;
+            if (!await RequireAdminAsync("Rapport Financier")) return;
             Title = "CONNECT - Analytique & Rapports Financiers";
             var vm = _serviceProvider.GetService(typeof(AnalyticsViewModel)) as AnalyticsViewModel;
             if (vm == null) return;
@@ -433,7 +425,7 @@ namespace StoreFlow.Desktop.ViewModels
             AdminInitials = "A";
             IsAdminUser = false;
             IsDriverUser = false;
-            RoleSubtitle = "Admin Panel";
+            RoleSubtitle = "Administration";
             RoleBadgeText = "Admin";
 
             var dashboardVm = _serviceProvider.GetService(typeof(DashboardViewModel)) as DashboardViewModel;

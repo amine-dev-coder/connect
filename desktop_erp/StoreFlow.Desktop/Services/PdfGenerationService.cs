@@ -161,6 +161,23 @@ namespace StoreFlow.Desktop.Services
             });
         }
 
+        private static void WritePrefixedLocalizedText(IContainer container, string prefix, string? value, Func<TextStyle, TextStyle>? style = null)
+        {
+            var safe = string.IsNullOrWhiteSpace(value) ? "—" : value;
+            container.Text(t =>
+            {
+                var pre = t.Span(prefix);
+                var val = t.Span(safe);
+                if (ContainsArabic(safe))
+                    val.DirectionFromRightToLeft();
+                if (style != null)
+                {
+                    pre.Style(style(TextStyle.Default));
+                    val.Style(style(TextStyle.Default));
+                }
+            });
+        }
+
         private static string FormatMoney(decimal amount) => $"{amount:N2} DA";
 
         private static string BuildLegalIdentifiersLine(CompanySettings? settings)
@@ -232,11 +249,11 @@ namespace StoreFlow.Desktop.Services
                     row.RelativeItem(1.0f).AlignRight().Column(right =>
                     {
                         right.Spacing(2);
-                        right.Item().AlignRight().Text(title).FontSize(13).Bold().FontColor("#0F172A");
+                        WriteLocalizedText(right.Item().AlignRight(), title, s => s.FontSize(13).Bold().FontColor("#0F172A"));
                         if (!string.IsNullOrWhiteSpace(subtitle))
-                            right.Item().AlignRight().Text(subtitle).FontSize(8.5f).SemiBold().FontColor("#475569");
+                            WriteLocalizedText(right.Item().AlignRight(), subtitle, s => s.FontSize(8.5f).SemiBold().FontColor("#475569"));
                         if (!string.IsNullOrWhiteSpace(rightMetaLine))
-                            right.Item().AlignRight().Text(rightMetaLine).FontSize(8f).FontColor("#64748B");
+                            WriteLocalizedText(right.Item().AlignRight(), rightMetaLine, s => s.FontSize(8f).FontColor("#64748B"));
                         right.Item().AlignRight().Text($"Édité le {AlgiersTimeHelper.Now:dd/MM/yyyy HH:mm} (Alger)").FontSize(7.5f).FontColor("#64748B");
                     });
                 });
@@ -251,7 +268,7 @@ namespace StoreFlow.Desktop.Services
                 col.Item().LineHorizontal(0.5f).LineColor("#E2E8F0");
                 col.Item().PaddingTop(4).Row(r =>
                 {
-                    r.RelativeItem().Text(documentLabel).FontSize(8).FontColor("#64748B");
+                    WriteLocalizedText(r.RelativeItem(), documentLabel, s => s.FontSize(8).FontColor("#64748B"));
                     r.ConstantItem(130).AlignRight().Text(x =>
                     {
                         x.Span("Page ").FontSize(8).FontColor("#64748B");
@@ -291,6 +308,9 @@ namespace StoreFlow.Desktop.Services
             };
         }
 
+        private static Task<string> SaveAndOpenPdfAsync(Document document, string fileName) =>
+            Task.Run(() => SaveAndOpenPdf(document, fileName));
+
         private static string SaveAndOpenPdf(Document document, string fileName)
         {
             var outputDir = Path.Combine(Path.GetTempPath(), "StoreFlow_PDFs");
@@ -304,7 +324,17 @@ namespace StoreFlow.Desktop.Services
                 cleanName += ".pdf";
 
             var filePath = Path.Combine(outputDir, cleanName);
-            document.GeneratePdf(filePath);
+            try
+            {
+                document.GeneratePdf(filePath);
+            }
+            catch (IOException)
+            {
+                var stem = Path.GetFileNameWithoutExtension(cleanName);
+                var uniqueName = $"{stem}_{AlgiersTimeHelper.Now:HHmmss}_{Guid.NewGuid():N}"[..Math.Min(stem.Length + 12, stem.Length + 12)];
+                filePath = Path.Combine(outputDir, $"{stem}_{AlgiersTimeHelper.Now:yyyyMMdd_HHmmss}_{Guid.NewGuid().ToString("N")[..4]}.pdf");
+                document.GeneratePdf(filePath);
+            }
 
             try
             {

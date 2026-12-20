@@ -63,6 +63,9 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private int _pendingRemindersCount;
 
         // Strict context-isolated UI properties
+        public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanShowRemindersButton => IsAdmin && IsClientContext;
+
         public string PageTitle => IsClientContext ? "Créances Clients" : "Dettes Fournisseurs";
         public string PageSubtitle => IsClientContext
             ? "Suivi des créances clients, factures impayées (#FAC-), ancienneté et encaissements FIFO / PE"
@@ -102,6 +105,7 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(CreditsKpiTitle));
             OnPropertyChanged(nameof(SearchPlaceholder));
             OnPropertyChanged(nameof(InvoicesHeaderLabel));
+            OnPropertyChanged(nameof(CanShowRemindersButton));
         }
 
         partial void OnSelectedDebtorChanged(DebtorWorkspaceItemDto? value)
@@ -306,7 +310,9 @@ namespace StoreFlow.Desktop.ViewModels
                     dlg.PaymentMethod,
                     dlg.Notes,
                     userId,
-                    dlg.SelectedRegisterId);
+                    dlg.SelectedRegisterId,
+                    Guid.NewGuid().ToString("N"),
+                    dlg.PaymentDiscount);
 
                 if (!allocRes.Success)
                 {
@@ -314,9 +320,12 @@ namespace StoreFlow.Desktop.ViewModels
                     return;
                 }
 
+                var settledDesc = dlg.PaymentDiscount > 0m
+                    ? $"{dlg.PaymentAmount:N2} DA + remise {dlg.PaymentDiscount:N2} DA"
+                    : $"{dlg.PaymentAmount:N2} DA";
                 StatusMessage = IsClientContext
-                    ? $"Encaissement de {dlg.PaymentAmount:N2} DA enregistré pour {target.Name} (Nouveau solde : {allocRes.NewDebt:N2} DA)."
-                    : $"Règlement de {dlg.PaymentAmount:N2} DA enregistré pour {target.Name} (Nouveau solde : {allocRes.NewDebt:N2} DA).";
+                    ? $"Encaissement ({settledDesc}) enregistré pour {target.Name} (Nouveau solde : {allocRes.NewDebt:N2} DA)."
+                    : $"Règlement ({settledDesc}) enregistré pour {target.Name} (Nouveau solde : {allocRes.NewDebt:N2} DA).";
 
                 if (dlg.PrintReceipt && !string.IsNullOrWhiteSpace(allocRes.TransactionId))
                 {
@@ -536,13 +545,18 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenCollectionRemindersAsync()
         {
-            if (!IsClientContext) return;
+            if (!IsAdmin || !IsClientContext) return;
             IsCollectionRemindersVisible = true;
             await CollectionRemindersVM.LoadDataAsync();
         }
 
         private async Task LoadPendingRemindersCountAsync()
         {
+            if (!IsAdmin)
+            {
+                PendingRemindersCount = 0;
+                return;
+            }
             try
             {
                 PendingRemindersCount = await _supabaseService.Client.From<CollectionReminder>()

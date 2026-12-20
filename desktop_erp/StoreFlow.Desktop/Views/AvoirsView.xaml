@@ -446,18 +446,18 @@
                                             <Button Content="✓ Valider"
                                                     Command="{Binding DataContext.ValidateAvoirCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}"
-                                                    Visibility="{Binding IsDraftAvoir, Converter={StaticResource BoolToVis}}"
+                                                    Visibility="{Binding CanEdit, Converter={StaticResource BoolToVis}}"
                                                     Background="#ECFDF5" Foreground="#047857" BorderBrush="#A7F3D0"
                                                     Style="{StaticResource RowActionBtn}" ToolTip="Valider l'avoir et impacter le stock / compte tiers"/>
                                             <Button Content="✎ Éditer"
                                                     Command="{Binding DataContext.EditAvoirCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}"
-                                                    Visibility="{Binding IsDraftAvoir, Converter={StaticResource BoolToVis}}"
+                                                    Visibility="{Binding CanEdit, Converter={StaticResource BoolToVis}}"
                                                     Style="{StaticResource RowActionBtn}" ToolTip="Modifier le brouillon"/>
                                             <Button Content="🗑"
                                                     Command="{Binding DataContext.DeleteAvoirCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}"
-                                                    Visibility="{Binding IsDraftAvoir, Converter={StaticResource BoolToVis}}"
+                                                    Visibility="{Binding CanDelete, Converter={StaticResource BoolToVis}}"
                                                     Foreground="#DC2626" Background="#FEF2F2" BorderBrush="#FECACA"
                                                     Style="{StaticResource RowActionBtn}" ToolTip="Supprimer ce brouillon"/>
 

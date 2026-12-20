@@ -904,14 +904,18 @@ namespace StoreFlow.Desktop.ViewModels
                     AmountPaid,
                     PaymentMethod,
                     PurchaseNotes,
-                    regId);
+                    regId,
+                    clientRequestId: Guid.NewGuid().ToString("N"));
 
                 LastSavedPurchase = res;
                 LastSavedSupplierName = supName;
                 OnPropertyChanged(nameof(HasLastSavedPurchase));
 
+                string fifoNote = res.ExcessFifoPaid > 0m
+                    ? $" (Facture : {res.InvoiceAmountPaid:N2} DA + Excédent FIFO : {res.ExcessFifoPaid:N2} DA)"
+                    : string.Empty;
                 string priceNote = updatedCount > 0 ? $" | {updatedCount} tarif(s) catalogue mis à jour" : "";
-                SuccessMessage = $"Achat {res.DocRef} enregistré pour « {supName} » — Net : {res.TotalAmount:N2} DA | Payé : {res.AmountPaid:N2} DA{priceNote}.";
+                SuccessMessage = $"Achat {res.DocRef} enregistré pour « {supName} » — Net : {res.TotalAmount:N2} DA | Payé : {res.AmountPaid:N2} DA{fifoNote}{priceNote}.";
 
                 var patchLines = CartItems.Select(ci => (
                     ci.ProductId,

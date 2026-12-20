@@ -18,7 +18,8 @@ namespace StoreFlow.Desktop.Services
             string paymentMethod,
             string? notes,
             Guid? registerId,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken = default,
+            string? clientRequestId = null);
 
         Task<string> CreatePurchaseAsync(
             Profile supplier,

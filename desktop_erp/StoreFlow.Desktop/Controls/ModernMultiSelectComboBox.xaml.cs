@@ -14,6 +14,28 @@ namespace StoreFlow.Desktop.Controls
         public ModernMultiSelectComboBox()
         {
             InitializeComponent();
+            Loaded += OnControlLoaded;
+            Unloaded += OnControlUnloaded;
+        }
+
+        private void OnControlLoaded(object sender, RoutedEventArgs e)
+        {
+            if (ItemsSource is INotifyCollectionChanged collection)
+            {
+                collection.CollectionChanged -= OnCollectionChanged;
+                collection.CollectionChanged += OnCollectionChanged;
+            }
+            AttachItemPropertyChangeHandlers(ItemsSource);
+        }
+
+        private void OnControlUnloaded(object sender, RoutedEventArgs e)
+        {
+            if (ItemsSource is INotifyCollectionChanged collection)
+            {
+                collection.CollectionChanged -= OnCollectionChanged;
+            }
+            DetachItemPropertyChangeHandlers(ItemsSource);
+            _snapshot.Clear();
         }
 
         public static readonly DependencyProperty ItemsSourceProperty =
@@ -37,13 +59,16 @@ namespace StoreFlow.Desktop.Controls
         private static void OnItemsSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             var control = (ModernMultiSelectComboBox)d;
+            control._snapshot.Clear();
             if (e.OldValue is INotifyCollectionChanged oldCollection)
             {
                 oldCollection.CollectionChanged -= control.OnCollectionChanged;
             }
+            control.DetachItemPropertyChangeHandlers(e.OldValue as IEnumerable);
 
             if (e.NewValue is INotifyCollectionChanged newCollection)
             {
+                newCollection.CollectionChanged -= control.OnCollectionChanged;
                 newCollection.CollectionChanged += control.OnCollectionChanged;
             }
 
@@ -75,12 +100,11 @@ namespace StoreFlow.Desktop.Controls
             {
                 foreach (var item in ItemsSource)
                 {
-                    if (item is INotifyPropertyChanged npc)
+                    if (item is INotifyPropertyChanged)
                     {
                         var prop = item.GetType().GetProperty("IsSelected");
-                        if (prop != null)
+                        if (prop != null && prop.GetValue(item) is bool isSelected)
                         {
-                            bool isSelected = (bool)prop.GetValue(item);
                             _snapshot[item] = isSelected;
                         }
                     }
@@ -113,7 +137,7 @@ namespace StoreFlow.Desktop.Controls
             ApplyCommand?.Execute(null);
         }
 
-        private void OnCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
+        private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
             if (e.OldItems != null)
             {
@@ -140,7 +164,7 @@ namespace StoreFlow.Desktop.Controls
             UpdateHeaderText();
         }
 
-        private void AttachItemPropertyChangeHandlers(IEnumerable items)
+        private void AttachItemPropertyChangeHandlers(IEnumerable? items)
         {
             if (items == null) return;
             foreach (var item in items)
@@ -153,7 +177,19 @@ namespace StoreFlow.Desktop.Controls
             }
         }
 
-        private void Item_PropertyChanged(object sender, PropertyChangedEventArgs e)
+        private void DetachItemPropertyChangeHandlers(IEnumerable? items)
+        {
+            if (items == null) return;
+            foreach (var item in items)
+            {
+                if (item is INotifyPropertyChanged npc)
+                {
+                    npc.PropertyChanged -= Item_PropertyChanged;
+                }
+            }
+        }
+
+        private void Item_PropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
             if (e.PropertyName == "IsSelected")
             {
@@ -161,7 +197,7 @@ namespace StoreFlow.Desktop.Controls
             }
         }
 
-        private string _headerText;
+        private string _headerText = string.Empty;
         public string HeaderText
         {
             get => _headerText;
@@ -229,7 +265,7 @@ namespace StoreFlow.Desktop.Controls
             }
         }
 
-        public event PropertyChangedEventHandler PropertyChanged;
+        public event PropertyChangedEventHandler? PropertyChanged;
 
         // Ensure popup closes when clicking outside
         protected override void OnPreviewMouseDown(MouseButtonEventArgs e)

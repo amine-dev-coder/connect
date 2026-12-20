@@ -9,9 +9,13 @@ namespace StoreFlow.Desktop.Services
     public class CustomerService : ICustomerService
     {
         private readonly Client _supabase;
+        private readonly SupabaseService _supabaseService;
+
+        public bool IsAdmin => _supabaseService.IsAdmin;
 
         public CustomerService(SupabaseService supabaseService)
         {
+            _supabaseService = supabaseService;
             _supabase = supabaseService.Client;
         }
 
@@ -60,13 +64,19 @@ namespace StoreFlow.Desktop.Services
         public async Task<bool> AddCustomerAsync(Profile customer)
         {
             ArgumentNullException.ThrowIfNull(customer);
+            if (string.IsNullOrWhiteSpace(customer.Id))
+                customer.Id = Guid.NewGuid().ToString();
+            if (string.IsNullOrWhiteSpace(customer.Email))
+                customer.Email = $"customer_{Guid.NewGuid():N}"[..21] + "@storeflow.int";
             customer.Role = "customer";
-            customer.CreatedAt = DateTime.UtcNow;
+            customer.CreatedAt ??= DateTime.UtcNow;
+            customer.TotalDebt = _supabaseService.IsAdmin ? Math.Round(customer.TotalDebt ?? 0m, 2) : 0m;
             var response = await _supabase.From<Profile>().Insert(customer);
             if (response.Models == null || response.Models.Count == 0)
             {
                 throw new Exception("L'insertion a échoué : 0 ligne ajoutée (Vérifiez les permissions RLS).");
             }
+            InvalidateCustomerCache();
             return true;
         }
 
@@ -74,11 +84,51 @@ namespace StoreFlow.Desktop.Services
         {
             ArgumentNullException.ThrowIfNull(customer);
             ArgumentNullException.ThrowIfNullOrWhiteSpace(customer.Id);
-            var response = await _supabase.From<Profile>().Update(customer);
+
+            if (_supabaseService.IsAdmin)
+            {
+                await _supabase.Rpc("admin_upsert_party_profile", new Dictionary<string, object?>
+                {
+                    { "p_id", customer.Id },
+                    { "p_party_type", "customer" },
+                    { "p_name", customer.Name?.Trim() ?? string.Empty },
+                    { "p_phone", string.IsNullOrWhiteSpace(customer.Phone) ? null : customer.Phone.Trim() },
+                    { "p_address", string.IsNullOrWhiteSpace(customer.Address) ? null : customer.Address.Trim() },
+                    { "p_wilaya_id", customer.WilayaId },
+                    { "p_commune_id", customer.CommuneId },
+                    { "p_contact_name", null },
+                    { "p_rc", null },
+                    { "p_nif", null }
+                });
+
+                if (!string.IsNullOrWhiteSpace(customer.Email))
+                {
+                    await _supabase.From<Profile>()
+                        .Where(p => p.Id == customer.Id)
+                        .Set(p => p.Email!, customer.Email.Trim())
+                        .Update();
+                }
+
+                InvalidateCustomerCache();
+                return true;
+            }
+
+            var response = await _supabase.From<Profile>()
+                .Where(p => p.Id == customer.Id)
+                .Set(p => p.Name!, customer.Name?.Trim() ?? string.Empty)
+                .Set(p => p.Phone!, string.IsNullOrWhiteSpace(customer.Phone) ? null : customer.Phone.Trim())
+                .Set(p => p.Email!, string.IsNullOrWhiteSpace(customer.Email) ? null : customer.Email.Trim())
+                .Set(p => p.Address!, string.IsNullOrWhiteSpace(customer.Address) ? null : customer.Address.Trim())
+                .Set(p => p.WilayaId!, customer.WilayaId)
+                .Set(p => p.CommuneId!, customer.CommuneId)
+                .Set(p => p.UpdatedAt!, DateTime.UtcNow)
+                .Update();
+
             if (response.Models == null || response.Models.Count == 0)
             {
                 throw new Exception("La mise à jour a échoué : 0 ligne modifiée (Vérifiez les permissions RLS ou la clé primaire).");
             }
+            InvalidateCustomerCache();
             return true;
         }
 
@@ -89,7 +139,13 @@ namespace StoreFlow.Desktop.Services
             {
                 { "p_party_id", customerId }
             });
+            InvalidateCustomerCache();
             return true;
+        }
+
+        private static void InvalidateCustomerCache()
+        {
+            (App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache)?.InvalidateParties("customer");
         }
 
         public async Task<bool> CustomerExistsAsync(string name, string phone)
@@ -147,6 +203,7 @@ namespace StoreFlow.Desktop.Services
             {
                 throw new Exception("L'insertion a échoué.");
             }
+            InvalidateCustomerCache();
             return response.Models[0];
         }
 
@@ -176,6 +233,7 @@ namespace StoreFlow.Desktop.Services
                 insertedCount += response.Models?.Count ?? batch.Count;
             }
 
+            InvalidateCustomerCache();
             return insertedCount;
         }
     }

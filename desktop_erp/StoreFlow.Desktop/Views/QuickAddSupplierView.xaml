@@ -116,11 +116,21 @@
 
                         <TextBlock Text="Dette initiale / Solde (DA)" FontWeight="SemiBold" Foreground="#64748B" Margin="0,0,0,5"/>
                         <TextBox Text="{Binding SoldeInitial, UpdateSourceTrigger=PropertyChanged, StringFormat='{}{0:0.##}'}"
-                                 IsEnabled="{Binding IsCreateMode}"
+                                 IsEnabled="{Binding CanSetInitialDebt}"
                                  Height="35" Padding="8,0" VerticalContentAlignment="Center"/>
-                        <TextBlock Text="🔒 En mode modification, le solde fournisseur ne peut être ajusté que via les achats, avoirs ou règlements."
-                                   Visibility="{Binding IsEditMode, Converter={StaticResource BoolToVis}}"
-                                   FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                        <TextBlock Text="🔒 Le solde initial est réservé à la création par un administrateur ; les ajustements se font via les achats, avoirs ou règlements."
+                                   FontSize="11.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,4,0,8">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding CanSetInitialDebt}" Value="False">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
 
                         <!-- Error Message -->
                         <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,8,0,0">

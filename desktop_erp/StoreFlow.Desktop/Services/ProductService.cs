@@ -47,10 +47,17 @@ namespace StoreFlow.Desktop.Services
             return null;
         }
 
+        private static void InvalidateProductCache()
+        {
+            (App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache)?.InvalidateProducts();
+        }
+
         public async Task<bool> UpdateProductAsync(Product product)
         {
             var response = await _supabase.From<Product>().Update(product);
-            return response.Models != null && response.Models.Count > 0;
+            bool ok = response.Models != null && response.Models.Count > 0;
+            if (ok) InvalidateProductCache();
+            return ok;
         }
 
         public async Task<(bool Success, string Message)> UpdateProductMetadataAsync(
@@ -90,6 +97,7 @@ namespace StoreFlow.Desktop.Services
                     return (false, "La mise à jour a été refusée ou le produit est introuvable.");
                 }
 
+                InvalidateProductCache();
                 return (true, "Produit mis à jour avec succès.");
             }
             catch (Exception ex)
@@ -135,6 +143,7 @@ namespace StoreFlow.Desktop.Services
             {
                 throw new Exception("L'insertion du produit a échoué (droits ou validation).");
             }
+            InvalidateProductCache();
             return response.Models[0];
         }
 
@@ -179,6 +188,8 @@ namespace StoreFlow.Desktop.Services
                     TotalProducts = sumTok.Value<int?>("total_products") ?? 0,
                     ActiveCount = sumTok.Value<int?>("active_count") ?? 0,
                     InactiveCount = sumTok.Value<int?>("inactive_count") ?? 0,
+                    InStockCount = sumTok.Value<int?>("in_stock_count") ?? 0,
+                    NormalStockCount = sumTok.Value<int?>("normal_stock_count") ?? 0,
                     LowStockCount = sumTok.Value<int?>("low_stock_count") ?? 0,
                     OutOrNegativeCount = sumTok.Value<int?>("out_or_negative_count") ?? 0,
                     NegativeStockCount = sumTok.Value<int?>("negative_stock_count") ?? 0,
@@ -357,6 +368,7 @@ namespace StoreFlow.Desktop.Services
             if (resp.Models == null || resp.Models.Count == 0)
                 throw new Exception("Impossible de créer la catégorie (permissions insuffisantes).");
 
+            InvalidateProductCache();
             return resp.Models[0];
         }
 
@@ -370,6 +382,7 @@ namespace StoreFlow.Desktop.Services
                     { "p_hard_delete", hardDelete }
                 });
 
+                InvalidateProductCache();
                 if (response != null && !string.IsNullOrWhiteSpace(response.Content))
                 {
                     var obj = JObject.Parse(response.Content);
@@ -395,6 +408,7 @@ namespace StoreFlow.Desktop.Services
                 {
                     { "p_product_id", productId.ToString() }
                 });
+                InvalidateProductCache();
                 return (true, "Produit réactivé avec succès.");
             }
             catch (Exception ex)
@@ -545,6 +559,8 @@ namespace StoreFlow.Desktop.Services
                 }
             }
 
+            if (created > 0 || updated > 0)
+                InvalidateProductCache();
             return (true, $"Import terminé : {created} créé(s), {updated} mis à jour, {skipped} ignoré(s).", created, updated, skipped, errors);
         }
 

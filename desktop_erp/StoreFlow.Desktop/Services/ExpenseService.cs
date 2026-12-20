@@ -117,34 +117,26 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<decimal> GetTotalExpensesAsync(DateTime? startDate = null, DateTime? endDate = null)
         {
-            try
+            var parameters = new Dictionary<string, object>();
+            if (startDate.HasValue)
             {
-                var parameters = new Dictionary<string, object>();
-                if (startDate.HasValue)
-                {
-                    var sDate = DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Local).ToUniversalTime();
-                    parameters.Add("start_date", sDate.ToString("O"));
-                }
-                if (endDate.HasValue)
-                {
-                    var eDate = DateTime.SpecifyKind(endDate.Value.Date.AddDays(1).AddTicks(-1), DateTimeKind.Local).ToUniversalTime();
-                    parameters.Add("end_date", eDate.ToString("O"));
-                }
+                var sDate = DateTime.SpecifyKind(startDate.Value.Date, DateTimeKind.Local).ToUniversalTime();
+                parameters.Add("start_date", sDate.ToString("O"));
+            }
+            if (endDate.HasValue)
+            {
+                var eDate = DateTime.SpecifyKind(endDate.Value.Date.AddDays(1).AddTicks(-1), DateTimeKind.Local).ToUniversalTime();
+                parameters.Add("end_date", eDate.ToString("O"));
+            }
 
-                var response = await _supabaseService.Client.Rpc("get_total_expenses", parameters);
-                var raw = response?.Content?.Trim().Trim('"');
-                if (!string.IsNullOrWhiteSpace(raw) &&
-                    decimal.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out var total))
-                {
-                    return total;
-                }
-                return 0m;
-            }
-            catch (Exception ex)
+            var response = await _supabaseService.Client.Rpc("get_total_expenses", parameters);
+            var raw = response?.Content?.Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(raw) &&
+                decimal.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out var total))
             {
-                System.Diagnostics.Debug.WriteLine($"Error fetching total expenses: {ex.Message}");
-                return 0m;
+                return total;
             }
+            throw new InvalidOperationException("Réponse invalide lors du chargement du total des dépenses.");
         }
 
         public async Task<ExpensesWorkspaceResult> GetExpensesWorkspaceAsync(
