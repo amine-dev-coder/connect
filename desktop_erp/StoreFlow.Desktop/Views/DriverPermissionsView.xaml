@@ -328,8 +328,17 @@
                     BorderThickness="1" CornerRadius="14" Padding="18">
                 <Grid>
                     <!-- Empty Selection State -->
-                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
-                                Visibility="{Binding HasSelectedDriver, Converter={StaticResource InverseBooleanConverter}}">
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                        <StackPanel.Style>
+                            <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasSelectedDriver}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </StackPanel.Style>
                         <TextBlock Text="🛡️" FontSize="40" HorizontalAlignment="Center" Margin="0,0,0,8"/>
                         <TextBlock Text="Sélectionnez un vendeur dans la liste pour configurer ses permissions."
                                    Foreground="#64748B" FontSize="14" FontWeight="SemiBold"/>

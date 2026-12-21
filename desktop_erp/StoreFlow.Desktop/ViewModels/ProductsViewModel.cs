@@ -484,10 +484,16 @@ namespace StoreFlow.Desktop.ViewModels
 
         public async Task LoadAsync()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
+            var prevCts = _loadCts;
+            _loadCts = null;
+            if (prevCts != null)
+            {
+                try { prevCts.Cancel(); } catch (ObjectDisposedException) { }
+                prevCts.Dispose();
+            }
             var cts = new CancellationTokenSource();
             _loadCts = cts;
+            var token = cts.Token;
 
             IsBusy = true;
             PrevPageCommand.NotifyCanExecuteChanged();
@@ -505,9 +511,9 @@ namespace StoreFlow.Desktop.ViewModels
                     searchColumn: SelectedSearchColumn,
                     page: CurrentPage,
                     pageSize: PageSize,
-                    cancellationToken: cts.Token);
+                    cancellationToken: token);
 
-                if (cts.Token.IsCancellationRequested) return;
+                if (token.IsCancellationRequested) return;
 
                 foreach (var p in pageResult.Items)
                 {
@@ -587,7 +593,7 @@ namespace StoreFlow.Desktop.ViewModels
             }
             finally
             {
-                if (!cts.Token.IsCancellationRequested)
+                if (!token.IsCancellationRequested)
                 {
                     IsBusy = false;
                     PrevPageCommand.NotifyCanExecuteChanged();

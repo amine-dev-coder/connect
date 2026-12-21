@@ -474,7 +474,7 @@
                                     <MultiDataTrigger>
                                         <MultiDataTrigger.Conditions>
                                             <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
-                                            <Condition Binding="{Binding Column.(b:DataGridColumnMenuBehavior.IsMenuEnabled), RelativeSource={RelativeSource Self}}" Value="True"/>
+                                            <Condition Binding="{Binding Path={x:Static b:DataGridColumnMenuBehavior.ColumnIsMenuEnabledPath}, RelativeSource={RelativeSource Self}}" Value="True"/>
                                         </MultiDataTrigger.Conditions>
                                         <Setter TargetName="MenuBtn" Property="Visibility" Value="Visible"/>
                                     </MultiDataTrigger>
@@ -487,10 +487,10 @@
                                     <Trigger Property="SortDirection" Value="Descending">
                                         <Setter TargetName="SortIcon" Property="Text" Value="↓"/>
                                     </Trigger>
-                                    <DataTrigger Binding="{Binding Path=Column.(b:DataGridColumnMenuBehavior.IsFrozen), RelativeSource={RelativeSource Self}}" Value="True">
+                                    <DataTrigger Binding="{Binding Path={x:Static b:DataGridColumnMenuBehavior.ColumnIsFrozenPath}, RelativeSource={RelativeSource Self}}" Value="True">
                                         <Setter TargetName="FrozenIcon" Property="Text" Value="🔒"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding Column.(b:DataGridColumnMenuBehavior.IsMenuEnabled), RelativeSource={RelativeSource Self}}" Value="False">
+                                    <DataTrigger Binding="{Binding Path={x:Static b:DataGridColumnMenuBehavior.ColumnIsMenuEnabledPath}, RelativeSource={RelativeSource Self}}" Value="False">
                                         <Setter TargetName="MenuBtn" Property="Visibility" Value="Collapsed"/>
                                         <Setter TargetName="SortIcon" Property="Visibility" Value="Collapsed"/>
                                         <Setter TargetName="FrozenIcon" Property="Visibility" Value="Collapsed"/>

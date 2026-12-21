@@ -25,6 +25,9 @@ namespace StoreFlow.Desktop.Behaviors
         public static readonly DependencyProperty IsMenuEnabledProperty =
             DependencyProperty.RegisterAttached("IsMenuEnabled", typeof(bool), typeof(DataGridColumnMenuBehavior), new PropertyMetadata(true));
 
+        public static readonly PropertyPath ColumnIsMenuEnabledPath =
+            new PropertyPath("Column.(0)", IsMenuEnabledProperty);
+
         public static bool GetIsMenuEnabled(DependencyObject obj) => (bool)obj.GetValue(IsMenuEnabledProperty);
         public static void SetIsMenuEnabled(DependencyObject obj, bool value) => obj.SetValue(IsMenuEnabledProperty, value);
 
@@ -157,6 +160,9 @@ namespace StoreFlow.Desktop.Behaviors
 
         public static readonly DependencyProperty IsFrozenProperty =
             DependencyProperty.RegisterAttached("IsFrozen", typeof(bool), typeof(DataGridColumnMenuBehavior), new PropertyMetadata(false));
+
+        public static readonly PropertyPath ColumnIsFrozenPath =
+            new PropertyPath("Column.(0)", IsFrozenProperty);
         public static bool GetIsFrozen(DependencyObject obj) => (bool)obj.GetValue(IsFrozenProperty);
         public static void SetIsFrozen(DependencyObject obj, bool value) => obj.SetValue(IsFrozenProperty, value);
 

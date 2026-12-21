@@ -544,10 +544,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task LogoutAsync()
         {
-            if (CurrentView is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
+            // OnCurrentViewChanging disposes the outgoing view once cleanly.
             CurrentView = null!;
 
             if (_supabaseService != null)
