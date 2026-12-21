@@ -1252,29 +1252,19 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
+            var rowLabels = items.Select(x => x.Label).ToArray();
+
             TopClientsSeries = new ISeries[]
             {
-                new RowSeries<decimal>
-                {
-                    Name = "Chiffre d'Affaires",
-                    Values = items.Select(x => x.Revenue).ToArray(),
-                    Fill = new SolidColorPaint(SKColor.Parse("#06B6D4")),
-                    MaxBarWidth = 22
-                },
-                new RowSeries<decimal>
-                {
-                    Name = "Dette Actuelle",
-                    Values = items.Select(x => x.Debt).ToArray(),
-                    Fill = new SolidColorPaint(SKColor.Parse("#EF4444")),
-                    MaxBarWidth = 22
-                }
+                CreateHorizontalBarSeries("Chiffre d'Affaires", items.Select(x => x.Revenue).ToArray(), "#06B6D4", rowLabels),
+                CreateHorizontalBarSeries("Dette Actuelle", items.Select(x => x.Debt).ToArray(), "#EF4444", rowLabels)
             };
 
             TopClientsYAxes = new[]
             {
                 new Axis
                 {
-                    Labels = items.Select(x => x.Label).ToArray(),
+                    Labels = rowLabels,
                     TextSize = 11,
                     IsInverted = true,
                     MinStep = 1,
@@ -1298,31 +1288,20 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-            var profitColor = IsProductsRiskMode ? SKColor.Parse("#EF4444") : SKColor.Parse("#10B981");
+            var rowLabels = items.Select(x => x.Label).ToArray();
+            var profitHex = IsProductsRiskMode ? "#EF4444" : "#10B981";
 
             TopProductsSeries = new ISeries[]
             {
-                new RowSeries<decimal>
-                {
-                    Name = "Chiffre d'Affaires",
-                    Values = items.Select(x => x.Revenue).ToArray(),
-                    Fill = new SolidColorPaint(SKColor.Parse("#4F46E5")),
-                    MaxBarWidth = 22
-                },
-                new RowSeries<decimal>
-                {
-                    Name = "Marge / Bénéfice",
-                    Values = items.Select(x => x.Profit).ToArray(),
-                    Fill = new SolidColorPaint(profitColor),
-                    MaxBarWidth = 22
-                }
+                CreateHorizontalBarSeries("Chiffre d'Affaires", items.Select(x => x.Revenue).ToArray(), "#4F46E5", rowLabels),
+                CreateHorizontalBarSeries("Marge / Bénéfice", items.Select(x => x.Profit).ToArray(), profitHex, rowLabels)
             };
 
             TopProductsYAxes = new[]
             {
                 new Axis
                 {
-                    Labels = items.Select(x => x.Label).ToArray(),
+                    Labels = rowLabels,
                     TextSize = 11,
                     IsInverted = true,
                     MinStep = 1,
@@ -1332,6 +1311,29 @@ namespace StoreFlow.Desktop.ViewModels
             };
 
             HasTopProductsData = true;
+        }
+
+        private static RowSeries<decimal> CreateHorizontalBarSeries(
+            string name,
+            decimal[] values,
+            string hexColor,
+            IReadOnlyList<string> rowLabels)
+        {
+            // LiveChartsCore 2.0.5 RowSeries reads category header via XToolTipLabelFormatter
+            // and series row value via YToolTipLabelFormatter.
+            return new RowSeries<decimal>
+            {
+                Name = name,
+                Values = values,
+                Fill = new SolidColorPaint(SKColor.Parse(hexColor)),
+                MaxBarWidth = 22,
+                XToolTipLabelFormatter = point =>
+                {
+                    int idx = (int)Math.Round(point.Coordinate.SecondaryValue);
+                    return (idx >= 0 && idx < rowLabels.Count) ? rowLabels[idx] : string.Empty;
+                },
+                YToolTipLabelFormatter = point => FormatCurrency((decimal)point.Coordinate.PrimaryValue)
+            };
         }
 
         // ==================== HELPERS ====================
