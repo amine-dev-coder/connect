@@ -52,6 +52,7 @@ namespace StoreFlow.Desktop.Services
     {
         Task<BaseResponse> GetDashboardMasterKpiAsync(Dictionary<string, object> parameters);
         Task<BaseResponse> GetDashboardAnalyticsAsync(Dictionary<string, object> parameters);
+        Task<BaseResponse> GetDriverPerformanceSummaryAsync(DateTime startDate, DateTime endDate);
         Task<BaseResponse> GetActiveClientsForFiltersAsync(Dictionary<string, object> parameters);
         Task<BaseResponse> GetComprehensiveFinancialReportAsync(Dictionary<string, object> parameters);
         Task<BaseResponse> GetAnalyticsPnlAsync(Dictionary<string, object> parameters);

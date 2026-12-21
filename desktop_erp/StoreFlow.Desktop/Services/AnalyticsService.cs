@@ -28,6 +28,16 @@ namespace StoreFlow.Desktop.Services
             return await _supabaseService.Client.Rpc("get_dashboard_analytics", parameters);
         }
 
+        public async Task<BaseResponse> GetDriverPerformanceSummaryAsync(DateTime startDate, DateTime endDate)
+        {
+            var parameters = new Dictionary<string, object>
+            {
+                { "p_start_date", startDate.Date.ToString("yyyy-MM-dd") },
+                { "p_end_date", endDate.Date.ToString("yyyy-MM-dd") }
+            };
+            return await _supabaseService.Client.Rpc("get_driver_performance_summary", parameters);
+        }
+
         public async Task<BaseResponse> GetActiveClientsForFiltersAsync(Dictionary<string, object> parameters)
         {
             ArgumentNullException.ThrowIfNull(parameters);

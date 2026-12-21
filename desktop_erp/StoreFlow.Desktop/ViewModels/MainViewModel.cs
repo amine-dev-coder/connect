@@ -298,6 +298,43 @@ namespace StoreFlow.Desktop.ViewModels
             CurrentView = _serviceProvider.GetService(typeof(ProductsViewModel));
         }
 
+        public void NavigateToProductsFiltered(string stockFilter)
+        {
+            Title = "CONNECT - Gestion des Produits";
+            var vm = _serviceProvider.GetService(typeof(ProductsViewModel)) as ProductsViewModel;
+            if (vm == null) return;
+            vm.ApplyInitialStockFilter(stockFilter);
+            CurrentView = vm;
+        }
+
+        public void NavigateToDebtsFiltered(bool isClientContext, string filterMode)
+        {
+            if (isClientContext && !RequireNavPermission(CanNavCustomerDebts, "Créances Clients")) return;
+            if (!isClientContext && !RequireNavPermission(CanNavSupplierDebts, "Dettes Fournisseurs")) return;
+
+            Title = isClientContext ? "CONNECT - Créances Clients" : "CONNECT - Dettes Fournisseurs";
+            var vm = _serviceProvider.GetService(typeof(DebtsViewModel)) as DebtsViewModel;
+            if (vm == null) return;
+            vm.ApplyRoute(isClientContext, filterMode);
+            CurrentView = vm;
+        }
+
+        public void NavigateToPipeline(bool hasOpenDevis)
+        {
+            if (hasOpenDevis)
+            {
+                if (!RequireNavPermission(CanNavSalesDevis, "Factures Proforma")) return;
+                Title = "CONNECT - Factures Proforma (Clients)";
+                CurrentView = _serviceProvider.GetService(typeof(DevisViewModel));
+            }
+            else
+            {
+                if (!RequireNavPermission(CanNavSalesHistory, "Historique des Ventes")) return;
+                Title = "CONNECT - Historique des Ventes";
+                CurrentView = _serviceProvider.GetService(typeof(VentesHistoriqueViewModel));
+            }
+        }
+
         [RelayCommand]
         private void NavigateToCustomers()
         {

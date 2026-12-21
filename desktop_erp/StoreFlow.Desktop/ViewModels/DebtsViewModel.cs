@@ -119,6 +119,8 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(HasSelectedDebtor));
         }
 
+        private bool _suppressFilterLoad;
+
         partial void OnSelectedFilterModeChanged(string value)
         {
             OnPropertyChanged(nameof(IsFilterDebtors));
@@ -126,7 +128,8 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(IsFilterOverdue60));
             OnPropertyChanged(nameof(IsFilterCredits));
             OnPropertyChanged(nameof(IsFilterAll));
-            _ = LoadWorkspaceAsync(resetPage: true);
+            if (!_suppressFilterLoad)
+                _ = LoadWorkspaceAsync(resetPage: true);
         }
 
         partial void OnSelectedSortOptionChanged(string value)
@@ -181,6 +184,21 @@ namespace StoreFlow.Desktop.ViewModels
                     await LoadWorkspaceAsync(resetPage: false);
                 }
             };
+        }
+
+        public void ApplyRoute(bool isClientContext, string filterMode = "debtors")
+        {
+            _suppressFilterLoad = true;
+            try
+            {
+                IsClientContext = isClientContext;
+                SelectedFilterMode = string.IsNullOrWhiteSpace(filterMode) ? "debtors" : filterMode;
+            }
+            finally
+            {
+                _suppressFilterLoad = false;
+            }
+            _ = LoadDataAsync();
         }
 
         public async Task LoadDataAsync()

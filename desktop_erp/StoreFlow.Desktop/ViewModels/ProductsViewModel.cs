@@ -467,6 +467,21 @@ namespace StoreFlow.Desktop.ViewModels
             await LoadAsync();
         }
 
+        public void ApplyInitialStockFilter(string stockFilter)
+        {
+            _suppressFilter = true;
+            try
+            {
+                StockFilter = string.IsNullOrWhiteSpace(stockFilter) ? "Tous" : stockFilter;
+                CurrentPage = 1;
+            }
+            finally
+            {
+                _suppressFilter = false;
+            }
+            _ = LoadAsync();
+        }
+
         [RelayCommand]
         private Task LoadProductsAsync() => LoadAsync();
 

@@ -26,6 +26,30 @@ namespace StoreFlow.Desktop.ViewModels
         public string PercentageText { get; set; } = "0%";
     }
 
+    public class DriverPerformanceItem
+    {
+        public string DriverName { get; set; } = string.Empty;
+        public string FormattedCaNet { get; set; } = "0 DA";
+        public string FormattedEncaissements { get; set; } = "0 DA";
+        public string CollectionRateText { get; set; } = "0%";
+        public string ReturnsRateText { get; set; } = "0%";
+        public string InvoicesText { get; set; } = "0 fact.";
+        public string CollectionBadgeBg { get; set; } = "#EEF2FF";
+        public string CollectionBadgeFg { get; set; } = "#4338CA";
+        public string ReturnsBadgeFg { get; set; } = "#64748B";
+    }
+
+    public class MarginRiskProductItem
+    {
+        public string Label { get; set; } = string.Empty;
+        public decimal Revenue { get; set; }
+        public decimal Profit { get; set; }
+        public decimal MarginPct { get; set; }
+        public string FormattedRevenue { get; set; } = "0 DA";
+        public string FormattedProfit { get; set; } = "0 DA";
+        public string MarginPctText { get; set; } = "0%";
+    }
+
     public partial class DashboardViewModel : ObservableObject
     {
         private static readonly CultureInfo FrCulture = CultureInfo.GetCultureInfo("fr-FR");
@@ -80,6 +104,7 @@ namespace StoreFlow.Desktop.ViewModels
         public bool IsPreset7Days => SelectedPreset == "7Days";
         public bool IsPresetThisMonth => SelectedPreset == "ThisMonth";
         public bool IsPresetLastMonth => SelectedPreset == "LastMonth";
+        public bool IsPresetThisYear => SelectedPreset == "ThisYear";
 
         partial void OnSelectedPresetChanged(string value)
         {
@@ -87,6 +112,7 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(IsPreset7Days));
             OnPropertyChanged(nameof(IsPresetThisMonth));
             OnPropertyChanged(nameof(IsPresetLastMonth));
+            OnPropertyChanged(nameof(IsPresetThisYear));
         }
 
         public bool IsIntervalDay => SelectedInterval == "day";
@@ -110,14 +136,39 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private int _outOfStockProductsCount;
         [ObservableProperty] private int _deficitProductsCount;
         [ObservableProperty] private int _deficitUncostedCount;
+        [ObservableProperty] private int _pendingOrdersCount;
+        [ObservableProperty] private decimal _pendingOrdersAmount;
+        [ObservableProperty] private int _openDevisCount;
+        [ObservableProperty] private decimal _openDevisAmount;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
         public bool HasOpenDriverRegisters => OpenDriverRegistersCount > 0;
         public bool HasDueReminders => DueRemindersCount > 0;
         public bool HasLowStockProducts => LowStockProductsCount > 0;
+        public bool HasOutOfStockProducts => OutOfStockProductsCount > 0;
         public bool HasDeficitProducts => IsAdmin && DeficitProductsCount > 0;
-        public bool HasAnyAlerts => HasOpenDriverRegisters || HasDueReminders || HasLowStockProducts || HasDeficitProducts;
+        public bool HasPipelineAlerts => PendingOrdersCount > 0 || OpenDevisCount > 0;
+        public bool HasAnyAlerts => HasOpenDriverRegisters || HasDueReminders || HasLowStockProducts || HasOutOfStockProducts || HasDeficitProducts || HasPipelineAlerts;
         public bool AllClearAlerts => !HasAnyAlerts && !IsLoading && !HasErrorMessage;
+
+        public string PipelineAlertsLabel
+        {
+            get
+            {
+                if (PendingOrdersCount > 0 && OpenDevisCount > 0)
+                    return $"{PendingOrdersCount} cmd(s) mobile • {OpenDevisCount} devis ouvert(s)";
+                if (PendingOrdersCount > 0)
+                    return PendingOrdersCount == 1
+                        ? "1 commande mobile en attente"
+                        : $"{PendingOrdersCount} commandes mobile en attente";
+                return OpenDevisCount == 1
+                    ? "1 devis client ouvert"
+                    : $"{OpenDevisCount} devis clients ouverts";
+            }
+        }
+
+        public string PipelineAlertsTooltip =>
+            $"Commandes mobile en attente : {FormatCompactCurrency(PendingOrdersAmount)} • Devis ouverts : {FormatCompactCurrency(OpenDevisAmount)}";
 
         public string OpenDriverRegistersLabel => OpenDriverRegistersCount == 1
             ? "1 caisse livreur ouverte"
@@ -127,9 +178,13 @@ namespace StoreFlow.Desktop.ViewModels
             ? "1 relance due aujourd'hui"
             : $"{DueRemindersCount} relances dues aujourd'hui";
 
-        public string LowStockProductsLabel => OutOfStockProductsCount > 0
-            ? $"{LowStockProductsCount} stocks bas ({OutOfStockProductsCount} ruptures)"
-            : $"{LowStockProductsCount} produits en stock critique";
+        public string LowStockProductsLabel => LowStockProductsCount == 1
+            ? "1 stock bas (<= min)"
+            : $"{LowStockProductsCount} stocks bas (<= min)";
+
+        public string OutOfStockProductsLabel => OutOfStockProductsCount == 1
+            ? "1 rupture de stock"
+            : $"{OutOfStockProductsCount} ruptures de stock";
 
         public string DeficitProductsLabel => DeficitUncostedCount > 0
             ? $"{DeficitProductsCount} déficit(s) FIFO ({DeficitUncostedCount} sans coût)"
@@ -141,6 +196,10 @@ namespace StoreFlow.Desktop.ViewModels
         partial void OnOutOfStockProductsCountChanged(int value) => NotifyAlertProperties();
         partial void OnDeficitProductsCountChanged(int value) => NotifyAlertProperties();
         partial void OnDeficitUncostedCountChanged(int value) => NotifyAlertProperties();
+        partial void OnPendingOrdersCountChanged(int value) => NotifyAlertProperties();
+        partial void OnPendingOrdersAmountChanged(decimal value) => NotifyAlertProperties();
+        partial void OnOpenDevisCountChanged(int value) => NotifyAlertProperties();
+        partial void OnOpenDevisAmountChanged(decimal value) => NotifyAlertProperties();
         partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(AllClearAlerts));
         partial void OnHasErrorMessageChanged(bool value) => OnPropertyChanged(nameof(AllClearAlerts));
 
@@ -149,13 +208,18 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(HasOpenDriverRegisters));
             OnPropertyChanged(nameof(HasDueReminders));
             OnPropertyChanged(nameof(HasLowStockProducts));
+            OnPropertyChanged(nameof(HasOutOfStockProducts));
             OnPropertyChanged(nameof(HasDeficitProducts));
+            OnPropertyChanged(nameof(HasPipelineAlerts));
             OnPropertyChanged(nameof(HasAnyAlerts));
             OnPropertyChanged(nameof(AllClearAlerts));
             OnPropertyChanged(nameof(OpenDriverRegistersLabel));
             OnPropertyChanged(nameof(DueRemindersLabel));
             OnPropertyChanged(nameof(LowStockProductsLabel));
+            OnPropertyChanged(nameof(OutOfStockProductsLabel));
             OnPropertyChanged(nameof(DeficitProductsLabel));
+            OnPropertyChanged(nameof(PipelineAlertsLabel));
+            OnPropertyChanged(nameof(PipelineAlertsTooltip));
         }
 
         // ==================== KPI CARDS (8 EXECUTIVE METRICS) ====================
@@ -167,7 +231,9 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private decimal _salesRetours;
         [ObservableProperty] private decimal _salesEncaisse;
         [ObservableProperty] private decimal _salesCredit;
-        [ObservableProperty] private string _salesSubtitle = "Aucune vente sur la période";
+        [ObservableProperty] private decimal _salesCollectionRatePercent;
+        [ObservableProperty] private string _salesSubtitle = "Encaissé 0% • Crédit 0 DA";
+        [ObservableProperty] private string _salesTooltip = "Aucune vente sur la période";
         [ObservableProperty] private string _revenueDeltaText = string.Empty;
         [ObservableProperty] private string _revenueDeltaColor = "#64748B";
         [ObservableProperty] private bool _hasRevenueDelta;
@@ -180,7 +246,9 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private decimal _netProfit;
         [ObservableProperty] private decimal _grossMargin;
         [ObservableProperty] private decimal _grossMarginPercent;
-        [ObservableProperty] private string _profitSubtitle = "Marge Brute FIFO : 0,00 DA (0%)";
+        [ObservableProperty] private decimal _netMarginPercent;
+        [ObservableProperty] private string _netMarginBadgeText = "Marge Nette 0%";
+        [ObservableProperty] private string _profitSubtitle = "Marge Brute FIFO : 0 DA (0%)";
         [ObservableProperty] private string _profitDeltaText = string.Empty;
         [ObservableProperty] private string _profitDeltaColor = "#64748B";
         [ObservableProperty] private bool _hasProfitDelta;
@@ -194,23 +262,44 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private int _purchasesInvoiceCount;
         [ObservableProperty] private decimal _purchasesRemises;
         [ObservableProperty] private decimal _purchasesRetours;
-        [ObservableProperty] private string _purchasesSubtitle = "Aucun achat sur la période";
+        [ObservableProperty] private decimal _purchasesPaid;
+        [ObservableProperty] private decimal _purchasesUnpaid;
+        [ObservableProperty] private string _purchasesSubtitle = "Payé 0 DA • Crédit Frs 0 DA";
+        [ObservableProperty] private string _purchasesTooltip = "Aucun achat sur la période";
         [ObservableProperty] private string _purchasesDeltaText = string.Empty;
         [ObservableProperty] private string _purchasesDeltaColor = "#64748B";
         [ObservableProperty] private bool _hasPurchasesDelta;
 
-        // Card 4: Expenses
+        // Card 4: Expenses & P&L Variances
         [ObservableProperty] private decimal _expenses;
-        [ObservableProperty] private string _expensesSubtitle = "Frais & décaissements de la période";
+        [ObservableProperty] private decimal _pnlNonCashExpenses;
+        [ObservableProperty] private string _expensesSubtitle = "Charges d'exploitation décaissées";
         [ObservableProperty] private string _expensesDeltaText = string.Empty;
         [ObservableProperty] private string _expensesDeltaColor = "#64748B";
         [ObservableProperty] private bool _hasExpensesDelta;
 
-        // Cards 5-8: Live Snapshots
+        // Cards 5-8: Live Snapshots + Header BFR Net
         [ObservableProperty] private decimal _stockValue;
+        [ObservableProperty] private long _stockTotalUnits;
+        [ObservableProperty] private decimal _stockRetailValue;
+        [ObservableProperty] private string _stockSubtitle = "Valorisation FIFO actuelle";
+
         [ObservableProperty] private decimal _customerDebts;
+        [ObservableProperty] private decimal _customerOverdue30;
+        [ObservableProperty] private decimal _dsoDays;
+        [ObservableProperty] private string _customerDebtsSubtitle = "Encours à recouvrer";
+
         [ObservableProperty] private decimal _supplierDebts;
+        [ObservableProperty] private decimal _supplierOverdue30;
+        [ObservableProperty] private string _supplierDebtsSubtitle = "Reste à régler aux fournisseurs";
+
         [ObservableProperty] private decimal _liquidity;
+        [ObservableProperty] private decimal _adminLiquidity;
+        [ObservableProperty] private decimal _driversLiquidity;
+        [ObservableProperty] private string _liquiditySubtitle = "Trésorerie totale disponible";
+
+        [ObservableProperty] private decimal _workingCapital;
+        [ObservableProperty] private string _workingCapitalColor = "#34D399";
 
         public string FormattedRevenue => FormatCurrency(Revenue);
         public string FormattedNetProfit => FormatCurrency(NetProfit);
@@ -220,6 +309,7 @@ namespace StoreFlow.Desktop.ViewModels
         public string FormattedCustomerDebts => FormatCurrency(CustomerDebts);
         public string FormattedSupplierDebts => FormatCurrency(SupplierDebts);
         public string FormattedLiquidity => FormatCurrency(Liquidity);
+        public string FormattedWorkingCapital => FormatCompactCurrency(WorkingCapital);
 
         partial void OnRevenueChanged(decimal value) => OnPropertyChanged(nameof(FormattedRevenue));
         partial void OnNetProfitChanged(decimal value) => OnPropertyChanged(nameof(FormattedNetProfit));
@@ -229,6 +319,7 @@ namespace StoreFlow.Desktop.ViewModels
         partial void OnCustomerDebtsChanged(decimal value) => OnPropertyChanged(nameof(FormattedCustomerDebts));
         partial void OnSupplierDebtsChanged(decimal value) => OnPropertyChanged(nameof(FormattedSupplierDebts));
         partial void OnLiquidityChanged(decimal value) => OnPropertyChanged(nameof(FormattedLiquidity));
+        partial void OnWorkingCapitalChanged(decimal value) => OnPropertyChanged(nameof(FormattedWorkingCapital));
 
         // ==================== FILTER STATE ====================
 
@@ -237,60 +328,78 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private ObservableCollection<SelectableItem<string>> _availableCategories = new();
 
         [ObservableProperty] private string _selectedDonutGrouping = "Marque";
-        [ObservableProperty] private string _selectedBestDaysMode = "Par Jour";
+        [ObservableProperty] private bool _showCollectionsSeries;
+        [ObservableProperty] private string _selectedProductsChartMode = "Top";
 
         public bool IsDonutByBrand => SelectedDonutGrouping == "Marque";
         public bool IsDonutByCategory => SelectedDonutGrouping == "Catégorie";
-        public bool IsBestDaysByWeekday => SelectedBestDaysMode == "Par Jour";
-        public bool IsBestDaysByDate => SelectedBestDaysMode == "Meilleures Dates";
+        public bool IsDonutByWilaya => SelectedDonutGrouping == "Wilaya";
+        public bool IsDonutByClient => SelectedDonutGrouping == "Client";
+        public bool IsProductsTopMode => SelectedProductsChartMode == "Top";
+        public bool IsProductsRiskMode => SelectedProductsChartMode == "Risk";
 
         partial void OnSelectedDonutGroupingChanged(string value)
         {
             OnPropertyChanged(nameof(IsDonutByBrand));
             OnPropertyChanged(nameof(IsDonutByCategory));
+            OnPropertyChanged(nameof(IsDonutByWilaya));
+            OnPropertyChanged(nameof(IsDonutByClient));
         }
 
-        partial void OnSelectedBestDaysModeChanged(string value)
+        partial void OnShowCollectionsSeriesChanged(bool value) => RenderLineChart();
+
+        partial void OnSelectedProductsChartModeChanged(string value)
         {
-            OnPropertyChanged(nameof(IsBestDaysByWeekday));
-            OnPropertyChanged(nameof(IsBestDaysByDate));
+            OnPropertyChanged(nameof(IsProductsTopMode));
+            OnPropertyChanged(nameof(IsProductsRiskMode));
+            RenderProductsChart();
         }
 
-        // ==================== CHARTS & EMPTY STATES ====================
+        // ==================== CHARTS, SCOREBOARD & EMPTY STATES ====================
 
         [ObservableProperty] private ISeries[] _analyticsSeries = Array.Empty<ISeries>();
         [ObservableProperty] private ISeries[] _donutSeries = Array.Empty<ISeries>();
         [ObservableProperty] private ObservableCollection<DonutLegendItem> _donutLegendItems = new();
         [ObservableProperty] private ISeries[] _topClientsSeries = Array.Empty<ISeries>();
         [ObservableProperty] private ISeries[] _topProductsSeries = Array.Empty<ISeries>();
-        [ObservableProperty] private ISeries[] _bestDaysSeries = Array.Empty<ISeries>();
+        [ObservableProperty] private ObservableCollection<DriverPerformanceItem> _driverPerformanceList = new();
+        [ObservableProperty] private ObservableCollection<MarginRiskProductItem> _marginRiskProductsList = new();
+        [ObservableProperty] private int _deadStock90dCount;
 
         [ObservableProperty] private bool _hasLineChartData;
         [ObservableProperty] private bool _hasDonutData;
         [ObservableProperty] private bool _hasTopClientsData;
         [ObservableProperty] private bool _hasTopProductsData;
-        [ObservableProperty] private bool _hasBestDaysData;
+        [ObservableProperty] private bool _hasDriverPerformanceData;
 
         public bool ShowLineChartEmpty => !HasLineChartData && !IsLoading;
         public bool ShowDonutEmpty => !HasDonutData && !IsLoading;
         public bool ShowTopClientsEmpty => !HasTopClientsData && !IsLoading;
         public bool ShowTopProductsEmpty => !HasTopProductsData && !IsLoading;
-        public bool ShowBestDaysEmpty => !HasBestDaysData && !IsLoading;
+        public bool ShowDriverPerformanceEmpty => !HasDriverPerformanceData && !IsLoading;
+        public bool HasMarginRiskProducts => MarginRiskProductsList.Count > 0;
+        public bool MarginRiskAllClear => !HasMarginRiskProducts && !IsLoading;
+        public bool HasDeadStock90d => DeadStock90dCount > 0;
+        public string DeadStock90dLabel => DeadStock90dCount == 1
+            ? "1 SKU dormant (> 90j)"
+            : $"{DeadStock90dCount} SKUs dormants (> 90j)";
+        public string MarginRiskBadgeLabel => HasMarginRiskProducts
+            ? $"{MarginRiskProductsList.Count} alerte(s) marge"
+            : "Marges saines";
 
         partial void OnHasLineChartDataChanged(bool value) => OnPropertyChanged(nameof(ShowLineChartEmpty));
         partial void OnHasDonutDataChanged(bool value) => OnPropertyChanged(nameof(ShowDonutEmpty));
         partial void OnHasTopClientsDataChanged(bool value) => OnPropertyChanged(nameof(ShowTopClientsEmpty));
         partial void OnHasTopProductsDataChanged(bool value) => OnPropertyChanged(nameof(ShowTopProductsEmpty));
-        partial void OnHasBestDaysDataChanged(bool value) => OnPropertyChanged(nameof(ShowBestDaysEmpty));
+        partial void OnHasDriverPerformanceDataChanged(bool value) => OnPropertyChanged(nameof(ShowDriverPerformanceEmpty));
+        partial void OnDeadStock90dCountChanged(int value)
+        {
+            OnPropertyChanged(nameof(HasDeadStock90d));
+            OnPropertyChanged(nameof(DeadStock90dLabel));
+        }
 
         [ObservableProperty]
         private Axis[] _analyticsXAxes = new Axis[]
-        {
-            new Axis { Labels = Array.Empty<string>(), TextSize = 11, MinStep = 1 }
-        };
-
-        [ObservableProperty]
-        private Axis[] _bestDaysXAxes = new Axis[]
         {
             new Axis { Labels = Array.Empty<string>(), TextSize = 11, MinStep = 1 }
         };
@@ -313,8 +422,9 @@ namespace StoreFlow.Desktop.ViewModels
             new Axis { TextSize = 11, Labeler = value => $"{value.ToString("N0", FrCulture)} DA" }
         };
 
-        private List<(string Label, decimal Revenue, int SalesCount)> _cachedBestDaysWeekday = new();
-        private List<(string Label, decimal Revenue, int SalesCount)> _cachedBestDaysDate = new();
+        private readonly List<(string Label, decimal Revenue, decimal Profit, decimal Expenses, decimal Collections)> _cachedLinePoints = new();
+        private readonly List<(string Label, decimal Revenue, decimal Profit)> _cachedTopProducts = new();
+        private readonly List<(string Label, decimal Revenue, decimal Profit)> _cachedMarginRiskTopProducts = new();
 
         // ==================== PUBLIC COORDINATION METHODS ====================
 
@@ -351,28 +461,40 @@ namespace StoreFlow.Desktop.ViewModels
             SelectedPreset = "ThisMonth";
             SelectedInterval = "day";
             SelectedDonutGrouping = "Marque";
-            SelectedBestDaysMode = "Par Jour";
+            ShowCollectionsSeries = false;
+            SelectedProductsChartMode = "Top";
 
             Revenue = 0; SalesInvoiceCount = 0; SalesRemises = 0; SalesRetours = 0;
-            SalesEncaisse = 0; SalesCredit = 0; SalesSubtitle = string.Empty;
+            SalesEncaisse = 0; SalesCredit = 0; SalesCollectionRatePercent = 0;
+            SalesSubtitle = "Encaissé 0% • Crédit 0 DA"; SalesTooltip = string.Empty;
             HasRevenueDelta = false; RevenueDeltaText = string.Empty;
             HasRevenueTarget = false; RevenueTargetRatio = string.Empty; RevenueTargetProgress = 0;
 
             NetProfit = 0; GrossMargin = 0; GrossMarginPercent = 0;
-            ProfitSubtitle = "Marge Brute FIFO : 0,00 DA (0%)";
+            NetMarginPercent = 0; NetMarginBadgeText = "Marge Nette 0%";
+            ProfitSubtitle = "Marge Brute FIFO : 0 DA (0%)";
             HasProfitDelta = false; ProfitDeltaText = string.Empty;
             HasNetProfitTarget = false; NetProfitTargetRatio = string.Empty; NetProfitTargetProgress = 0; NetProfitTargetTooltip = string.Empty;
 
             Purchases = 0; PurchasesInvoiceCount = 0; PurchasesRemises = 0; PurchasesRetours = 0;
-            PurchasesSubtitle = string.Empty;
+            PurchasesPaid = 0; PurchasesUnpaid = 0;
+            PurchasesSubtitle = "Payé 0 DA • Crédit Frs 0 DA"; PurchasesTooltip = string.Empty;
             HasPurchasesDelta = false; PurchasesDeltaText = string.Empty;
 
-            Expenses = 0; HasExpensesDelta = false; ExpensesDeltaText = string.Empty;
-            StockValue = 0; CustomerDebts = 0; SupplierDebts = 0; Liquidity = 0;
+            Expenses = 0; PnlNonCashExpenses = 0;
+            ExpensesSubtitle = "Charges d'exploitation décaissées";
+            HasExpensesDelta = false; ExpensesDeltaText = string.Empty;
+            StockValue = 0; StockTotalUnits = 0; StockRetailValue = 0; StockSubtitle = "Valorisation FIFO actuelle";
+            CustomerDebts = 0; CustomerOverdue30 = 0; DsoDays = 0; CustomerDebtsSubtitle = "Encours à recouvrer";
+            SupplierDebts = 0; SupplierOverdue30 = 0; SupplierDebtsSubtitle = "Reste à régler aux fournisseurs";
+            Liquidity = 0; AdminLiquidity = 0; DriversLiquidity = 0; LiquiditySubtitle = "Trésorerie totale disponible";
+            WorkingCapital = 0; WorkingCapitalColor = "#34D399";
 
             OpenDriverRegistersCount = 0; DueRemindersCount = 0;
             LowStockProductsCount = 0; OutOfStockProductsCount = 0;
             DeficitProductsCount = 0; DeficitUncostedCount = 0;
+            PendingOrdersCount = 0; PendingOrdersAmount = 0;
+            OpenDevisCount = 0; OpenDevisAmount = 0;
 
             AvailableWilayas.Clear();
             AvailableCommunes.Clear();
@@ -383,15 +505,21 @@ namespace StoreFlow.Desktop.ViewModels
             DonutSeries = Array.Empty<ISeries>();
             TopClientsSeries = Array.Empty<ISeries>();
             TopProductsSeries = Array.Empty<ISeries>();
-            BestDaysSeries = Array.Empty<ISeries>();
-            _cachedBestDaysWeekday.Clear();
-            _cachedBestDaysDate.Clear();
+            DriverPerformanceList.Clear();
+            MarginRiskProductsList.Clear();
+            DeadStock90dCount = 0;
+            _cachedLinePoints.Clear();
+            _cachedTopProducts.Clear();
+            _cachedMarginRiskTopProducts.Clear();
 
             HasLineChartData = false;
             HasDonutData = false;
             HasTopClientsData = false;
             HasTopProductsData = false;
-            HasBestDaysData = false;
+            HasDriverPerformanceData = false;
+            OnPropertyChanged(nameof(HasMarginRiskProducts));
+            OnPropertyChanged(nameof(MarginRiskAllClear));
+            OnPropertyChanged(nameof(MarginRiskBadgeLabel));
         }
 
         private async Task InitializeAsync()
@@ -480,11 +608,10 @@ namespace StoreFlow.Desktop.ViewModels
                     { "p_end_date", endStr }
                 });
 
-                var targetTask = _kpiTargetService.GetProratedTargetAsync("Revenue", start, end);
-                var profitTargetTask = _kpiTargetService.GetProratedTargetAsync("NetProfit", start, end);
                 var analyticsTask = FetchAnalyticsAsync(startStr, endStr);
+                var driversTask = _analyticsService.GetDriverPerformanceSummaryAsync(start, end);
 
-                await Task.WhenAll(masterTask, targetTask, profitTargetTask, analyticsTask);
+                await Task.WhenAll(masterTask, analyticsTask, driversTask);
 
                 if (ct.IsCancellationRequested || seq != _loadSequence) return;
 
@@ -494,13 +621,16 @@ namespace StoreFlow.Desktop.ViewModels
                     throw new InvalidOperationException("Réponse vide du serveur pour get_dashboard_master_kpi.");
                 }
 
-                ApplyMasterKpiJson(masterResponse.Content, await targetTask, await profitTargetTask);
+                ApplyMasterKpiJson(masterResponse.Content);
 
                 var analyticsJson = await analyticsTask;
                 if (!string.IsNullOrWhiteSpace(analyticsJson))
                 {
                     ApplyAnalyticsJson(analyticsJson);
                 }
+
+                var driversJson = (await driversTask)?.Content;
+                ApplyDriverPerformanceJson(driversJson);
 
                 LastUpdatedText = $"Màj à {DateTime.Now:HH:mm}";
             }
@@ -553,6 +683,11 @@ namespace StoreFlow.Desktop.ViewModels
                     EndDate = new DateTime(prev.Year, prev.Month, DateTime.DaysInMonth(prev.Year, prev.Month));
                     SelectedInterval = "day";
                     break;
+                case "ThisYear":
+                    StartDate = new DateTime(today.Year, 1, 1);
+                    EndDate = today;
+                    SelectedInterval = "month";
+                    break;
             }
 
             SelectedPreset = preset;
@@ -576,11 +711,25 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void ChangeBestDaysMode(string mode)
+        private void ToggleCollectionsSeries()
         {
-            if (string.IsNullOrWhiteSpace(mode) || SelectedBestDaysMode == mode) return;
-            SelectedBestDaysMode = mode;
-            RenderBestDaysChart();
+            ShowCollectionsSeries = !ShowCollectionsSeries;
+        }
+
+        [RelayCommand]
+        private void ChangeProductsChartMode(string mode)
+        {
+            if (string.IsNullOrWhiteSpace(mode) || SelectedProductsChartMode == mode) return;
+            SelectedProductsChartMode = mode;
+        }
+
+        [RelayCommand]
+        private void NavigateToVentesHistorique()
+        {
+            if (System.Windows.Application.Current.MainWindow?.DataContext is MainViewModel mainVm)
+            {
+                mainVm.NavigateToVentesHistoriqueCommand.Execute(null);
+            }
         }
 
         [RelayCommand]
@@ -619,11 +768,39 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void NavigateToLowStock()
+        private void NavigateToLowStock(string? stockFilter)
         {
             if (System.Windows.Application.Current.MainWindow?.DataContext is MainViewModel mainVm)
             {
-                mainVm.NavigateToProductsCommand.Execute(null);
+                if (!string.IsNullOrWhiteSpace(stockFilter))
+                {
+                    mainVm.NavigateToProductsFiltered(stockFilter);
+                }
+                else
+                {
+                    mainVm.NavigateToProductsCommand.Execute(null);
+                }
+            }
+        }
+
+        [RelayCommand]
+        private void NavigateToDebts(string? route)
+        {
+            if (System.Windows.Application.Current.MainWindow?.DataContext is MainViewModel mainVm)
+            {
+                var parts = (route ?? "customer|debtors").Split('|');
+                bool isClient = !string.Equals(parts[0], "supplier", StringComparison.OrdinalIgnoreCase);
+                string mode = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[1]) ? parts[1] : "debtors";
+                mainVm.NavigateToDebtsFiltered(isClient, mode);
+            }
+        }
+
+        [RelayCommand]
+        private void NavigateToPipeline()
+        {
+            if (System.Windows.Application.Current.MainWindow?.DataContext is MainViewModel mainVm)
+            {
+                mainVm.NavigateToPipeline(OpenDevisCount > 0);
             }
         }
 
@@ -690,10 +867,14 @@ namespace StoreFlow.Desktop.ViewModels
             return response?.Content;
         }
 
-        private void ApplyMasterKpiJson(string json, decimal? proratedRevenueTarget, decimal? proratedProfitTarget)
+        private void ApplyMasterKpiJson(string json)
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+
+            var targets = root.TryGetProperty("targets", out var tEl) ? tEl : default;
+            decimal? proratedRevenueTarget = targets.ValueKind == JsonValueKind.Object ? ReadDecimal(targets, "revenue") : null;
+            decimal? proratedProfitTarget = targets.ValueKind == JsonValueKind.Object ? ReadDecimal(targets, "net_profit") : null;
 
             // Sales
             var sales = root.TryGetProperty("sales", out var sEl) ? sEl : default;
@@ -703,16 +884,24 @@ namespace StoreFlow.Desktop.ViewModels
             SalesRetours = ReadDecimal(sales, "retours");
             SalesEncaisse = ReadDecimal(sales, "encaisse");
             SalesCredit = ReadDecimal(sales, "credit");
-            GrossMargin = ReadDecimal(sales, "marge_brute");
-            GrossMarginPercent = Revenue > 0 ? Math.Round((GrossMargin / Revenue) * 100m, 1) : 0m;
+            SalesCollectionRatePercent = Revenue > 0 ? Math.Round((SalesEncaisse / Revenue) * 100m, 1) : 0m;
 
-            SalesSubtitle = $"{SalesInvoiceCount} facture{(SalesInvoiceCount > 1 ? "s" : "")} • Remises : {FormatCompactCurrency(SalesRemises)} • Retours : {FormatCompactCurrency(SalesRetours)}";
+            SalesSubtitle = Revenue > 0
+                ? $"Encaissé {SalesCollectionRatePercent.ToString("0.#", FrCulture)}% • Crédit : {FormatCompactCurrency(SalesCredit)}"
+                : "Aucune vente sur la période";
+            SalesTooltip = $"{SalesInvoiceCount} facture{(SalesInvoiceCount > 1 ? "s" : "")} • Encaissé : {FormatCompactCurrency(SalesEncaisse)} • Remises : {FormatCompactCurrency(SalesRemises)} • Retours : {FormatCompactCurrency(SalesRetours)}";
 
             (HasRevenueTarget, RevenueTargetRatio, RevenueTargetProgress, RevenueTargetTooltip) =
                 ComputeTargetBadge(Revenue, proratedRevenueTarget);
 
-            // Net Profit
+            // Net Profit & Gross FIFO Margin (strictly aligned with get_profit_and_loss)
+            GrossMargin = root.TryGetProperty("gross_profit", out _)
+                ? ReadDecimal(root, "gross_profit")
+                : ReadDecimal(sales, "marge_brute");
+            GrossMarginPercent = Revenue > 0 ? Math.Round((GrossMargin / Revenue) * 100m, 1) : 0m;
             NetProfit = ReadDecimal(root, "net_profit");
+            NetMarginPercent = Revenue > 0 ? Math.Round((NetProfit / Revenue) * 100m, 1) : 0m;
+            NetMarginBadgeText = $"Marge Nette {NetMarginPercent.ToString("0.#", FrCulture)}%";
             ProfitSubtitle = $"Marge Brute FIFO : {FormatCompactCurrency(GrossMargin)} ({GrossMarginPercent.ToString("0.#", FrCulture)}%)";
 
             (HasNetProfitTarget, NetProfitTargetRatio, NetProfitTargetProgress, NetProfitTargetTooltip) =
@@ -724,14 +913,45 @@ namespace StoreFlow.Desktop.ViewModels
             PurchasesInvoiceCount = ReadInt(purch, "nb_factures");
             PurchasesRemises = ReadDecimal(purch, "remises");
             PurchasesRetours = ReadDecimal(purch, "retours");
-            PurchasesSubtitle = $"{PurchasesInvoiceCount} bon{(PurchasesInvoiceCount > 1 ? "s" : "")} • Remises : {FormatCompactCurrency(PurchasesRemises)} • Retours : {FormatCompactCurrency(PurchasesRetours)}";
+            PurchasesPaid = ReadDecimal(purch, "paye");
+            PurchasesUnpaid = ReadDecimal(purch, "reste_a_payer");
+            PurchasesSubtitle = PurchasesInvoiceCount > 0 || Purchases != 0
+                ? $"Payé : {FormatCompactCurrency(PurchasesPaid)} • Crédit Frs : {FormatCompactCurrency(PurchasesUnpaid)}"
+                : "Aucun achat sur la période";
+            PurchasesTooltip = $"{PurchasesInvoiceCount} bon{(PurchasesInvoiceCount > 1 ? "s" : "")} • Remises : {FormatCompactCurrency(PurchasesRemises)} • Retours : {FormatCompactCurrency(PurchasesRetours)}";
 
-            // Expenses & Live Snapshots
+            // Expenses & Live Snapshots + BFR Net
             Expenses = ReadDecimal(root, "expenses");
+            PnlNonCashExpenses = ReadDecimal(root, "pnl_non_cash_expenses");
+            ExpensesSubtitle = Math.Abs(PnlNonCashExpenses) > 0m
+                ? $"Charges caisse • Pertes/écarts P&L : {FormatCompactCurrency(PnlNonCashExpenses)}"
+                : "Charges d'exploitation décaissées";
+
             StockValue = ReadDecimal(root, "stock_value");
+            StockTotalUnits = ReadInt(root, "stock_total_units");
+            StockRetailValue = ReadDecimal(root, "stock_retail_value");
+            StockSubtitle = $"{StockTotalUnits.ToString("N0", FrCulture)} unités • Potentiel vente : {FormatCompactCurrency(StockRetailValue)}";
+
             CustomerDebts = ReadDecimal(root, "customer_debts");
+            CustomerOverdue30 = ReadDecimal(root, "customer_overdue_30");
+            DsoDays = ReadDecimal(root, "dso_days");
+            CustomerDebtsSubtitle = CustomerOverdue30 > 0m
+                ? $"DSO {DsoDays.ToString("0.#", FrCulture)}j • Retard > 30j : {FormatCompactCurrency(CustomerOverdue30)}"
+                : $"DSO {DsoDays.ToString("0.#", FrCulture)}j • Aucun retard > 30j";
+
             SupplierDebts = ReadDecimal(root, "supplier_debts");
+            SupplierOverdue30 = ReadDecimal(root, "supplier_overdue_30");
+            SupplierDebtsSubtitle = SupplierOverdue30 > 0m
+                ? $"Retard > 30j : {FormatCompactCurrency(SupplierOverdue30)}"
+                : "Aucune facture Frs > 30j";
+
             Liquidity = ReadDecimal(root, "liquidity");
+            AdminLiquidity = ReadDecimal(root, "admin_liquidity");
+            DriversLiquidity = ReadDecimal(root, "drivers_liquidity");
+            LiquiditySubtitle = $"Admin : {FormatCompactCurrency(AdminLiquidity)} • Livreurs : {FormatCompactCurrency(DriversLiquidity)}";
+
+            WorkingCapital = Math.Round(StockValue + CustomerDebts + Liquidity - SupplierDebts, 2);
+            WorkingCapitalColor = WorkingCapital >= 0m ? "#34D399" : "#FCA5A5";
 
             // Previous Period (N vs N-1)
             var prev = root.TryGetProperty("previous_period", out var prevEl) ? prevEl : default;
@@ -745,7 +965,7 @@ namespace StoreFlow.Desktop.ViewModels
             (HasPurchasesDelta, PurchasesDeltaText, PurchasesDeltaColor) = ComputeDelta(Purchases, prevPurch, higherIsBetter: true, neutralPositive: true);
             (HasExpensesDelta, ExpensesDeltaText, ExpensesDeltaColor) = ComputeDelta(Expenses, prevExp, higherIsBetter: false);
 
-            // Operational Alerts
+            // Operational Alerts & Pipeline
             var alerts = root.TryGetProperty("alerts", out var aEl) ? aEl : default;
             OpenDriverRegistersCount = ReadInt(alerts, "open_driver_registers");
             DueRemindersCount = ReadInt(alerts, "due_collection_reminders");
@@ -753,6 +973,10 @@ namespace StoreFlow.Desktop.ViewModels
             OutOfStockProductsCount = ReadInt(alerts, "out_of_stock_products");
             DeficitProductsCount = ReadInt(alerts, "deficit_products_count");
             DeficitUncostedCount = ReadInt(alerts, "deficit_uncosted_count");
+            PendingOrdersCount = ReadInt(alerts, "pending_orders_count");
+            PendingOrdersAmount = ReadDecimal(alerts, "pending_orders_amount");
+            OpenDevisCount = ReadInt(alerts, "open_devis_count");
+            OpenDevisAmount = ReadDecimal(alerts, "open_devis_amount");
         }
 
         private void ApplyAnalyticsJson(string json)
@@ -763,16 +987,112 @@ namespace StoreFlow.Desktop.ViewModels
             BuildLineChart(root.TryGetProperty("line_chart", out var lineEl) ? lineEl : default);
             BuildDonutChart(root.TryGetProperty("donut_chart", out var donutEl) ? donutEl : default);
             BuildTopClientsChart(root.TryGetProperty("top_clients", out var clientsEl) ? clientsEl : default);
-            BuildTopProductsChart(root.TryGetProperty("top_products", out var prodEl) ? prodEl : default);
 
-            _cachedBestDaysWeekday = ParseBestDaysList(root.TryGetProperty("best_days_by_weekday", out var wdEl) ? wdEl : default);
-            _cachedBestDaysDate = ParseBestDaysList(root.TryGetProperty("best_days_by_date", out var dtEl) ? dtEl : default);
-            RenderBestDaysChart();
+            _cachedTopProducts.Clear();
+            if (root.TryGetProperty("top_products", out var prodEl) && prodEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in prodEl.EnumerateArray())
+                {
+                    _cachedTopProducts.Add((
+                        TruncateLabel(ReadString(item, "label", "Produit"), 26),
+                        ReadDecimal(item, "revenue"),
+                        ReadDecimal(item, "profit")));
+                }
+            }
+
+            _cachedMarginRiskTopProducts.Clear();
+            var riskRows = new ObservableCollection<MarginRiskProductItem>();
+            if (root.TryGetProperty("margin_risk_products", out var riskEl) && riskEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in riskEl.EnumerateArray())
+                {
+                    var label = TruncateLabel(ReadString(item, "label", "Produit"), 28);
+                    var rev = ReadDecimal(item, "revenue");
+                    var prof = ReadDecimal(item, "profit");
+                    var pct = ReadDecimal(item, "margin_pct");
+
+                    _cachedMarginRiskTopProducts.Add((label, rev, prof));
+                    riskRows.Add(new MarginRiskProductItem
+                    {
+                        Label = ReadString(item, "label", "Produit"),
+                        Revenue = rev,
+                        Profit = prof,
+                        MarginPct = pct,
+                        FormattedRevenue = FormatCompactCurrency(rev),
+                        FormattedProfit = FormatCompactCurrency(prof),
+                        MarginPctText = $"{pct.ToString("0.#", FrCulture)}%"
+                    });
+                }
+            }
+
+            MarginRiskProductsList = riskRows;
+            DeadStock90dCount = ReadInt(root, "dead_stock_90d_count");
+            OnPropertyChanged(nameof(HasMarginRiskProducts));
+            OnPropertyChanged(nameof(MarginRiskAllClear));
+            OnPropertyChanged(nameof(MarginRiskBadgeLabel));
+
+            RenderProductsChart();
+        }
+
+        private void ApplyDriverPerformanceJson(string? json)
+        {
+            var rows = new ObservableCollection<DriverPerformanceItem>();
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var el in doc.RootElement.EnumerateArray())
+                    {
+                        var colRate = ReadDecimal(el, "collection_rate_pct");
+                        var retRate = ReadDecimal(el, "returns_rate_pct");
+                        var invCnt = ReadInt(el, "invoices_count");
+
+                        string colBg = colRate >= 80m ? "#ECFDF5" : (colRate >= 50m ? "#FEF3C7" : "#FFE4E6");
+                        string colFg = colRate >= 80m ? "#065F46" : (colRate >= 50m ? "#92400E" : "#9F1239");
+
+                        rows.Add(new DriverPerformanceItem
+                        {
+                            DriverName = ReadString(el, "driver_name", "Livreur"),
+                            FormattedCaNet = FormatCompactCurrency(ReadDecimal(el, "ca_net")),
+                            FormattedEncaissements = FormatCompactCurrency(ReadDecimal(el, "encaissements")),
+                            CollectionRateText = $"{colRate.ToString("0.#", FrCulture)}%",
+                            ReturnsRateText = $"{retRate.ToString("0.#", FrCulture)}%",
+                            InvoicesText = $"{invCnt} fact.",
+                            CollectionBadgeBg = colBg,
+                            CollectionBadgeFg = colFg,
+                            ReturnsBadgeFg = retRate > 5m ? "#DC2626" : "#64748B"
+                        });
+                    }
+                }
+            }
+
+            DriverPerformanceList = rows;
+            HasDriverPerformanceData = rows.Count > 0;
         }
 
         private void BuildLineChart(JsonElement el)
         {
-            if (el.ValueKind != JsonValueKind.Array || el.GetArrayLength() == 0)
+            _cachedLinePoints.Clear();
+            if (el.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in el.EnumerateArray())
+                {
+                    _cachedLinePoints.Add((
+                        FormatAxisDateLabel(ReadString(item, "date"), SelectedInterval),
+                        ReadDecimal(item, "revenue"),
+                        ReadDecimal(item, "profit"),
+                        ReadDecimal(item, "expenses"),
+                        ReadDecimal(item, "collections")));
+                }
+            }
+
+            RenderLineChart();
+        }
+
+        private void RenderLineChart()
+        {
+            if (_cachedLinePoints.Count == 0)
             {
                 AnalyticsSeries = Array.Empty<ISeries>();
                 AnalyticsXAxes = new[] { new Axis { Labels = Array.Empty<string>(), TextSize = 11 } };
@@ -780,32 +1100,25 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-            var labels = new List<string>();
-            var revVals = new List<decimal>();
-            var profitVals = new List<decimal>();
-            var expVals = new List<decimal>();
+            var labels = _cachedLinePoints.Select(x => x.Label).ToList();
+            var revVals = _cachedLinePoints.Select(x => x.Revenue).ToList();
+            var profitVals = _cachedLinePoints.Select(x => x.Profit).ToList();
+            var expVals = _cachedLinePoints.Select(x => x.Expenses).ToList();
+            var colVals = _cachedLinePoints.Select(x => x.Collections).ToList();
 
-            foreach (var item in el.EnumerateArray())
-            {
-                var dateStr = ReadString(item, "date");
-                labels.Add(FormatAxisDateLabel(dateStr, SelectedInterval));
-                revVals.Add(ReadDecimal(item, "revenue"));
-                profitVals.Add(ReadDecimal(item, "profit"));
-                expVals.Add(ReadDecimal(item, "expenses"));
-            }
-
-            var cRev = SKColor.Parse("#3B82F6");
+            var cRev = SKColor.Parse("#4F46E5");
             var cProfit = SKColor.Parse("#10B981");
             var cExp = SKColor.Parse("#EF4444");
+            var cCol = SKColor.Parse("#0284C7");
 
-            AnalyticsSeries = new ISeries[]
+            var seriesList = new List<ISeries>
             {
                 new LineSeries<decimal>
                 {
                     Name = "Chiffre d'Affaires",
                     Values = revVals,
                     Stroke = new SolidColorPaint(cRev, 2.5f),
-                    Fill = new SolidColorPaint(cRev.WithAlpha(35)),
+                    Fill = new SolidColorPaint(cRev.WithAlpha(30)),
                     GeometrySize = revVals.Count <= 35 ? 6 : 0,
                     GeometryStroke = new SolidColorPaint(cRev, 2)
                 },
@@ -814,7 +1127,7 @@ namespace StoreFlow.Desktop.ViewModels
                     Name = "Marge Brute",
                     Values = profitVals,
                     Stroke = new SolidColorPaint(cProfit, 2.5f),
-                    Fill = new SolidColorPaint(cProfit.WithAlpha(30)),
+                    Fill = new SolidColorPaint(cProfit.WithAlpha(25)),
                     GeometrySize = profitVals.Count <= 35 ? 6 : 0,
                     GeometryStroke = new SolidColorPaint(cProfit, 2)
                 },
@@ -829,6 +1142,20 @@ namespace StoreFlow.Desktop.ViewModels
                 }
             };
 
+            if (ShowCollectionsSeries)
+            {
+                seriesList.Add(new LineSeries<decimal>
+                {
+                    Name = "Encaissements",
+                    Values = colVals,
+                    Stroke = new SolidColorPaint(cCol, 2.2f),
+                    Fill = new SolidColorPaint(cCol.WithAlpha(20)),
+                    GeometrySize = colVals.Count <= 35 ? 5 : 0,
+                    GeometryStroke = new SolidColorPaint(cCol, 2)
+                });
+            }
+
+            AnalyticsSeries = seriesList.ToArray();
             AnalyticsXAxes = new[]
             {
                 new Axis
@@ -959,19 +1286,9 @@ namespace StoreFlow.Desktop.ViewModels
             HasTopClientsData = true;
         }
 
-        private void BuildTopProductsChart(JsonElement el)
+        private void RenderProductsChart()
         {
-            var items = new List<(string Label, decimal Revenue, decimal Profit)>();
-            if (el.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in el.EnumerateArray())
-                {
-                    items.Add((
-                        TruncateLabel(ReadString(item, "label", "Produit"), 26),
-                        ReadDecimal(item, "revenue"),
-                        ReadDecimal(item, "profit")));
-                }
-            }
+            var items = IsProductsRiskMode ? _cachedMarginRiskTopProducts : _cachedTopProducts;
 
             if (items.Count == 0)
             {
@@ -980,6 +1297,8 @@ namespace StoreFlow.Desktop.ViewModels
                 HasTopProductsData = false;
                 return;
             }
+
+            var profitColor = IsProductsRiskMode ? SKColor.Parse("#EF4444") : SKColor.Parse("#10B981");
 
             TopProductsSeries = new ISeries[]
             {
@@ -994,7 +1313,7 @@ namespace StoreFlow.Desktop.ViewModels
                 {
                     Name = "Marge / Bénéfice",
                     Values = items.Select(x => x.Profit).ToArray(),
-                    Fill = new SolidColorPaint(SKColor.Parse("#10B981")),
+                    Fill = new SolidColorPaint(profitColor),
                     MaxBarWidth = 22
                 }
             };
@@ -1015,57 +1334,7 @@ namespace StoreFlow.Desktop.ViewModels
             HasTopProductsData = true;
         }
 
-        private void RenderBestDaysChart()
-        {
-            var source = IsBestDaysByWeekday ? _cachedBestDaysWeekday : _cachedBestDaysDate;
-            if (source.Count == 0)
-            {
-                BestDaysSeries = Array.Empty<ISeries>();
-                BestDaysXAxes = new[] { new Axis { Labels = Array.Empty<string>(), TextSize = 11 } };
-                HasBestDaysData = false;
-                return;
-            }
-
-            BestDaysSeries = new ISeries[]
-            {
-                new ColumnSeries<decimal>
-                {
-                    Name = "Chiffre d'Affaires",
-                    Values = source.Select(x => x.Revenue).ToArray(),
-                    Fill = new SolidColorPaint(SKColor.Parse("#F59E0B")),
-                    MaxBarWidth = 36
-                }
-            };
-
-            BestDaysXAxes = new[]
-            {
-                new Axis
-                {
-                    Labels = source.Select(x => x.Label).ToArray(),
-                    TextSize = 11,
-                    MinStep = 1
-                }
-            };
-
-            HasBestDaysData = true;
-        }
-
         // ==================== HELPERS ====================
-
-        private static List<(string Label, decimal Revenue, int SalesCount)> ParseBestDaysList(JsonElement el)
-        {
-            var list = new List<(string, decimal, int)>();
-            if (el.ValueKind != JsonValueKind.Array) return list;
-
-            foreach (var item in el.EnumerateArray())
-            {
-                list.Add((
-                    ReadString(item, "label"),
-                    ReadDecimal(item, "revenue"),
-                    ReadInt(item, "sales_count")));
-            }
-            return list;
-        }
 
         private static (bool HasTarget, string RatioText, double Progress, string Tooltip) ComputeTargetBadge(
             decimal actual,
@@ -1156,7 +1425,8 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(ShowDonutEmpty));
             OnPropertyChanged(nameof(ShowTopClientsEmpty));
             OnPropertyChanged(nameof(ShowTopProductsEmpty));
-            OnPropertyChanged(nameof(ShowBestDaysEmpty));
+            OnPropertyChanged(nameof(ShowDriverPerformanceEmpty));
+            OnPropertyChanged(nameof(MarginRiskAllClear));
         }
 
         private static decimal ReadDecimal(JsonElement element, string propertyName)
