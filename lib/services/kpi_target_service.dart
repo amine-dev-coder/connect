@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/constants.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
+import 'driver_permission_service.dart';
 import 'persistent_cache_service.dart';
 
 class DriverMetricProgress {
@@ -213,6 +214,8 @@ class KpiTargetService {
         );
         if (raw is Map) {
           final map = Map<String, dynamic>.from(raw);
+          await DriverPermissionService().refreshPermissions();
+          _maskHiddenCashRegister(map);
           await _cache.setCache(cacheKey, map);
           return map;
         }
@@ -223,7 +226,9 @@ class KpiTargetService {
 
     final cached = await _cache.getCache(cacheKey);
     if (cached is Map) {
-      return Map<String, dynamic>.from(cached);
+      final map = Map<String, dynamic>.from(cached);
+      _maskHiddenCashRegister(map);
+      return map;
     }
     return null;
   }
@@ -231,9 +236,25 @@ class KpiTargetService {
   Future<Map<String, dynamic>?> getCachedDashboardWorkspace(String userId) async {
     final cached = await _cache.getCache('driver_dashboard_workspace_$userId');
     if (cached is Map) {
-      return Map<String, dynamic>.from(cached);
+      final map = Map<String, dynamic>.from(cached);
+      _maskHiddenCashRegister(map);
+      return map;
     }
     return null;
+  }
+
+  void _maskHiddenCashRegister(Map<String, dynamic> workspace) {
+    final cr = workspace['cash_register'];
+    if (cr is! Map) return;
+    final permAllowed = DriverPermissionService().canViewCashBalance;
+    if (!permAllowed || cr['balance_hidden'] == true) {
+      final updated = Map<String, dynamic>.from(cr);
+      updated['balance_hidden'] = true;
+      updated['opening_balance'] = 0.0;
+      updated['current_balance'] = 0.0;
+      updated['actual_closing_balance'] = null;
+      workspace['cash_register'] = updated;
+    }
   }
 
   Future<DriverKpiProgress> parseProgressWithPending(

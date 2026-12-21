@@ -5,6 +5,7 @@ import '../models/pre_order_item.dart';
 import '../models/product.dart';
 import '../providers/cart_provider.dart';
 import '../services/pre_order_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/profile_service.dart';
 import '../services/supplier_service.dart';
 import '../utils/formatters.dart';
@@ -42,6 +43,11 @@ class _PreOrderListScreenState extends State<PreOrderListScreen> {
   @override
   void initState() {
     super.initState();
+    final perms = DriverPermissionService();
+    if (!perms.hasPermission(DriverPermissionKeys.salesDevis) &&
+        perms.hasPermission(DriverPermissionKeys.purchasesBonCommande)) {
+      _filterType = 'bon_commande';
+    }
     _loadPreOrders();
   }
 
@@ -256,26 +262,44 @@ class _PreOrderListScreenState extends State<PreOrderListScreen> {
             },
           ),
         ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(54),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
-            child: SegmentedButton<String>(
-              segments: const [
-                ButtonSegment(value: 'devis', label: Text('Factures Proforma')),
-                ButtonSegment(value: 'bon_commande', label: Text('Bons de Cmd')),
-              ],
-              selected: {_filterType},
-              onSelectionChanged: (Set<String> newSelection) {
-                setState(() {
-                  _filterType = newSelection.first;
-                  _filterStatus = 'Tous';
-                });
-                _loadPreOrders();
-              },
+        bottom: () {
+          final perms = DriverPermissionService();
+          final canDevis = perms.hasPermission(DriverPermissionKeys.salesDevis);
+          final canBon = perms.hasPermission(
+            DriverPermissionKeys.purchasesBonCommande,
+          );
+          if (!canDevis && !canBon) return null;
+          final segments = <ButtonSegment<String>>[
+            if (canDevis)
+              const ButtonSegment(
+                value: 'devis',
+                label: Text('Factures Proforma'),
+              ),
+            if (canBon)
+              const ButtonSegment(
+                value: 'bon_commande',
+                label: Text('Bons de Cmd'),
+              ),
+          ];
+          if (segments.length < 2) return null;
+          return PreferredSize(
+            preferredSize: const Size.fromHeight(54),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+              child: SegmentedButton<String>(
+                segments: segments,
+                selected: {_filterType},
+                onSelectionChanged: (Set<String> newSelection) {
+                  setState(() {
+                    _filterType = newSelection.first;
+                    _filterStatus = 'Tous';
+                  });
+                  _loadPreOrders();
+                },
+              ),
             ),
-          ),
-        ),
+          );
+        }(),
       ),
       body: Column(
         children: [
@@ -510,33 +534,41 @@ class _PreOrderListScreenState extends State<PreOrderListScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          Provider.of<CartProvider>(context, listen: false).clear();
+      floatingActionButton: DriverPermissionService().hasPermission(
+        _filterType == 'devis'
+            ? DriverPermissionKeys.salesDevis
+            : DriverPermissionKeys.purchasesBonCommande,
+      )
+          ? FloatingActionButton.extended(
+              onPressed: () {
+                Provider.of<CartProvider>(context, listen: false).clear();
 
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) {
-                if (_filterType == 'bon_commande') {
-                  return const DriverPurchaseScreen(
-                    isPreOrder: true,
-                    preOrderType: 'bon_commande',
-                  );
-                } else {
-                  return const CategoryScreen(
-                    isDriverSale: true,
-                    isPreOrder: true,
-                    preOrderType: 'devis',
-                  );
-                }
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) {
+                      if (_filterType == 'bon_commande') {
+                        return const DriverPurchaseScreen(
+                          isPreOrder: true,
+                          preOrderType: 'bon_commande',
+                        );
+                      } else {
+                        return const CategoryScreen(
+                          isDriverSale: true,
+                          isPreOrder: true,
+                          preOrderType: 'devis',
+                        );
+                      }
+                    },
+                  ),
+                ).then((_) => _loadPreOrders());
               },
-            ),
-          ).then((_) => _loadPreOrders());
-        },
-        icon: const Icon(Icons.add),
-        label: Text(_filterType == 'devis' ? 'Nouvelle Proforma' : 'Nouveau Bon'),
-      ),
+              icon: const Icon(Icons.add),
+              label: Text(
+                _filterType == 'devis' ? 'Nouvelle Proforma' : 'Nouveau Bon',
+              ),
+            )
+          : null,
     );
   }
 }

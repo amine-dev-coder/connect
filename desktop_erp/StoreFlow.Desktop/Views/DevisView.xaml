@@ -183,7 +183,8 @@
                             Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}"/>
                     <Button Content="📊 Exporter Excel" Command="{Binding ExportExcelCommand}" Style="{StaticResource ExcelBtn}" Margin="0,0,8,0"/>
                     <Button Content="↻ Actualiser" Command="{Binding LoadDevisCommand}" Style="{StaticResource OutlineBtn}" Margin="0,0,8,0"/>
-                    <Button Content="+ Nouvelle Facture Proforma" Command="{Binding OpenCreateDevisCommand}" Style="{StaticResource PrimaryBtn}"/>
+                    <Button Content="+ Nouvelle Facture Proforma" Command="{Binding OpenCreateDevisCommand}" Style="{StaticResource PrimaryBtn}"
+                            Visibility="{Binding CanCreateDevis, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
             </Grid>
 

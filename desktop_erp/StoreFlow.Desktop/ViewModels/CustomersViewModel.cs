@@ -177,6 +177,8 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly IPdfGenerationService _pdfGenerationService;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanManageCustomers => _supabaseService.HasPermission(DriverPermissionKeys.CustomersManage);
+        public bool CanCollectCustomerDebt => _supabaseService.HasPermission(DriverPermissionKeys.DebtsCollectCustomer);
 
         private List<Profile> _allCustomersCache = new();
         private List<TransactionWithParty> _allCustomerTransactionsCache = new();
@@ -544,12 +546,22 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void AddCustomer()
         {
+            if (!CanManageCustomers)
+            {
+                ErrorMessage = "Permission requise : ajout de clients non autorisé.";
+                return;
+            }
             QuickAddClientVM.Open();
         }
 
         [RelayCommand]
         private void EditCustomer(Profile customer)
         {
+            if (!CanManageCustomers)
+            {
+                ErrorMessage = "Permission requise : modification de clients non autorisée.";
+                return;
+            }
             if (customer == null) return;
             QuickAddClientVM.OpenForEdit(customer);
         }
@@ -645,6 +657,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void OpenPaymentOverlay()
         {
+            if (!CanCollectCustomerDebt)
+            {
+                ErrorMessage = "Permission requise : encaissement des créances clients non autorisé.";
+                return;
+            }
             if (SelectedCustomer == null)
             {
                 ErrorMessage = "Veuillez sélectionner un client.";

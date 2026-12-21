@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/connectivity_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/persistent_cache_service.dart';
 import '../services/receipt_service.dart';
 import '../services/storage_service.dart';
@@ -619,27 +620,34 @@ class _OrderDetailsScreenState extends State<OrderDetailsScreen> {
                 ),
               ),
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: ElevatedButton.icon(
-                onPressed: _items.isEmpty || widget.sale['type'] == 'order'
-                    ? null
-                    : _openReturnScreen,
-                icon: const Icon(Icons.assignment_return_outlined, size: 18),
-                label: const Text(
-                  'Créer Avoir',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: _crimson600,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 13),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+            if (_isAdmin ||
+                DriverPermissionService().hasPermission(
+                  (widget.sale['category'] == 'purchase')
+                      ? DriverPermissionKeys.returnsSupplierAvoir
+                      : DriverPermissionKeys.returnsClientAvoir,
+                )) ...[
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: _items.isEmpty || widget.sale['type'] == 'order'
+                      ? null
+                      : _openReturnScreen,
+                  icon: const Icon(Icons.assignment_return_outlined, size: 18),
+                  label: const Text(
+                    'Créer Avoir',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _crimson600,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),

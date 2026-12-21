@@ -4,6 +4,7 @@ import 'package:open_filex/open_filex.dart';
 import '../utils/formatters.dart';
 import '../services/transaction_service.dart';
 import '../services/cash_register_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/receipt_service.dart';
 import '../widgets/offline_banner.dart';
 
@@ -247,6 +248,28 @@ class _ReturnProcessingScreenState extends State<ReturnProcessingScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final perms = DriverPermissionService();
+    final requiredPerm = widget.isSaleReturn
+        ? DriverPermissionKeys.returnsClientAvoir
+        : DriverPermissionKeys.returnsSupplierAvoir;
+    if (!perms.hasPermission(requiredPerm)) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(widget.isSaleReturn ? 'Retour Vente' : 'Retour Achat'),
+        ),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Accès refusé : création d\'avoir non autorisée.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.isSaleReturn ? 'Retour Vente' : 'Retour Achat'),

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/debt_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/receipt_service.dart';
 import '../services/storage_service.dart';
 
@@ -506,7 +507,10 @@ class _RecordPaymentDialogState extends State<RecordPaymentDialog> {
                   return null;
                 },
               ),
-              if (!_isExclusive) ...[
+              if (!_isExclusive &&
+                  DriverPermissionService().hasPermission(
+                    DriverPermissionKeys.debtsApplyDiscount,
+                  )) ...[
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _discountController,

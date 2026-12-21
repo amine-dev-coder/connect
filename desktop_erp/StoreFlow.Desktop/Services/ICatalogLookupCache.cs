@@ -29,6 +29,7 @@ namespace StoreFlow.Desktop.Services
 
         void InvalidateParties(string? role = null);
         void InvalidateProducts();
+        void MaskBuyingPrice();
         void Clear();
     }
 }

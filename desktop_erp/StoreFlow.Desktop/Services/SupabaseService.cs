@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
+using Newtonsoft.Json.Linq;
 using Supabase;
 using System.Linq;
+using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.Services
@@ -11,6 +14,7 @@ namespace StoreFlow.Desktop.Services
     {
         private readonly Client _client;
         private readonly Microsoft.Extensions.Logging.ILogger<SupabaseService> _logger;
+        private readonly Dictionary<string, bool> _userPermissions = new(StringComparer.OrdinalIgnoreCase);
 
         public SupabaseService(Microsoft.Extensions.Logging.ILogger<SupabaseService> logger)
         {
@@ -33,6 +37,104 @@ namespace StoreFlow.Desktop.Services
 
         public bool IsDriver => string.Equals(CurrentUserRole, "driver", StringComparison.OrdinalIgnoreCase);
 
+        public string CurrentPermissionPreset { get; private set; } = string.Empty;
+
+        public IReadOnlyDictionary<string, bool> UserPermissions => _userPermissions;
+
+        public event EventHandler? UserPermissionsChanged;
+
+        public bool HasPermission(string permissionKey)
+        {
+            if (string.IsNullOrWhiteSpace(permissionKey))
+                return false;
+
+            if (CurrentUserProfile?.IsActive == false)
+                return false;
+
+            if (IsAdmin)
+                return true;
+
+            if (!IsDriver)
+                return false;
+
+            return _userPermissions.TryGetValue(permissionKey.Trim(), out var allowed) && allowed;
+        }
+
+        public void SetUserPermissions(IDictionary<string, bool>? permissions, string? preset = null)
+        {
+            _userPermissions.Clear();
+            if (permissions != null)
+            {
+                foreach (var kv in permissions)
+                {
+                    _userPermissions[kv.Key] = kv.Value;
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(preset))
+            {
+                CurrentPermissionPreset = preset.Trim().ToLowerInvariant();
+            }
+
+            if (!IsAdmin && !HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice))
+            {
+                (App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache)?.MaskBuyingPrice();
+            }
+
+            UserPermissionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        public async Task RefreshMyPermissionsAsync()
+        {
+            var userId = _client.Auth.CurrentUser?.Id;
+            if (string.IsNullOrWhiteSpace(userId))
+            {
+                ClearSessionPermissions();
+                return;
+            }
+
+            if (IsAdmin)
+            {
+                SetUserPermissions(DriverPermissionKeys.BuildAdminFullPermissions(), "admin_full");
+                return;
+            }
+
+            if (!IsDriver)
+            {
+                ClearSessionPermissions();
+                return;
+            }
+
+            try
+            {
+                var resp = await _client.Rpc("get_my_driver_permissions", new Dictionary<string, object?>());
+                if (resp != null && !string.IsNullOrWhiteSpace(resp.Content))
+                {
+                    var root = JObject.Parse(resp.Content);
+                    var parsed = DriverPermissionService.ParseMyPermissions(root);
+                    SetUserPermissions(parsed.Permissions, parsed.Preset);
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to fetch granular permissions for user {UserId}", userId);
+            }
+
+            if (_userPermissions.Count == 0)
+            {
+                SetUserPermissions(DriverPermissionKeys.BuildDefaultDriverPermissions(), "standard_driver");
+            }
+        }
+
+        private void ClearSessionPermissions()
+        {
+            _userPermissions.Clear();
+            CurrentPermissionPreset = string.Empty;
+            (App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache)?.MaskBuyingPrice();
+            UserPermissionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
         public async Task InitializeAsync()
         {
             await _client.InitializeAsync();
@@ -51,6 +153,7 @@ namespace StoreFlow.Desktop.Services
         {
             LastLoginError = null;
             CurrentUserProfile = null;
+            ClearSessionPermissions();
             string cleanEmail = email?.Trim() ?? string.Empty;
             try
             {
@@ -143,6 +246,8 @@ namespace StoreFlow.Desktop.Services
         {
             CurrentUserProfile = null;
             LastLoginError = null;
+            ClearSessionPermissions();
+            (App.AppHost?.Services.GetService(typeof(ICatalogLookupCache)) as ICatalogLookupCache)?.Clear();
             try
             {
                 await _client.Auth.SignOut();
@@ -215,6 +320,10 @@ namespace StoreFlow.Desktop.Services
 
             if (!forceRefresh && CurrentUserProfile != null && CurrentUserProfile.Id == userId)
             {
+                if (_userPermissions.Count == 0 && (IsAdmin || IsDriver))
+                {
+                    await RefreshMyPermissionsAsync();
+                }
                 return CurrentUserProfile;
             }
 
@@ -226,6 +335,10 @@ namespace StoreFlow.Desktop.Services
                     .Single();
 
                 CurrentUserProfile = response;
+                if (CurrentUserProfile != null)
+                {
+                    await RefreshMyPermissionsAsync();
+                }
                 return CurrentUserProfile;
             }
             catch (Exception ex)

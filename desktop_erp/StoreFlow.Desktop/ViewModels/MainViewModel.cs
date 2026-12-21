@@ -59,6 +59,11 @@ namespace StoreFlow.Desktop.ViewModels
             _serviceProvider = serviceProvider;
             _supabaseService = serviceProvider.GetService(typeof(SupabaseService)) as SupabaseService;
 
+            if (_supabaseService != null)
+            {
+                _supabaseService.UserPermissionsChanged += OnUserPermissionsChanged;
+            }
+
             ApplyAdminProfile(_supabaseService?.CurrentUserProfile);
             _ = RefreshAdminProfileAsync();
 
@@ -67,6 +72,116 @@ namespace StoreFlow.Desktop.ViewModels
                 NavigateToDriverDashboard();
             else
                 NavigateToDashboard();
+        }
+
+        private void OnUserPermissionsChanged(object? sender, EventArgs e)
+        {
+            System.Windows.Application.Current?.Dispatcher.InvokeAsync(() =>
+            {
+                NotifyAllPermissionProperties();
+                EnsureCurrentViewAuthorized();
+            });
+        }
+
+        private bool HasPerm(string key) =>
+            IsAdminUser || (_supabaseService != null && _supabaseService.HasPermission(key));
+
+        public bool CanNavSalesPos => HasPerm(DriverPermissionKeys.SalesPos);
+        public bool CanNavSalesDevis => HasPerm(DriverPermissionKeys.SalesDevis) || HasPerm(DriverPermissionKeys.SalesViewAdminDevis);
+        public bool CanNavClientAvoirs => HasPerm(DriverPermissionKeys.ReturnsClientAvoir);
+        public bool CanNavCustomerDebts => HasPerm(DriverPermissionKeys.DebtsCollectCustomer);
+        public bool CanNavSalesHistory =>
+            HasPerm(DriverPermissionKeys.SalesPos) ||
+            HasPerm(DriverPermissionKeys.ReturnsClientAvoir) ||
+            HasPerm(DriverPermissionKeys.DebtsCollectCustomer) ||
+            HasPerm(DriverPermissionKeys.SalesCancelOwn);
+        public bool CanNavVentesGroup =>
+            CanNavSalesPos || CanNavSalesDevis || CanNavClientAvoirs || CanNavCustomerDebts || CanNavSalesHistory;
+        public bool CanNavCustomers =>
+            HasPerm(DriverPermissionKeys.CustomersManage) ||
+            HasPerm(DriverPermissionKeys.SalesPos) ||
+            HasPerm(DriverPermissionKeys.DebtsCollectCustomer);
+
+        public bool CanNavPurchasesCreate => HasPerm(DriverPermissionKeys.PurchasesCreate);
+        public bool CanNavBonCommande => HasPerm(DriverPermissionKeys.PurchasesBonCommande);
+        public bool CanNavSupplierAvoirs => HasPerm(DriverPermissionKeys.ReturnsSupplierAvoir);
+        public bool CanNavSupplierDebts => HasPerm(DriverPermissionKeys.DebtsPaySupplier);
+        public bool CanNavPurchasesHistory =>
+            HasPerm(DriverPermissionKeys.PurchasesCreate) ||
+            HasPerm(DriverPermissionKeys.ReturnsSupplierAvoir) ||
+            HasPerm(DriverPermissionKeys.DebtsPaySupplier);
+        public bool CanNavAchatsGroup =>
+            CanNavPurchasesCreate || CanNavBonCommande || CanNavSupplierAvoirs || CanNavSupplierDebts || CanNavPurchasesHistory;
+        public bool CanNavSuppliers =>
+            HasPerm(DriverPermissionKeys.SuppliersManage) ||
+            HasPerm(DriverPermissionKeys.PurchasesCreate) ||
+            HasPerm(DriverPermissionKeys.PurchasesBonCommande) ||
+            HasPerm(DriverPermissionKeys.DebtsPaySupplier);
+
+        public bool CanNavDriverCash =>
+            IsDriverUser &&
+            (HasPerm(DriverPermissionKeys.CashViewBalance) ||
+             HasPerm(DriverPermissionKeys.CashTransfer) ||
+             HasPerm(DriverPermissionKeys.CashManualEntry));
+
+        private void NotifyAllPermissionProperties()
+        {
+            OnPropertyChanged(nameof(CanNavSalesPos));
+            OnPropertyChanged(nameof(CanNavSalesDevis));
+            OnPropertyChanged(nameof(CanNavClientAvoirs));
+            OnPropertyChanged(nameof(CanNavCustomerDebts));
+            OnPropertyChanged(nameof(CanNavSalesHistory));
+            OnPropertyChanged(nameof(CanNavVentesGroup));
+            OnPropertyChanged(nameof(CanNavCustomers));
+            OnPropertyChanged(nameof(CanNavPurchasesCreate));
+            OnPropertyChanged(nameof(CanNavBonCommande));
+            OnPropertyChanged(nameof(CanNavSupplierAvoirs));
+            OnPropertyChanged(nameof(CanNavSupplierDebts));
+            OnPropertyChanged(nameof(CanNavPurchasesHistory));
+            OnPropertyChanged(nameof(CanNavAchatsGroup));
+            OnPropertyChanged(nameof(CanNavSuppliers));
+            OnPropertyChanged(nameof(CanNavDriverCash));
+        }
+
+        private void EnsureCurrentViewAuthorized()
+        {
+            if (IsAdminUser || CurrentView == null) return;
+
+            bool allowed = CurrentView switch
+            {
+                DriverDashboardViewModel => true,
+                ProductsViewModel => true,
+                SalesViewModel => CanNavSalesPos,
+                PurchasesViewModel => CanNavPurchasesCreate,
+                DevisViewModel => CanNavSalesDevis,
+                BonsDeCommandeViewModel => CanNavBonCommande,
+                CustomersViewModel => CanNavCustomers,
+                SuppliersViewModel => CanNavSuppliers,
+                VentesHistoriqueViewModel => CanNavSalesHistory,
+                AchatsHistoriqueViewModel => CanNavPurchasesHistory,
+                DriverCashViewModel => CanNavDriverCash,
+                AvoirsViewModel avm => avm.IsClientContext ? CanNavClientAvoirs : CanNavSupplierAvoirs,
+                DebtsViewModel dvm => dvm.IsClientContext ? CanNavCustomerDebts : CanNavSupplierDebts,
+                _ => false
+            };
+
+            if (!allowed)
+            {
+                NavigateToDriverDashboard();
+            }
+        }
+
+        private bool RequireNavPermission(bool allowed, string featureName)
+        {
+            if (allowed) return true;
+            System.Windows.MessageBox.Show(
+                $"Accès non autorisé : vous ne disposez pas du droit requis pour « {featureName} ».",
+                "Permission requise",
+                System.Windows.MessageBoxButton.OK,
+                System.Windows.MessageBoxImage.Warning);
+            if (!IsAdminUser)
+                NavigateToDriverDashboard();
+            return false;
         }
 
         public async Task RefreshAdminProfileAsync(bool forceRefresh = false)
@@ -92,6 +207,7 @@ namespace StoreFlow.Desktop.ViewModels
             IsDriverUser = role == "driver";
             RoleSubtitle = IsAdminUser ? "Administration" : (IsDriverUser ? "Espace Vendeur" : "Session");
             RoleBadgeText = IsAdminUser ? "Admin" : (IsDriverUser ? "Vendeur" : "");
+            NotifyAllPermissionProperties();
         }
 
         private async System.Threading.Tasks.Task<bool> RequireAdminAsync(string featureName)
@@ -185,6 +301,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToCustomers()
         {
+            if (!RequireNavPermission(CanNavCustomers, "Clients")) return;
             Title = "CONNECT - Gestion des Clients";
             CurrentView = _serviceProvider.GetService(typeof(CustomersViewModel));
         }
@@ -192,6 +309,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToSuppliers()
         {
+            if (!RequireNavPermission(CanNavSuppliers, "Fournisseurs")) return;
             Title = "CONNECT - Gestion des Fournisseurs";
             CurrentView = _serviceProvider.GetService(typeof(SuppliersViewModel));
         }
@@ -199,6 +317,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToDevis()
         {
+            if (!RequireNavPermission(CanNavSalesDevis, "Factures Proforma")) return;
             Title = "CONNECT - Factures Proforma (Clients)";
             CurrentView = _serviceProvider.GetService(typeof(DevisViewModel));
         }
@@ -206,6 +325,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToAvoirsClient()
         {
+            if (!RequireNavPermission(CanNavClientAvoirs, "Avoirs Clients")) return;
             Title = "CONNECT - Avoirs (Clients)";
             var vm = _serviceProvider.GetService(typeof(AvoirsViewModel)) as AvoirsViewModel;
             if (vm != null)
@@ -219,6 +339,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToCustomerDebts()
         {
+            if (!RequireNavPermission(CanNavCustomerDebts, "Créances Clients")) return;
             Title = "CONNECT - Créances Clients";
             var vm = _serviceProvider.GetService(typeof(DebtsViewModel)) as DebtsViewModel;
             if (vm != null)
@@ -232,6 +353,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToBonsDeCommande()
         {
+            if (!RequireNavPermission(CanNavBonCommande, "Bons de Commande")) return;
             Title = "CONNECT - Bons de Commande (Fournisseurs)";
             CurrentView = _serviceProvider.GetService(typeof(BonsDeCommandeViewModel));
         }
@@ -239,6 +361,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToAvoirsFournisseur()
         {
+            if (!RequireNavPermission(CanNavSupplierAvoirs, "Avoirs Fournisseurs")) return;
             Title = "CONNECT - Avoirs (Fournisseurs)";
             var vm = _serviceProvider.GetService(typeof(AvoirsViewModel)) as AvoirsViewModel;
             if (vm != null)
@@ -252,6 +375,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToSupplierDebts()
         {
+            if (!RequireNavPermission(CanNavSupplierDebts, "Dettes Fournisseurs")) return;
             Title = "CONNECT - Dettes Fournisseurs";
             var vm = _serviceProvider.GetService(typeof(DebtsViewModel)) as DebtsViewModel;
             if (vm != null)
@@ -265,6 +389,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToSales()
         {
+            if (!RequireNavPermission(CanNavSalesPos, "Point de vente")) return;
             Title = "CONNECT - Ventes (Clients)";
             CurrentView = _serviceProvider.GetService(typeof(SalesViewModel));
         }
@@ -272,6 +397,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToPurchases()
         {
+            if (!RequireNavPermission(CanNavPurchasesCreate, "Achats directs")) return;
             Title = "CONNECT - Achats (Entrée de stock)";
             CurrentView = _serviceProvider.GetService(typeof(PurchasesViewModel));
         }
@@ -279,6 +405,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToVentesHistorique()
         {
+            if (!RequireNavPermission(CanNavSalesHistory, "Historique des Ventes")) return;
             Title = "CONNECT - Historique des Ventes";
             CurrentView = _serviceProvider.GetService(typeof(VentesHistoriqueViewModel));
         }
@@ -286,6 +413,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void NavigateToAchatsHistorique()
         {
+            if (!RequireNavPermission(CanNavPurchasesHistory, "Historique des Achats")) return;
             Title = "CONNECT - Historique des Achats";
             CurrentView = _serviceProvider.GetService(typeof(AchatsHistoriqueViewModel));
         }
@@ -305,6 +433,7 @@ namespace StoreFlow.Desktop.ViewModels
         {
             if (IsDriverUser && !IsAdminUser)
             {
+                if (!RequireNavPermission(CanNavDriverCash, "Ma Caisse")) return;
                 Title = "CONNECT - Ma Caisse";
                 var dvm = _serviceProvider.GetService(typeof(DriverCashViewModel)) as DriverCashViewModel;
                 if (dvm != null)
@@ -320,6 +449,14 @@ namespace StoreFlow.Desktop.ViewModels
             var vm = (CashRegistersViewModel)_serviceProvider.GetService(typeof(CashRegistersViewModel));
             _ = vm.InitializeAsync();
             CurrentView = vm;
+        }
+
+        [RelayCommand]
+        private async System.Threading.Tasks.Task NavigateToDriverPermissionsAsync()
+        {
+            if (!await RequireAdminAsync("Droits Vendeurs")) return;
+            Title = "CONNECT - Droits & Permissions Vendeurs";
+            CurrentView = _serviceProvider.GetService(typeof(DriverPermissionsViewModel));
         }
 
         [RelayCommand]
@@ -415,6 +552,7 @@ namespace StoreFlow.Desktop.ViewModels
 
             if (_supabaseService != null)
             {
+                _supabaseService.UserPermissionsChanged -= OnUserPermissionsChanged;
                 await _supabaseService.LogoutAsync();
             }
 
@@ -427,6 +565,7 @@ namespace StoreFlow.Desktop.ViewModels
             IsDriverUser = false;
             RoleSubtitle = "Administration";
             RoleBadgeText = "Admin";
+            NotifyAllPermissionProperties();
 
             var dashboardVm = _serviceProvider.GetService(typeof(DashboardViewModel)) as DashboardViewModel;
             dashboardVm?.ResetState();

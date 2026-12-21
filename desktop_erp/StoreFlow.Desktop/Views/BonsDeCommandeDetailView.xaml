@@ -337,7 +337,9 @@
                                 Background="#F59E0B" Foreground="White" Padding="14,9" BorderThickness="0" Margin="0,0,8,0" FontWeight="SemiBold" Cursor="Hand">
                             <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                         </Button>
-                        <Button Content="Paiement Exclusif (PE)" Command="{Binding OpenExclusivePaymentCommand}" Background="#8B5CF6" Foreground="White" Padding="14,9" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Margin="0,0,8,0">
+                        <Button Content="Paiement Exclusif (PE)" Command="{Binding OpenExclusivePaymentCommand}"
+                                Visibility="{Binding CanPaySupplierDebt, Converter={StaticResource BoolToVis}}"
+                                Background="#8B5CF6" Foreground="White" Padding="14,9" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand" Margin="0,0,8,0">
                             <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="6"/></Style></Button.Resources>
                         </Button>
                         <Button Content="Voir Bon d'Achat" Command="{Binding ViewPurchaseCommand}" Background="#4338CA" Foreground="White" Padding="16,9" BorderThickness="0" FontWeight="SemiBold" Cursor="Hand">

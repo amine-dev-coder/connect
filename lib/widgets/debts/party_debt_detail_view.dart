@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/profile.dart';
 import '../../services/debt_service.dart';
+import '../../services/driver_permission_service.dart';
 import '../../services/receipt_service.dart';
 import '../../services/storage_service.dart';
 import '../offline_banner.dart';
@@ -225,6 +226,12 @@ class _PartyDebtDetailViewState extends State<PartyDebtDetailView> {
         ? 'Encaisser une créance (FIFO)'
         : 'Régler une dette (FIFO)';
 
+    final canPayOrCollect = DriverPermissionService().hasPermission(
+      _isCustomer
+          ? DriverPermissionKeys.debtsCollectCustomer
+          : DriverPermissionKeys.debtsPaySupplier,
+    );
+
     return Scaffold(
       backgroundColor: const Color(0xFFF1F5F9),
       appBar: AppBar(
@@ -310,44 +317,45 @@ class _PartyDebtDetailViewState extends State<PartyDebtDetailView> {
                     ),
                   ),
                 ),
-                Container(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    border: Border(
-                      top: BorderSide(color: Colors.grey.shade200),
+                if (canPayOrCollect)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border(
+                        top: BorderSide(color: Colors.grey.shade200),
+                      ),
                     ),
-                  ),
-                  child: SafeArea(
-                    top: false,
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        onPressed: _openFifoPaymentDialog,
-                        icon: Icon(
-                          _isCustomer
-                              ? Icons.south_west_rounded
-                              : Icons.north_east_rounded,
-                        ),
-                        label: Text(
-                          primaryBtnText,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
+                    child: SafeArea(
+                      top: false,
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: _openFifoPaymentDialog,
+                          icon: Icon(
+                            _isCustomer
+                                ? Icons.south_west_rounded
+                                : Icons.north_east_rounded,
                           ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: actionColor,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                          label: Text(
+                            primaryBtnText,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: actionColor,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
               ],
             ),
     );
@@ -752,19 +760,27 @@ class _PartyDebtDetailViewState extends State<PartyDebtDetailView> {
                 'Total: ${_currencyFormat.format(inv.totalAmount)} • Payé: ${_currencyFormat.format(inv.amountPaid)}',
                 style: const TextStyle(fontSize: 12, color: Color(0xFF475569)),
               ),
-              TextButton.icon(
-                onPressed: () => _openExclusivePaymentDialog(inv),
-                icon: const Icon(Icons.bolt_rounded, size: 16),
-                label: const Text(
-                  'Paiement Exclusif',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              if (DriverPermissionService().hasPermission(
+                _isCustomer
+                    ? DriverPermissionKeys.debtsCollectCustomer
+                    : DriverPermissionKeys.debtsPaySupplier,
+              ))
+                TextButton.icon(
+                  onPressed: () => _openExclusivePaymentDialog(inv),
+                  icon: const Icon(Icons.bolt_rounded, size: 16),
+                  label: const Text(
+                    'Paiement Exclusif',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFF4F46E5),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
                 ),
-                style: TextButton.styleFrom(
-                  foregroundColor: const Color(0xFF4F46E5),
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
             ],
           ),
         ],

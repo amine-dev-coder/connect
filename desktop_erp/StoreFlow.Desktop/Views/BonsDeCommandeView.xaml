@@ -177,7 +177,8 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="📊 Exporter Excel" Command="{Binding ExportExcelCommand}" Style="{StaticResource ExcelBtn}" Margin="0,0,8,0"/>
                     <Button Content="↻ Actualiser" Command="{Binding LoadBonsDeCommandeCommand}" Style="{StaticResource OutlineBtn}" Margin="0,0,8,0"/>
-                    <Button Content="+ Nouveau Bon de Commande" Command="{Binding OpenCreateBonDeCommandeCommand}" Style="{StaticResource PrimaryBtn}"/>
+                    <Button Content="+ Nouveau Bon de Commande" Command="{Binding OpenCreateBonDeCommandeCommand}" Style="{StaticResource PrimaryBtn}"
+                            Visibility="{Binding CanCreateBonDeCommande, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
             </Grid>
 

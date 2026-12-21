@@ -16,6 +16,9 @@ import 'providers/locale_provider.dart';
 import 'providers/theme_provider.dart';
 import 'services/storage_service.dart';
 import 'services/connectivity_service.dart';
+import 'services/driver_permission_service.dart';
+import 'services/product_service.dart';
+import 'services/sync_service.dart';
 import 'screens/driver_dashboard_screen.dart';
 import 'screens/driver_home_screen.dart';
 import 'screens/driver_targets_screen.dart';
@@ -128,16 +131,62 @@ class MyApp extends StatefulWidget {
 final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
 
-class _MyAppState extends State<MyApp> {
+class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
+  StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
+  StreamSubscription<String>? _blockedPermSub;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    DriverPermissionService().onBuyingPriceRevoked =
+        () => ProductService().purgeLocalBuyingPrices();
     _setupConnectivityListener();
+    _blockedPermSub = SyncService().blockedPermissionStream.listen((reason) {
+      scaffoldMessengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Synchronisation bloquée : droit révoqué ($reason).',
+          ),
+          backgroundColor: const Color(0xFFDC2626),
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null &&
+          StorageService().getUserRoleForUser(user.id) ==
+              AppConstants.roleDriver) {
+        DriverPermissionService().refreshPermissions();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _connectivitySub?.cancel();
+    _blockedPermSub?.cancel();
+    super.dispose();
   }
 
   void _setupConnectivityListener() {
-    ConnectivityService().connectivityStream.listen((results) {
+    _connectivitySub =
+        ConnectivityService().connectivityStream.listen((results) {
       final isConnected = results.any((res) => res != ConnectivityResult.none);
+      if (isConnected) {
+        final user = Supabase.instance.client.auth.currentUser;
+        if (user != null &&
+            StorageService().getUserRoleForUser(user.id) ==
+                AppConstants.roleDriver) {
+          DriverPermissionService().refreshPermissions();
+        }
+      }
       scaffoldMessengerKey.currentState?.showSnackBar(
         SnackBar(
           content: Text(

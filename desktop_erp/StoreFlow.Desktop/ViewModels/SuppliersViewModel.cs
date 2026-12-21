@@ -30,6 +30,8 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ICashRegisterService _cashRegisterService;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanManageSuppliers => _supabaseService.HasPermission(DriverPermissionKeys.SuppliersManage);
+        public bool CanPaySupplierDebt => _supabaseService.HasPermission(DriverPermissionKeys.DebtsPaySupplier);
 
         private List<Profile> _allSuppliersCache = new();
         private DateTime _lastLoadedUtc = DateTime.MinValue;
@@ -525,11 +527,24 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void AddSupplier() => QuickAddSupplierVM.Open();
+        private void AddSupplier()
+        {
+            if (!CanManageSuppliers)
+            {
+                ErrorMessage = "Permission requise : ajout de fournisseurs non autorisé.";
+                return;
+            }
+            QuickAddSupplierVM.Open();
+        }
 
         [RelayCommand]
         private void EditSupplier(Profile supplier)
         {
+            if (!CanManageSuppliers)
+            {
+                ErrorMessage = "Permission requise : modification de fournisseurs non autorisée.";
+                return;
+            }
             if (supplier == null) return;
             QuickAddSupplierVM.OpenForEdit(supplier);
         }
@@ -624,6 +639,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private void OpenPaymentOverlay()
         {
+            if (!CanPaySupplierDebt)
+            {
+                ErrorMessage = "Permission requise : règlement des dettes fournisseurs non autorisé.";
+                return;
+            }
             if (SelectedSupplier == null)
             {
                 ErrorMessage = "Veuillez sélectionner un fournisseur.";
@@ -1193,6 +1213,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenExclusivePaymentAsync(TransactionWithParty invoice)
         {
+            if (!CanPaySupplierDebt)
+            {
+                ErrorMessage = "Permission requise : règlement fournisseur non autorisé.";
+                return;
+            }
             if (invoice == null) return;
             if (invoice.IsCancelled || invoice.Category != TransactionCategory.Purchase || invoice.CalculatedRemainingAmount <= 0m)
             {

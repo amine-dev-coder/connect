@@ -26,6 +26,15 @@ namespace StoreFlow.Desktop.ViewModels
         private bool _suppressTierRecalc;
 
         private readonly IPreOrderService _preOrderService;
+        private readonly SupabaseService _supabaseService;
+
+        public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanCreateParty => IsDevis
+            ? _supabaseService.HasPermission(DriverPermissionKeys.CustomersManage)
+            : _supabaseService.HasPermission(DriverPermissionKeys.SuppliersManage);
+        public bool CanEditCustomDiscountOrPrice =>
+            !IsDevis || _supabaseService.HasPermission(DriverPermissionKeys.SalesCustomDiscount);
+        public bool CanViewBuyingPrice => _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
 
         private List<Profile> _allParties = new();
         private List<Product> _allProducts = new();
@@ -114,11 +123,13 @@ namespace StoreFlow.Desktop.ViewModels
 
         public CreatePreOrderViewModel(
             IPreOrderService preOrderService,
+            SupabaseService supabaseService,
             QuickAddClientViewModel quickAddClientVM,
             QuickAddSupplierViewModel quickAddSupplierVM,
             QuickAddProductViewModel quickAddProductVM)
         {
             _preOrderService = preOrderService;
+            _supabaseService = supabaseService;
 
             QuickAddClientVM = quickAddClientVM;
             QuickAddClientVM.OnClientAdded = (newClient) =>
@@ -278,6 +289,9 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(PartySearchPlaceholder));
             OnPropertyChanged(nameof(PartyQuickAddLabel));
             OnPropertyChanged(nameof(PartyMetaLine));
+            OnPropertyChanged(nameof(CanCreateParty));
+            OnPropertyChanged(nameof(CanEditCustomDiscountOrPrice));
+            OnPropertyChanged(nameof(CanViewBuyingPrice));
         }
 
         private async Task EnsureCatalogLoadedAsync(List<Profile>? preloadedParties, List<Product>? preloadedProducts)
@@ -361,6 +375,17 @@ namespace StoreFlow.Desktop.ViewModels
 
         partial void OnDiscountTextChanged(string value)
         {
+            if (!CanEditCustomDiscountOrPrice)
+            {
+                if (DiscountAmount != 0m || value != "0")
+                {
+                    DiscountAmount = 0m;
+                    DiscountText = "0";
+                }
+                UpdateTotals();
+                return;
+            }
+
             if (TryParseDecimal(value, out var parsed))
             {
                 if (parsed < 0m) parsed = 0m;
@@ -575,7 +600,7 @@ namespace StoreFlow.Desktop.ViewModels
             }
             else
             {
-                var newItem = new PreOrderCartItem(product, PreOrderType, SelectedPricingMode);
+                var newItem = new PreOrderCartItem(product, PreOrderType, SelectedPricingMode, CanViewBuyingPrice);
                 newItem.PropertyChanged += OnCartItemPropertyChanged;
                 CartItems.Insert(0, newItem);
                 UpdateTotals();
@@ -674,6 +699,22 @@ namespace StoreFlow.Desktop.ViewModels
         {
             if (IsLoading) return;
             ErrorMessage = string.Empty;
+
+            if (IsDevis && !_supabaseService.HasPermission(DriverPermissionKeys.SalesDevis))
+            {
+                ErrorMessage = "Permission requise : vous n'avez pas le droit de créer ou modifier un devis.";
+                return;
+            }
+            if (!IsDevis && !_supabaseService.HasPermission(DriverPermissionKeys.PurchasesBonCommande))
+            {
+                ErrorMessage = "Permission requise : vous n'avez pas le droit de créer ou modifier un bon de commande.";
+                return;
+            }
+            if (IsDevis && !CanEditCustomDiscountOrPrice && (DiscountAmount > 0m || CartItems.Any(i => i.DiscountPercent > 0m || i.IsCustomPrice)))
+            {
+                ErrorMessage = "Permission requise : vous n'avez pas le droit d'appliquer des remises ou des prix personnalisés.";
+                return;
+            }
 
             if (SelectedParty == null || !Guid.TryParse(SelectedParty.Id, out var partyId))
             {
@@ -802,7 +843,7 @@ namespace StoreFlow.Desktop.ViewModels
             IsDevis ? $"Stock: {AvailableStock}" : $"Stock act.: {AvailableStock}"
         }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
-        public PreOrderCartItem(Product product, string preOrderType, string pricingMode = "Auto (Colisage)")
+        public PreOrderCartItem(Product product, string preOrderType, string pricingMode = "Auto (Colisage)", bool canViewBuyingPrice = true)
         {
             ProductId = product.Id.ToString();
             ProductName = product.Name ?? string.Empty;
@@ -824,7 +865,9 @@ namespace StoreFlow.Desktop.ViewModels
                 _suppressTextSync = true;
                 try
                 {
-                    UnitPrice = Math.Round(product.BuyingPrice ?? 0m, 2);
+                    UnitPrice = (product.BuyingPrice.HasValue && canViewBuyingPrice)
+                        ? Math.Round(product.BuyingPrice.Value, 2)
+                        : 0m;
                     UnitPriceText = UnitPrice.ToString("0.##", CultureInfo.CurrentCulture);
                 }
                 finally { _suppressTextSync = false; }

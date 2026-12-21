@@ -118,6 +118,33 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
       body: Column(
         children: [
           OfflineBanner(isAdmin: _isAdmin, onReconnect: _loadSyncQueue),
+          if (_items.any((e) => e['status'] == 'BLOCKED_PERMISSION'))
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _crimson600.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _crimson600.withValues(alpha: 0.35)),
+              ),
+              child: const Row(
+                children: [
+                  Icon(Icons.gpp_bad_rounded, color: _crimson600, size: 20),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Certaines opérations hors ligne ont été bloquées suite à la révocation de vos droits par l\'administrateur.',
+                      style: TextStyle(
+                        color: _crimson600,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: _isLoading
                 ? const Center(child: CircularProgressIndicator())
@@ -180,12 +207,40 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
                                   color: isDark ? Colors.white : _slate900,
                                 ),
                               ),
-                              subtitle: Text(
-                                'ID : ${item['record_id']} • ${item['timestamp']}',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  color: Color(0xFF64748B),
-                                ),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'ID : ${item['record_id']} • ${item['timestamp']}',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  if (status == 'BLOCKED_PERMISSION') ...[
+                                    const SizedBox(height: 4),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _crimson600.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Text(
+                                        'Bloqué (Droit révoqué)',
+                                        style: TextStyle(
+                                          color: _crimson600,
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                               children: [
                                 Padding(
@@ -261,6 +316,9 @@ class _SyncStatusScreenState extends State<SyncStatusScreen> {
   Widget _getStatusIcon(String status, String? error) {
     if (status == 'SYNCED') {
       return const Icon(Icons.check_circle_rounded, color: _emerald600);
+    }
+    if (status == 'BLOCKED_PERMISSION') {
+      return const Icon(Icons.gpp_bad_rounded, color: _crimson600);
     }
     if (error != null && error.isNotEmpty) {
       return const Icon(Icons.error_rounded, color: _crimson600);

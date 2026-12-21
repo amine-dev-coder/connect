@@ -18,6 +18,7 @@ import '../services/pre_order_service.dart';
 import '../services/receipt_service.dart';
 import '../services/cash_register_service.dart';
 import '../services/connectivity_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/stock_service.dart';
 
 import '../utils/formatters.dart';
@@ -113,6 +114,7 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
 
         final items = preItems.map((preItem) {
           final catalogProd = preItem.productId != null ? catalogMap[preItem.productId!] : null;
+          final showCost = DriverPermissionService().canViewBuyingPrice;
           return PurchaseItem(
             purchaseId: _uuid.v4(),
             productId: preItem.productId ?? '',
@@ -123,7 +125,7 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
             discountPercent: preItem.discountPercent,
             resalePrice: catalogProd?.pricePerUnit ?? 0,
             totalPrice: preItem.totalPrice,
-            lastPurchasePrice: catalogProd?.buyingPrice ?? preItem.unitPrice,
+            lastPurchasePrice: showCost ? catalogProd?.buyingPrice : null,
             reference: catalogProd?.reference ?? preItem.productReference,
             brand: catalogProd?.brand ?? preItem.productBrand,
           );
@@ -298,6 +300,8 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
 
     if (newProduct != null) {
       // Add the newly created product directly to the list
+      final showCost = DriverPermissionService().canViewBuyingPrice;
+      final defaultCost = showCost ? (newProduct.buyingPrice ?? 0.0) : 0.0;
       setState(() {
         _items.add(
           PurchaseItem(
@@ -305,12 +309,12 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
             productId: newProduct.id,
             productName: newProduct.name,
             quantity: 1, // Default to 1 since they just created it for this purchase
-            unitPrice: newProduct.buyingPrice ?? 0.0, // Start with buying price
-            discount: newProduct.buyingPrice ?? 0.0,
+            unitPrice: defaultCost,
+            discount: defaultCost,
             resalePrice: newProduct.pricePerUnit,
             discountPercent: 0,
-            totalPrice: newProduct.buyingPrice ?? 0.0,
-            lastPurchasePrice: newProduct.buyingPrice,
+            totalPrice: defaultCost,
+            lastPurchasePrice: showCost ? newProduct.buyingPrice : null,
             reference: newProduct.reference,
             brand: newProduct.brand,
           ),
@@ -790,15 +794,17 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
             );
           });
         } else {
+          final showCost = DriverPermissionService().canViewBuyingPrice;
+          final defaultCost = showCost ? (product.buyingPrice ?? 0.0) : 0.0;
           setState(() {
             _items.add(PurchaseItem(
               purchaseId: '',
               productId: product.id,
               productName: product.name,
               quantity: 1,
-              unitPrice: product.buyingPrice ?? 0.0,
-              discount: product.buyingPrice ?? 0.0,
-              totalPrice: product.buyingPrice ?? 0.0,
+              unitPrice: defaultCost,
+              discount: defaultCost,
+              totalPrice: defaultCost,
               resalePrice: product.pricePerUnit,
               reference: product.reference,
               brand: product.brand,
@@ -834,6 +840,29 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
+    final perms = DriverPermissionService();
+    final requiredPerm = widget.isPreOrder
+        ? DriverPermissionKeys.purchasesBonCommande
+        : DriverPermissionKeys.purchasesCreate;
+    if (!perms.hasPermission(requiredPerm)) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.isPreOrder ? 'Bon de Commande' : l10n.newPurchase,
+          ),
+        ),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Accès refusé : vous n\'avez pas l\'autorisation pour cette opération.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ),
+      );
+    }
 
     return HardwareBarcodeListener(
       onBarcodeScanned: _handleBarcodeScan,
@@ -899,6 +928,9 @@ class _DriverPurchaseScreenState extends State<DriverPurchaseScreen> {
                           ),
                         ),
                         if (_searchController.text.isNotEmpty &&
+                            DriverPermissionService().hasPermission(
+                              DriverPermissionKeys.suppliersManage,
+                            ) &&
                             !_supplierSuggestions.any(
                               (s) =>
                                   s.name.toLowerCase() ==
@@ -1160,9 +1192,11 @@ class _PurchaseItemRowState extends State<_PurchaseItemRow> {
 
   @override
   Widget build(BuildContext context) {
-    // Check for price warning
+    final canViewBuying = DriverPermissionService().canViewBuyingPrice;
+    // Check for price warning only when buying_price visibility is granted
     final currentPrice = double.tryParse(_priceCtrl.text) ?? 0.0;
     final showWarning =
+        canViewBuying &&
         widget.item.lastPurchasePrice != null &&
         currentPrice != widget.item.lastPurchasePrice &&
         currentPrice > 0;
@@ -1222,7 +1256,8 @@ class _PurchaseItemRowState extends State<_PurchaseItemRow> {
                     decoration: InputDecoration(
                       labelText: widget.l10n.unitPrice,
                       isDense: true,
-                      helperText: widget.item.lastPurchasePrice != null
+                      helperText: canViewBuying &&
+                              widget.item.lastPurchasePrice != null
                           ? widget.l10n.lastPrice(
                               formatCurrency(widget.item.lastPurchasePrice!),
                             )

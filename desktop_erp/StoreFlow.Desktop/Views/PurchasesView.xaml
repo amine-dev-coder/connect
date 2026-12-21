@@ -486,7 +486,8 @@
                             </Popup>
 
                             <Button Grid.Column="2" Content="+ Fournisseur" Command="{Binding QuickAddSupplierVM.OpenCommand}"
-                                    Style="{StaticResource OutlineBtn}" Height="36"/>
+                                    Style="{StaticResource OutlineBtn}" Height="36"
+                                    Visibility="{Binding CanCreateSupplier, Converter={StaticResource BoolToVis}}"/>
                         </Grid>
 
                         <Grid Grid.Row="2">
@@ -635,7 +636,7 @@
                                                     </Border>
                                                     <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Center" MinWidth="135">
                                                         <TextBlock Text="{Binding BuyingPrice, StringFormat=Dern. Achat: {0:N2} DA}" FontSize="11" FontWeight="Bold" Foreground="#1E293B" HorizontalAlignment="Right"
-                                                                   Visibility="{Binding Data.IsAdmin, Source={StaticResource AdminProxy}, Converter={StaticResource BoolToVis}}"/>
+                                                                   Visibility="{Binding Data.CanViewBuyingPrice, Source={StaticResource AdminProxy}, Converter={StaticResource BoolToVis}}"/>
                                                         <TextBlock FontSize="10" Foreground="#64748B" HorizontalAlignment="Right">
                                                             <Run Text="Dét: "/>
                                                             <Run Text="{Binding PricePerUnit, StringFormat={}{0:N0}}"/>

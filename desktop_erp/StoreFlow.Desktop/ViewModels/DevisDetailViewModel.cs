@@ -58,9 +58,11 @@ namespace StoreFlow.Desktop.ViewModels
         public ObservableCollection<string> PaymentMethods { get; } = new() { "Espèces", "Chèque", "Virement" };
 
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanCollectCustomerDebt => _supabaseService.HasPermission(DriverPermissionKeys.DebtsCollectCustomer);
+        public bool CanManageDevis => _supabaseService.HasPermission(DriverPermissionKeys.SalesDevis);
 
         public bool IsConverted => SelectedDevis?.IsConverted ?? false;
-        public bool CanConvertOrModify => SelectedDevis != null && SelectedDevis.CanEdit && !IsConverted;
+        public bool CanConvertOrModify => CanManageDevis && SelectedDevis != null && SelectedDevis.CanEdit && !IsConverted;
         public bool IsExpired => SelectedDevis?.IsExpired ?? false;
         public bool CanMarkSent => CanConvertOrModify && Status == "Brouillon";
         public bool CanMarkConfirmed => CanConvertOrModify && Status is "Brouillon" or "Envoyé";
@@ -140,6 +142,8 @@ namespace StoreFlow.Desktop.ViewModels
         {
             OnPropertyChanged(nameof(IsConverted));
             OnPropertyChanged(nameof(CanConvertOrModify));
+            OnPropertyChanged(nameof(CanCollectCustomerDebt));
+            OnPropertyChanged(nameof(CanManageDevis));
             OnPropertyChanged(nameof(IsExpired));
             OnPropertyChanged(nameof(CanMarkSent));
             OnPropertyChanged(nameof(CanMarkConfirmed));
@@ -201,6 +205,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ConvertToInvoice()
         {
+            if (!CanManageDevis)
+            {
+                MessageBox.Show("Permission requise : conversion de proforma non autorisée.", "Permission requise", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             if (SelectedDevis == null || IsConverted) return;
 
             if (_cachedProducts.Count == 0 || _cachedRegisters.Count == 0)
@@ -365,6 +374,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenExclusivePayment()
         {
+            if (!CanCollectCustomerDebt)
+            {
+                MessageBox.Show("Permission requise : encaissement des créances non autorisé.", "Permission requise", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             if (SelectedDevis == null || string.IsNullOrEmpty(SelectedDevis.ConvertedTransactionId)) return;
 
             IsLoading = true;

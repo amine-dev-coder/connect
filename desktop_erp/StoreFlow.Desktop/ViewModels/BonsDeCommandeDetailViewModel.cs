@@ -57,8 +57,10 @@ namespace StoreFlow.Desktop.ViewModels
         public ObservableCollection<string> PaymentMethods { get; } = new() { "Espèces", "Chèque", "Virement" };
 
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanPaySupplierDebt => _supabaseService.HasPermission(DriverPermissionKeys.DebtsPaySupplier);
+        public bool CanManageBonDeCommande => _supabaseService.HasPermission(DriverPermissionKeys.PurchasesBonCommande);
         public bool IsConverted => SelectedBon?.IsConverted ?? false;
-        public bool CanConvertOrModify => SelectedBon != null && SelectedBon.CanEdit && !IsConverted;
+        public bool CanConvertOrModify => CanManageBonDeCommande && SelectedBon != null && SelectedBon.CanEdit && !IsConverted;
         public bool IsExpired => SelectedBon?.IsExpired ?? false;
         public bool CanMarkSent => CanConvertOrModify && Status == "Brouillon";
         public bool CanMarkConfirmed => CanConvertOrModify && Status is "Brouillon" or "Envoyé";
@@ -137,6 +139,8 @@ namespace StoreFlow.Desktop.ViewModels
         {
             OnPropertyChanged(nameof(IsConverted));
             OnPropertyChanged(nameof(CanConvertOrModify));
+            OnPropertyChanged(nameof(CanPaySupplierDebt));
+            OnPropertyChanged(nameof(CanManageBonDeCommande));
             OnPropertyChanged(nameof(IsExpired));
             OnPropertyChanged(nameof(CanMarkSent));
             OnPropertyChanged(nameof(CanMarkConfirmed));
@@ -175,6 +179,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ConvertToPurchase()
         {
+            if (!CanManageBonDeCommande)
+            {
+                MessageBox.Show("Permission requise : conversion de bon de commande non autorisée.", "Permission requise", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             if (SelectedBon == null || IsConverted) return;
 
             if (_cachedRegisters.Count == 0)
@@ -338,6 +347,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenExclusivePayment()
         {
+            if (!CanPaySupplierDebt)
+            {
+                MessageBox.Show("Permission requise : règlement fournisseur non autorisé.", "Permission requise", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
             if (SelectedBon == null || string.IsNullOrEmpty(SelectedBon.ConvertedTransactionId)) return;
 
             IsLoading = true;

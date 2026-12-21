@@ -122,22 +122,45 @@ namespace StoreFlow.Desktop.ViewModels
 
         public bool CanExclusivePayment =>
             !Transaction.IsCancelled &&
-            (Transaction.Category?.ToLowerInvariant() == TransactionCategory.Sale || Transaction.Category?.ToLowerInvariant() == TransactionCategory.Purchase) &&
+            (
+                (Transaction.Category?.ToLowerInvariant() == TransactionCategory.Sale && _supabaseService.HasPermission(DriverPermissionKeys.DebtsCollectCustomer)) ||
+                (Transaction.Category?.ToLowerInvariant() == TransactionCategory.Purchase && _supabaseService.HasPermission(DriverPermissionKeys.DebtsPaySupplier))
+            ) &&
             Math.Round(TotalAmount - AmountPaid, 2) > 0m;
 
         public bool CanViewLinkedDoc => !string.IsNullOrEmpty(PreOrderId);
 
+        public bool CanCancelOwnSaleToday
+        {
+            get
+            {
+                if (IsAdmin || Transaction.IsCancelled) return false;
+                if (!string.Equals(Transaction.Category, TransactionCategory.Sale, StringComparison.OrdinalIgnoreCase))
+                    return false;
+                if (!_supabaseService.HasPermission(DriverPermissionKeys.SalesCancelOwn))
+                    return false;
+
+                var myId = _supabaseService.Client.Auth.CurrentUser?.Id;
+                if (!Guid.TryParse(myId, out var myGuid)) return false;
+
+                bool isMine = Transaction.DriverId == myGuid || Transaction.CreatedBy == myGuid;
+                bool isTodayAlgiers = Utils.AlgiersTimeHelper.ToAlgiersDate(Transaction.CreatedAt) == Utils.AlgiersTimeHelper.Now.Date;
+                return isMine && isTodayAlgiers;
+            }
+        }
+
         public bool CanCancelTransaction =>
-            IsAdmin &&
             !Transaction.IsCancelled &&
-            (IsInventoryAdjustmentTransaction ||
-             (Transaction.Category?.ToLowerInvariant() is
-                TransactionCategory.Sale or
-                TransactionCategory.Purchase or
-                TransactionCategory.SaleReturn or
-                TransactionCategory.PurchaseReturn or
-                TransactionCategory.CustomerPayment or
-                TransactionCategory.SupplierPayment));
+            ((IsAdmin &&
+              (IsInventoryAdjustmentTransaction ||
+               (Transaction.Category?.ToLowerInvariant() is
+                  TransactionCategory.Sale or
+                  TransactionCategory.Purchase or
+                  TransactionCategory.SaleReturn or
+                  TransactionCategory.PurchaseReturn or
+                  TransactionCategory.CustomerPayment or
+                  TransactionCategory.SupplierPayment)))
+             || CanCancelOwnSaleToday);
         
         public bool IsCancelled => Transaction.IsCancelled;
         public Visibility CancelledBannerVisibility => IsCancelled ? Visibility.Visible : Visibility.Collapsed;
@@ -411,7 +434,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task CancelTransactionAsync()
         {
-            if (!IsAdmin || Transaction == null) return;
+            if (Transaction == null || !CanCancelTransaction) return;
 
             var catLower = Transaction.Category?.ToLowerInvariant();
             string verb = IsInventoryAdjustmentTransaction

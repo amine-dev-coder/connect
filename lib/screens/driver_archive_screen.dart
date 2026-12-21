@@ -8,6 +8,7 @@ import '../widgets/offline_banner.dart';
 import '../utils/formatters.dart';
 import '../services/receipt_service.dart';
 import '../services/database_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/profile_service.dart';
 import '../services/pre_order_service.dart' as import_pre_order_service;
 import '../screens/pre_order_detail_screen.dart' as import_pre_order_detail;
@@ -568,10 +569,15 @@ class _DriverArchiveScreenState extends State<DriverArchiveScreen> {
       typeIcon = Icons.assignment_return;
     }
 
+    final perms = DriverPermissionService();
+    final returnPerm = category == 'sale'
+        ? DriverPermissionKeys.returnsClientAvoir
+        : DriverPermissionKeys.returnsSupplierAvoir;
     final canReturn =
         (category == 'sale' || category == 'purchase') &&
         transaction['is_cancelled'] != true &&
-        transaction['is_synced'] != 0;
+        transaction['is_synced'] != 0 &&
+        perms.hasPermission(returnPerm);
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),

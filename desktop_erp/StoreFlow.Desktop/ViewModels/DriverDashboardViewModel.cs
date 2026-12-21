@@ -141,6 +141,20 @@ namespace StoreFlow.Desktop.ViewModels
         public bool HasDueReminders => DueReminders.Count > 0;
         public bool HasActiveException => ActiveException != null;
 
+        public bool CanCreatePosSale => _supabaseService.HasPermission(DriverPermissionKeys.SalesPos);
+        public bool CanCollectCustomerDebt => _supabaseService.HasPermission(DriverPermissionKeys.DebtsCollectCustomer);
+        public bool CanViewCashBalance => _supabaseService.HasPermission(DriverPermissionKeys.CashViewBalance);
+        public bool CanManageCash =>
+            _supabaseService.HasPermission(DriverPermissionKeys.CashViewBalance) ||
+            _supabaseService.HasPermission(DriverPermissionKeys.CashTransfer) ||
+            _supabaseService.HasPermission(DriverPermissionKeys.CashManualEntry);
+        public bool CanOpenRegisterBtn => IsRegisterClosed && CanManageCash;
+
+        public string CashRegisterBalanceDisplay => CanViewCashBalance ? $"{CashRegisterBalance:N2} DA" : "••• DA";
+        public string CashRegisterOpeningDisplay => CanViewCashBalance
+            ? $"Ouverture : {CashRegisterOpeningBalance:N2} DA  (Voir détails →)"
+            : "Solde masqué (droit requis)";
+
         public string TodayRevenueProgressLabel => TodayRevenueTarget > 0
             ? $"{TodayRevenueActual:N0} / {TodayRevenueTarget:N0} DA ({TodayRevenueProgressPct:N0}%)"
             : $"{TodayRevenueActual:N0} DA (Aucun objectif)";
@@ -243,6 +257,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand(CanExecute = nameof(CanRunCommand))]
         private async Task OpenRegisterAsync()
         {
+            if (!CanManageCash)
+            {
+                ErrorMessage = "Permission requise : gestion de caisse non autorisée.";
+                return;
+            }
             try
             {
                 IsLoading = true;
@@ -267,13 +286,22 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
-        private void GoToPos() => _navigateAction?.Invoke("sales");
+        private void GoToPos()
+        {
+            if (CanCreatePosSale) _navigateAction?.Invoke("sales");
+        }
 
         [RelayCommand]
-        private void GoToCustomerDebts() => _navigateAction?.Invoke("debts");
+        private void GoToCustomerDebts()
+        {
+            if (CanCollectCustomerDebt) _navigateAction?.Invoke("debts");
+        }
 
         [RelayCommand]
-        private void GoToMyCash() => _navigateAction?.Invoke("cash");
+        private void GoToMyCash()
+        {
+            if (CanManageCash) _navigateAction?.Invoke("cash");
+        }
 
         [RelayCommand]
         private async Task OpenTransactionDetailsAsync(DriverTodayTransactionItem? item)
@@ -311,6 +339,13 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(MonthRevenueProgressLabel));
             OnPropertyChanged(nameof(TodayCollectionsProgressLabel));
             OnPropertyChanged(nameof(MonthCollectionsProgressLabel));
+            OnPropertyChanged(nameof(CanCreatePosSale));
+            OnPropertyChanged(nameof(CanCollectCustomerDebt));
+            OnPropertyChanged(nameof(CanViewCashBalance));
+            OnPropertyChanged(nameof(CanManageCash));
+            OnPropertyChanged(nameof(CanOpenRegisterBtn));
+            OnPropertyChanged(nameof(CashRegisterBalanceDisplay));
+            OnPropertyChanged(nameof(CashRegisterOpeningDisplay));
         }
     }
 }

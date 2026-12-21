@@ -70,7 +70,7 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button Content="🔓 Ouvrir ma Caisse"
                         Command="{Binding OpenRegisterCommand}"
-                        Visibility="{Binding IsRegisterClosed, Converter={StaticResource BoolToVis}}"
+                        Visibility="{Binding CanOpenRegisterBtn, Converter={StaticResource BoolToVis}}"
                         Padding="14,9" Margin="0,0,8,0"
                         Background="#059669" Foreground="#FFFFFF" BorderThickness="0"
                         FontSize="12.5" FontWeight="SemiBold" Cursor="Hand">
@@ -79,6 +79,7 @@
 
                 <Button Content="🛒 Point de Vente"
                         Command="{Binding GoToPosCommand}"
+                        Visibility="{Binding CanCreatePosSale, Converter={StaticResource BoolToVis}}"
                         Padding="14,9" Margin="0,0,8,0"
                         Background="#4F46E5" Foreground="#FFFFFF" BorderThickness="0"
                         FontSize="12.5" FontWeight="SemiBold" Cursor="Hand">
@@ -87,6 +88,7 @@
 
                 <Button Content="💵 Encaisser Créance"
                         Command="{Binding GoToCustomerDebtsCommand}"
+                        Visibility="{Binding CanCollectCustomerDebt, Converter={StaticResource BoolToVis}}"
                         Padding="13,9" Margin="0,0,8,0"
                         Background="#FFFFFF" Foreground="#334155" BorderBrush="#CBD5E1" BorderThickness="1"
                         FontSize="12.5" FontWeight="SemiBold" Cursor="Hand">
@@ -165,13 +167,9 @@
                         </Border.InputBindings>
                         <StackPanel>
                             <TextBlock Text="SOLDE MA CAISSE" FontSize="10.5" FontWeight="Bold" Foreground="#64748B"/>
-                            <TextBlock Text="{Binding CashRegisterBalance, StringFormat={}{0:N2} DA}"
+                            <TextBlock Text="{Binding CashRegisterBalanceDisplay}"
                                        FontSize="20" FontWeight="Bold" Foreground="#4F46E5" Margin="0,5,0,2"/>
-                            <TextBlock FontSize="11.5" Foreground="#64748B">
-                                <Run Text="Ouverture : "/>
-                                <Run Text="{Binding CashRegisterOpeningBalance, StringFormat={}{0:N2} DA, Mode=OneWay}"/>
-                                <Run Text="  (Voir détails →)"/>
-                            </TextBlock>
+                            <TextBlock Text="{Binding CashRegisterOpeningDisplay}" FontSize="11.5" Foreground="#64748B"/>
                         </StackPanel>
                     </Border>
 

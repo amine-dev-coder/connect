@@ -21,6 +21,7 @@ import '../widgets/pre_order_save_dialog.dart';
 import '../models/pre_order.dart';
 import '../models/pre_order_item.dart';
 import '../services/pre_order_service.dart' as import_pre_order_service;
+import '../services/driver_permission_service.dart';
 import '../services/storage_service.dart';
 import '../utils/constants.dart';
 
@@ -94,6 +95,31 @@ class _CartScreenState extends State<CartScreen> {
 
   Future<void> _processOrderAndShare() async {
     if (_isLoading) return; // Prevent double-tap recursion
+    if (_effectiveIsPreOrder &&
+        !DriverPermissionService().hasPermission(
+          DriverPermissionKeys.salesDevis,
+        )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Accès refusé : création de devis non autorisée.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+    if (_effectiveIsDriverSale &&
+        !_effectiveIsPreOrder &&
+        !DriverPermissionService().hasPermission(
+          DriverPermissionKeys.salesPos,
+        )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Accès refusé : vente directe non autorisée.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
     if (mounted) setState(() => _isLoading = true);
 
     final user = Supabase.instance.client.auth.currentUser;
@@ -747,7 +773,10 @@ class _CartScreenState extends State<CartScreen> {
                         key: ValueKey(item.product.id),
                         item: item,
                         showDiscount:
-                            _effectiveIsDriverSale || _effectiveIsPreOrder,
+                            (_effectiveIsDriverSale || _effectiveIsPreOrder) &&
+                            DriverPermissionService().hasPermission(
+                              DriverPermissionKeys.salesCustomDiscount,
+                            ),
                         onRemove: () => cart.removeItem(item.product.id),
                         onUpdateQuantity: (qty) =>
                             cart.addItem(item.product, qty),

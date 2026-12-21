@@ -772,12 +772,24 @@ namespace StoreFlow.Desktop.ViewModels
             TotalAvoir = Math.Round(AvoirItems.Where(i => i.QuantityARetourner > 0).Sum(i => i.TotalLigne), 2);
         }
 
+        private bool HasAvoirPermission => IsClientContext
+            ? _supabaseService.HasPermission(DriverPermissionKeys.ReturnsClientAvoir)
+            : _supabaseService.HasPermission(DriverPermissionKeys.ReturnsSupplierAvoir);
+
         private bool ValidateFormBeforePersist(out List<AvoirItem> validLines, out Guid partyGuid, out string settlementMode, out Guid? registerGuid)
         {
             validLines = new List<AvoirItem>();
             partyGuid = Guid.Empty;
             settlementMode = IsModeEspeces ? "cash" : "debt";
             registerGuid = SelectedRegister?.Id;
+
+            if (!HasAvoirPermission)
+            {
+                StatusMessage = IsClientContext
+                    ? "Permission requise : création/validation d'avoirs clients non autorisée."
+                    : "Permission requise : création/validation d'avoirs fournisseurs non autorisée.";
+                return false;
+            }
 
             if (SelectedTiers == null || !Guid.TryParse(SelectedTiers.Id, out partyGuid))
             {

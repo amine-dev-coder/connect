@@ -8,6 +8,7 @@ import '../models/profile.dart';
 import '../providers/locale_provider.dart';
 import '../services/cash_register_service.dart';
 import '../services/connectivity_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/kpi_target_service.dart';
 import '../services/order_service.dart';
 import '../services/profile_service.dart' as profile_service_full;
@@ -99,10 +100,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
     _fetchProfile();
     _setupRealtimeListener();
     _setupKpiListeners();
+    DriverPermissionService().revision.addListener(_onPermissionsChanged);
+  }
+
+  void _onPermissionsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    DriverPermissionService().revision.removeListener(_onPermissionsChanged);
     _pulseController.dispose();
     _scrollController.dispose();
     _ordersChannel?.unsubscribe();
@@ -467,7 +474,10 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
             ),
             const SizedBox(height: 8),
             _buildIdentityBanner(l10n),
-            if (_hasNewOrderAlert) ...[
+            if (_hasNewOrderAlert &&
+                DriverPermissionService().hasPermission(
+                  DriverPermissionKeys.ordersManage,
+                )) ...[
               const SizedBox(height: 10),
               _buildNewOrderAlertBanner(l10n),
             ],
@@ -485,12 +495,16 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
               const SizedBox(height: 18),
               _buildRemindersSection(l10n),
             ],
-            const SizedBox(height: 20),
-            _buildAssignedOrdersHeader(l10n),
-            const SizedBox(height: 10),
-            _buildOrderFilterChips(l10n),
-            const SizedBox(height: 12),
-            _buildOrdersList(l10n),
+            if (DriverPermissionService().hasPermission(
+              DriverPermissionKeys.ordersManage,
+            )) ...[
+              const SizedBox(height: 20),
+              _buildAssignedOrdersHeader(l10n),
+              const SizedBox(height: 10),
+              _buildOrderFilterChips(l10n),
+              const SizedBox(height: 12),
+              _buildOrdersList(l10n),
+            ],
           ],
         ),
       ),
@@ -726,7 +740,9 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                 child: _buildAccentKpiCard(
                   icon: Icons.account_balance_wallet_outlined,
                   label: l10n.cashRegister,
-                  value: formatCurrency(_currentCashBalance),
+                  value: DriverPermissionService().canViewCashBalance
+                      ? formatCurrency(_currentCashBalance)
+                      : '•••••• DA',
                   accentColor: _blue600,
                   softTint: const Color(0xFFEFF6FF),
                   badgeText: isClosed
@@ -749,44 +765,48 @@ class _DriverDashboardScreenState extends State<DriverDashboardScreen>
                   },
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: AnimatedBuilder(
-                  animation: _pulseController,
-                  builder: (context, child) {
-                    final pulseAlpha = pendingTotal > 0
-                        ? (0.06 + (_pulseController.value * 0.14))
-                        : 0.0;
-                    return Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        boxShadow: pendingTotal > 0
-                            ? [
-                                BoxShadow(
-                                  color: _amber600.withValues(alpha: pulseAlpha),
-                                  blurRadius: 12,
-                                  spreadRadius: 1,
-                                ),
-                              ]
-                            : null,
-                      ),
-                      child: child,
-                    );
-                  },
-                  child: _buildAccentKpiCard(
-                    icon: Icons.local_shipping_outlined,
-                    label: l10n.toDeliver,
-                    value: '$pendingTotal',
-                    subtitle: l10n.tapToViewOrders,
-                    accentColor: _amber600,
-                    softTint: const Color(0xFFFFFBEB),
-                    badgeText: pendingTotal > 0 ? 'LIVE' : null,
-                    badgeBg: const Color(0xFFFEF3C7),
-                    badgeFg: const Color(0xFFB45309),
-                    onTap: _scrollToOrders,
+              if (DriverPermissionService().hasPermission(
+                DriverPermissionKeys.ordersManage,
+              )) ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: AnimatedBuilder(
+                    animation: _pulseController,
+                    builder: (context, child) {
+                      final pulseAlpha = pendingTotal > 0
+                          ? (0.06 + (_pulseController.value * 0.14))
+                          : 0.0;
+                      return Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          boxShadow: pendingTotal > 0
+                              ? [
+                                  BoxShadow(
+                                    color: _amber600.withValues(alpha: pulseAlpha),
+                                    blurRadius: 12,
+                                    spreadRadius: 1,
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: child,
+                      );
+                    },
+                    child: _buildAccentKpiCard(
+                      icon: Icons.local_shipping_outlined,
+                      label: l10n.toDeliver,
+                      value: '$pendingTotal',
+                      subtitle: l10n.tapToViewOrders,
+                      accentColor: _amber600,
+                      softTint: const Color(0xFFFFFBEB),
+                      badgeText: pendingTotal > 0 ? 'LIVE' : null,
+                      badgeBg: const Color(0xFFFEF3C7),
+                      badgeFg: const Color(0xFFB45309),
+                      onTap: _scrollToOrders,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),

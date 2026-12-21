@@ -110,6 +110,10 @@
             <DataTemplate DataType="{x:Type viewModels:DriverCashViewModel}">
                 <Views:DriverCashView/>
             </DataTemplate>
+
+            <DataTemplate DataType="{x:Type viewModels:DriverPermissionsViewModel}">
+                <Views:DriverPermissionsView/>
+            </DataTemplate>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

@@ -6,7 +6,9 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:uuid/uuid.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
+import 'driver_permission_service.dart';
 import 'local_storage_service.dart';
+import 'product_service.dart';
 import 'storage_service.dart';
 import '../utils/constants.dart';
 
@@ -28,6 +30,18 @@ class SyncService {
 
   final _syncController = StreamController<SyncMapping>.broadcast();
   Stream<SyncMapping> get syncStream => _syncController.stream;
+
+  final _blockedPermissionController = StreamController<String>.broadcast();
+  Stream<String> get blockedPermissionStream =>
+      _blockedPermissionController.stream;
+
+  bool _isPermissionDeniedError(Object e) {
+    if (e is PostgrestException && e.code == '42501') return true;
+    final msg = e.toString();
+    return msg.contains('42501') ||
+        msg.contains('Permission requise') ||
+        msg.contains('Accès refusé');
+  }
 
   StreamSubscription? _connectivitySubscription;
   bool _isSyncing = false;
@@ -452,18 +466,39 @@ class SyncService {
           debugPrint(
             'Sync Item Failed (${initialItem['table_name']} ${initialItem['record_id']}): $e',
           );
-          // 📝 Record error for SyncStatusScreen
+          final isPermDenied = _isPermissionDeniedError(e);
+          final errorMessage = e is PostgrestException
+              ? e.message
+              : e.toString();
+
           try {
             await _db.database.then(
               (db) => db.update(
                 DbConstants.syncQueue,
-                {'last_error': e.toString()},
+                isPermDenied
+                    ? {
+                        'status': 'BLOCKED_PERMISSION',
+                        'last_error': errorMessage,
+                      }
+                    : {'last_error': errorMessage},
                 where: 'id = ?',
                 whereArgs: [itemId],
               ),
             );
           } catch (sqliteError) {
             debugPrint('Failed to record sync error in SQLite: $sqliteError');
+          }
+
+          if (isPermDenied) {
+            if (!_blockedPermissionController.isClosed) {
+              _blockedPermissionController.add(errorMessage);
+            }
+            DriverPermissionService().refreshPermissions().then((_) {
+              if (!DriverPermissionService().canViewBuyingPrice) {
+                ProductService().purgeLocalBuyingPrices();
+              }
+            });
+            continue;
           }
 
           // CIRCUIT BREAKER: Abort queue processing if network dropped

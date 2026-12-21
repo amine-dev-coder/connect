@@ -8,6 +8,7 @@ import 'driver_home_screen.dart';
 import 'reset_password_screen.dart';
 import '../services/auth_service.dart';
 import '../services/storage_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/sync_service.dart';
 import '../services/supplier_service.dart';
 import '../services/profile_service.dart';
@@ -69,6 +70,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
                   SyncService().init();
                   SupplierService().ensureStaffSync();
                   ProfileService().ensureStaffSync();
+                }
+                if (role == AppConstants.roleDriver) {
+                  DriverPermissionService().ensureInitializedForDriver(
+                    session.user.id,
+                  );
                 }
 
                 switch (role) {

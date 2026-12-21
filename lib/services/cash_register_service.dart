@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'connectivity_service.dart';
 import 'database_service.dart';
+import 'driver_permission_service.dart';
 import 'persistent_cache_service.dart';
 
 class CashTransaction {
@@ -330,6 +331,7 @@ class CashRegisterService {
       debugPrint('Register cache invalidation warning: $e');
     }
   }
+
   static const String tableRegisters = 'cash_registers';
   static const String tableTransactions = 'cash_transactions';
 
@@ -483,8 +485,11 @@ class CashRegisterService {
     if (register == null) {
       return (balance: 0.0, isClosed: true, closedToday: false, exists: false);
     }
+    final canViewBalance = DriverPermissionService().canViewCashBalance;
     return (
-      balance: register.isClosed ? 0.0 : register.expectedBalance,
+      balance: (!canViewBalance || register.isClosed)
+          ? 0.0
+          : register.expectedBalance,
       isClosed: register.isClosed,
       closedToday: register.wasClosedToday,
       exists: true,
@@ -984,7 +989,9 @@ class CashRegisterService {
     try {
       final response = await _supabase
           .from(tableRegisters)
-          .select('$_registerSelectCols, profiles!cash_registers_driver_id_fkey(name, role)')
+          .select(
+            '$_registerSelectCols, profiles!cash_registers_driver_id_fkey(name, role)',
+          )
           .order('date', ascending: false)
           .limit(200);
 

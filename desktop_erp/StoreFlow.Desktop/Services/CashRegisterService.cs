@@ -833,5 +833,37 @@ namespace StoreFlow.Desktop.Services
                 return (false, $"Erreur : {ex.Message}");
             }
         }
+
+        public async Task<(bool Success, string Message)> AddManualCashEntryAsync(
+            string registerId,
+            decimal amount,
+            bool isInflow,
+            string title,
+            string category)
+        {
+            try
+            {
+                var cleanAmount = Math.Round(amount, 2);
+                if (cleanAmount <= 0m)
+                    return (false, "Le montant doit être supérieur à zéro.");
+
+                var parameters = new Dictionary<string, object>
+                {
+                    { "arg_register_id", registerId },
+                    { "arg_amount", cleanAmount },
+                    { "arg_is_inflow", isInflow },
+                    { "arg_title", string.IsNullOrWhiteSpace(title) ? "Opération manuelle de caisse" : title.Trim() },
+                    { "arg_category", string.IsNullOrWhiteSpace(category) ? (isInflow ? "money income" : "expense") : category.Trim() }
+                };
+
+                await _supabaseService.Client.Rpc("add_cash_transaction", parameters);
+                return (true, $"Opération {(isInflow ? "d'entrée" : "de sortie")} de {cleanAmount:N2} DA enregistrée.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Erreur lors de l'opération manuelle de caisse");
+                return (false, $"Erreur : {ex.Message}");
+            }
+        }
     }
 }

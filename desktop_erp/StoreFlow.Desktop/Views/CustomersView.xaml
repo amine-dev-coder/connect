@@ -151,6 +151,7 @@
                         
                         <Button Content="+ Ajouter un Client" 
                                 Command="{Binding AddCustomerCommand}"
+                                Visibility="{Binding CanManageCustomers, Converter={StaticResource BoolToVis}}"
                                 Background="#2563EB" Foreground="White"
                                 FontWeight="SemiBold"
                                 Padding="0,10"
@@ -415,6 +416,7 @@
                                 <Button Content="📊 Relevé Excel" Command="{Binding ExportCustomerStatementExcelCommand}"
                                         Background="White" BorderBrush="#E5E7EB" BorderThickness="1" Padding="12,8" Margin="0,0,8,0" Foreground="#059669" FontWeight="SemiBold" Cursor="Hand"/>
                                 <Button Content="Modifier" Command="{Binding EditCustomerCommand}" CommandParameter="{Binding SelectedCustomer}"
+                                        Visibility="{Binding CanManageCustomers, Converter={StaticResource BoolToVis}}"
                                         Background="White" BorderBrush="#E5E7EB" BorderThickness="1" Padding="14,8" Margin="0,0,8,0" FontWeight="SemiBold" Cursor="Hand"/>
                                 <Button Content="Supprimer" Command="{Binding DeleteCustomerCommand}" CommandParameter="{Binding SelectedCustomer}"
                                         Background="#FEF2F2" BorderBrush="#FCA5A5" BorderThickness="1" Foreground="#DC2626" Padding="14,8" FontWeight="SemiBold" Cursor="Hand"
@@ -597,6 +599,7 @@
                                             </StackPanel>
                                             <Button Grid.Column="1" 
                                                     Command="{Binding OpenPaymentOverlayCommand}"
+                                                    Visibility="{Binding CanCollectCustomerDebt, Converter={StaticResource BoolToVis}}"
                                                     Background="#10B981" Foreground="White" 
                                                     Padding="20,12" BorderThickness="0" 
                                                     FontWeight="SemiBold" FontSize="14"

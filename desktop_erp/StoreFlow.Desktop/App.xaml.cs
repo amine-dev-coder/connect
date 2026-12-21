@@ -41,6 +41,7 @@ namespace StoreFlow.Desktop
                     services.AddTransient<ISalesService, SalesService>();
                     services.AddTransient<IKpiTargetService, KpiTargetService>();
                     services.AddTransient<ICloudBackupService, CloudBackupService>();
+                    services.AddTransient<IDriverPermissionService, DriverPermissionService>();
                     // Register ViewModels
                     services.AddTransient<MainViewModel>();
                     services.AddSingleton<DashboardViewModel>();
@@ -77,6 +78,7 @@ namespace StoreFlow.Desktop
                     services.AddTransient<CloudBackupViewModel>();
                     services.AddTransient<DriverDashboardViewModel>();
                     services.AddTransient<DriverCashViewModel>();
+                    services.AddTransient<DriverPermissionsViewModel>();
 
                     // Register Views
                     services.AddTransient<Views.LoginWindow>();

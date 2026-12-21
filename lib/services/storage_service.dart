@@ -16,8 +16,15 @@ class StorageService {
   String? _cachedUserRole;
   String? _cachedUserRoleUid;
   String? _cachedUserRoleVerifiedAt;
+  String? _cachedDriverPermsJson;
+  String? _cachedDriverPermsUid;
+  String? _cachedDriverPermsFetchedAt;
 
   static const String _keyUserRoleVerifiedAt = 'user_role_verified_at';
+  static const String _keyDriverPermsJson = 'driver_permissions_json';
+  static const String _keyDriverPermsUid = 'driver_permissions_uid';
+  static const String _keyDriverPermsFetchedAt = 'driver_permissions_fetched_at';
+  static const String _keyCatalogDeltaPrefix = 'catalog_delta_ts_';
   static const Duration maxOfflineRoleAge = Duration(hours: 24);
 
   Future<void> init() async {
@@ -29,6 +36,9 @@ class StorageService {
     _cachedUserRole = await _securePrefs.read(key: AppConstants.keyUserRole);
     _cachedUserRoleUid = await _securePrefs.read(key: AppConstants.keyUserRoleUid);
     _cachedUserRoleVerifiedAt = await _securePrefs.read(key: _keyUserRoleVerifiedAt);
+    _cachedDriverPermsJson = await _securePrefs.read(key: _keyDriverPermsJson);
+    _cachedDriverPermsUid = await _securePrefs.read(key: _keyDriverPermsUid);
+    _cachedDriverPermsFetchedAt = await _securePrefs.read(key: _keyDriverPermsFetchedAt);
     
     _isInitialized = true;
   }
@@ -157,6 +167,69 @@ class StorageService {
     await _securePrefs.delete(key: AppConstants.keyUserRole);
     await _securePrefs.delete(key: AppConstants.keyUserRoleUid);
     await _securePrefs.delete(key: _keyUserRoleVerifiedAt);
+    await clearDriverPermissions();
+  }
+
+  /// Persist UID-bound serialized driver permissions JSON and timestamp.
+  Future<void> saveDriverPermissions(
+    String uid,
+    String permissionsJson, {
+    String? fetchedAtIso,
+  }) async {
+    if (uid.isEmpty) return;
+    final ts = fetchedAtIso ?? DateTime.now().toUtc().toIso8601String();
+    _cachedDriverPermsUid = uid;
+    _cachedDriverPermsJson = permissionsJson;
+    _cachedDriverPermsFetchedAt = ts;
+    await _securePrefs.write(key: _keyDriverPermsUid, value: uid);
+    await _securePrefs.write(key: _keyDriverPermsJson, value: permissionsJson);
+    await _securePrefs.write(key: _keyDriverPermsFetchedAt, value: ts);
+  }
+
+  /// Read cached permissions JSON only when UID matches; clears stale UID mismatch.
+  String? getDriverPermissionsForUser(String? uid) {
+    if (uid == null || uid.isEmpty) return null;
+    if (_cachedDriverPermsUid != uid) return null;
+    return _cachedDriverPermsJson;
+  }
+
+  String? getDriverPermissionsFetchedAt(String? uid) {
+    if (uid == null || uid.isEmpty) return null;
+    if (_cachedDriverPermsUid != uid) return null;
+    return _cachedDriverPermsFetchedAt;
+  }
+
+  Future<void> clearDriverPermissions() async {
+    _cachedDriverPermsJson = null;
+    _cachedDriverPermsUid = null;
+    _cachedDriverPermsFetchedAt = null;
+    await _securePrefs.delete(key: _keyDriverPermsJson);
+    await _securePrefs.delete(key: _keyDriverPermsUid);
+    await _securePrefs.delete(key: _keyDriverPermsFetchedAt);
+  }
+
+  String? getCatalogDeltaTs(String uid) {
+    if (uid.isEmpty) return null;
+    return _prefs.getString('$_keyCatalogDeltaPrefix$uid');
+  }
+
+  Future<void> setCatalogDeltaTs(String uid, String serverTs) async {
+    if (uid.isEmpty || serverTs.isEmpty) return;
+    await _prefs.setString('$_keyCatalogDeltaPrefix$uid', serverTs);
+  }
+
+  Future<void> clearCatalogDeltaTs([String? uid]) async {
+    if (uid != null && uid.isNotEmpty) {
+      await _prefs.remove('$_keyCatalogDeltaPrefix$uid');
+      return;
+    }
+    final keys = _prefs
+        .getKeys()
+        .where((k) => k.startsWith(_keyCatalogDeltaPrefix))
+        .toList();
+    for (final key in keys) {
+      await _prefs.remove(key);
+    }
   }
 
   Future<void> clearSavedCarts() async {

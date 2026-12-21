@@ -23,6 +23,10 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly BonsDeCommandeDetailViewModel _bonsDeCommandeDetailVM;
         private readonly PaymentListViewModel _paymentListVM;
         private readonly ICatalogLookupCache _catalogCache;
+        private readonly SupabaseService _supabaseService;
+
+        public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanCreateBonDeCommande => _supabaseService.HasPermission(DriverPermissionKeys.PurchasesBonCommande);
 
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _searchDebounceCts;
@@ -80,7 +84,8 @@ namespace StoreFlow.Desktop.ViewModels
             IPdfGenerationService pdfGenerationService,
             BonsDeCommandeDetailViewModel bonsDeCommandeDetailVM,
             PaymentListViewModel paymentListVM,
-            ICatalogLookupCache catalogCache)
+            ICatalogLookupCache catalogCache,
+            SupabaseService supabaseService)
         {
             _preOrderService = preOrderService;
             _createPreOrderVM = createPreOrderVM;
@@ -89,6 +94,7 @@ namespace StoreFlow.Desktop.ViewModels
             _bonsDeCommandeDetailVM = bonsDeCommandeDetailVM;
             _paymentListVM = paymentListVM;
             _catalogCache = catalogCache;
+            _supabaseService = supabaseService;
 
             _createPreOrderVM.CloseRequested += (_, _) =>
             {
@@ -350,6 +356,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenCreateBonDeCommandeAsync()
         {
+            if (!CanCreateBonDeCommande)
+            {
+                ErrorMessage = "Permission requise : création de bons de commande non autorisée.";
+                return;
+            }
             await _createPreOrderVM.InitializeAsync("bon_commande", null, _cachedSuppliers, _cachedProducts);
             IsCreateOverlayVisible = true;
         }

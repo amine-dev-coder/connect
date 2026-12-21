@@ -50,6 +50,7 @@
 
                 <Button Content="📄 Export PDF"
                         Command="{Binding ExportRegisterPdfCommand}"
+                        Visibility="{Binding CanViewCashBalance, Converter={StaticResource BoolToVis}}"
                         Padding="13,9" Margin="0,0,8,0"
                         Background="#FFFFFF" Foreground="#334155" BorderBrush="#CBD5E1" BorderThickness="1"
                         FontSize="12.5" FontWeight="SemiBold" Cursor="Hand">
@@ -99,8 +100,8 @@
                     <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
                         <StackPanel>
                             <TextBlock Text="SOLDE CAISSE SÉLECTIONNÉE" FontSize="10.5" FontWeight="Bold" Foreground="#64748B"/>
-                            <TextBlock Text="{Binding SelectedRegister.CurrentBalance, StringFormat={}{0:N2} DA, FallbackValue=0.00 DA}"
-                                       FontSize="24" FontWeight="Bold" Foreground="#4F46E5" Margin="0,4,0,4"/>
+                            <TextBlock Text="{Binding SelectedBalanceDisplay}"
+                                       FontSize="22" FontWeight="Bold" Foreground="#4F46E5" Margin="0,4,0,4"/>
                             <TextBlock Text="{Binding SelectedRegisterStatusText}" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,12"/>
 
                             <TextBlock Text="Historique de mes caisses" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,5"/>
@@ -113,9 +114,6 @@
                                             <Run Text="{Binding DateFormatted, Mode=OneWay}"/>
                                             <Run Text=" — "/>
                                             <Run Text="{Binding StatusLabel, Mode=OneWay}"/>
-                                            <Run Text=" ("/>
-                                            <Run Text="{Binding CurrentBalance, StringFormat={}{0:N0} DA, Mode=OneWay}"/>
-                                            <Run Text=")"/>
                                         </TextBlock>
                                     </DataTemplate>
                                 </ComboBox.ItemTemplate>
@@ -128,11 +126,11 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
                                     <TextBlock Text="Entrées" FontSize="11" Foreground="#64748B"/>
-                                    <TextBlock Text="{Binding TotalInflows, StringFormat=+{0:N2} DA}" FontSize="13" FontWeight="Bold" Foreground="#059669"/>
+                                    <TextBlock Text="{Binding InflowsDisplay}" FontSize="13" FontWeight="Bold" Foreground="#059669"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
                                     <TextBlock Text="Sorties" FontSize="11" Foreground="#64748B"/>
-                                    <TextBlock Text="{Binding TotalOutflows, StringFormat=-{0:N2} DA}" FontSize="13" FontWeight="Bold" Foreground="#DC2626"/>
+                                    <TextBlock Text="{Binding OutflowsDisplay}" FontSize="13" FontWeight="Bold" Foreground="#DC2626"/>
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
@@ -140,7 +138,7 @@
 
                     <!-- Cash Operations (When Open Register Active) -->
                     <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14"
-                            Visibility="{Binding HasOpenRegister, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding ShowTransferSection, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <TextBlock Text="💸 Remise d'espèces (Transfert)" FontSize="14" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,10"/>
 
@@ -167,8 +165,32 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Manual Cash Entry (Gated by cash.manual_entry) -->
+                    <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14"
+                            Visibility="{Binding ShowManualEntrySection, Converter={StaticResource BoolToVis}}">
+                        <StackPanel>
+                            <TextBlock Text="➕ Opération Manuelle de Caisse" FontSize="14" FontWeight="Bold" Foreground="#0F172A" Margin="0,0,0,10"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                                <RadioButton Content="Entrée (+)" IsChecked="{Binding ManualEntryIsInflow}" GroupName="ManualDir" Margin="0,0,14,0" FontWeight="SemiBold"/>
+                                <RadioButton Content="Sortie (−)" GroupName="ManualDir" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <TextBlock Text="Montant (DA)" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                            <TextBox Text="{Binding ManualEntryAmountText, UpdateSourceTrigger=PropertyChanged}"
+                                     Height="34" Padding="10,0" VerticalContentAlignment="Center" Margin="0,0,0,8"/>
+                            <TextBlock Text="Libellé / Motif" FontSize="12" FontWeight="SemiBold" Foreground="#334155" Margin="0,0,0,4"/>
+                            <TextBox Text="{Binding ManualEntryTitle, UpdateSourceTrigger=PropertyChanged}"
+                                     Height="34" Padding="10,0" VerticalContentAlignment="Center" Margin="0,0,0,10"/>
+                            <Button Content="Enregistrer l'opération"
+                                    Command="{Binding AddManualEntryCommand}"
+                                    Padding="0,9" Background="#0F172A" Foreground="White"
+                                    FontSize="12.5" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand">
+                                <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="8"/></Style></Button.Resources>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource CardStyle}"
-                            Visibility="{Binding HasOpenRegister, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding ShowCloseSection, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <TextBlock Text="🔒 Clôturer &amp; Remettre la Caisse" FontSize="14" FontWeight="Bold" Foreground="#991B1B" Margin="0,0,0,10"/>
 

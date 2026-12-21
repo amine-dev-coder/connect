@@ -34,6 +34,9 @@ namespace StoreFlow.Desktop.ViewModels
 
         public CreateAvoirViewModel CreateAvoirVM => _createAvoirVM;
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanManageAvoir => IsClientContext
+            ? _supabaseService.HasPermission(DriverPermissionKeys.ReturnsClientAvoir)
+            : _supabaseService.HasPermission(DriverPermissionKeys.ReturnsSupplierAvoir);
 
         [ObservableProperty] private bool _isCreateOverlayVisible;
         [ObservableProperty] private bool _isClientContext = true; // True = Avoir Client (#AVR-), False = Avoir Fournisseur (#AVF-)
@@ -101,6 +104,7 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(SearchPlaceholder));
             OnPropertyChanged(nameof(DebtBreakdownLabel));
             OnPropertyChanged(nameof(CashBreakdownLabel));
+            OnPropertyChanged(nameof(CanManageAvoir));
         }
 
         public AvoirsViewModel(
@@ -365,6 +369,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task CreateNewAvoirAsync()
         {
+            if (!CanManageAvoir)
+            {
+                ErrorMessage = "Permission requise : vous n'avez pas le droit de créer des avoirs.";
+                return;
+            }
             ErrorMessage = string.Empty;
             StatusMessage = string.Empty;
             await _createAvoirVM.InitializeAsync(IsClientContext, _cachedParties, _cachedRegisters);
@@ -408,6 +417,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task ValidateAvoirAsync(PreOrder? avoir)
         {
+            if (!CanManageAvoir)
+            {
+                ErrorMessage = "Permission requise : validation d'avoir non autorisée.";
+                return;
+            }
             if (avoir == null || string.IsNullOrEmpty(avoir.Id)) return;
             if (!avoir.IsDraftAvoir || !avoir.CanEdit)
             {

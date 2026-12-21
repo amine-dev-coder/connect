@@ -15,6 +15,7 @@ namespace StoreFlow.Desktop.Views
         private readonly decimal _currentDebt;
         private readonly OpenInvoiceItemDto? _targetInvoice;
         private readonly List<ExpenseRegisterOptionDto> _registers;
+        private readonly bool _allowDiscount;
         private bool _isReady;
 
         public decimal PaymentAmount { get; private set; }
@@ -28,13 +29,15 @@ namespace StoreFlow.Desktop.Views
             DebtorWorkspaceItemDto party,
             bool isClientContext,
             List<ExpenseRegisterOptionDto> openRegisters,
-            OpenInvoiceItemDto? targetInvoice = null)
+            OpenInvoiceItemDto? targetInvoice = null,
+            bool allowDiscount = true)
         {
             InitializeComponent();
             _isClientContext = isClientContext;
             _currentDebt = party.TotalDebt;
             _targetInvoice = targetInvoice;
             _registers = openRegisters ?? new List<ExpenseRegisterOptionDto>();
+            _allowDiscount = allowDiscount && targetInvoice == null;
 
             bool isExclusive = targetInvoice != null;
             Title = isExclusive
@@ -74,12 +77,15 @@ namespace StoreFlow.Desktop.Views
                 RegisterComboBox.SelectedIndex = 0;
             }
 
-            if (isExclusive)
+            if (isExclusive || !_allowDiscount)
             {
                 DiscountPanel.Visibility = Visibility.Collapsed;
-                PrintReceiptCheckBox.Visibility = Visibility.Visible;
-                PrintReceiptCheckBox.IsChecked = true;
-                NotesTextBox.Text = $"Paiement exclusif {targetInvoice!.DocRef}";
+                if (isExclusive)
+                {
+                    PrintReceiptCheckBox.Visibility = Visibility.Visible;
+                    PrintReceiptCheckBox.IsChecked = true;
+                    NotesTextBox.Text = $"Paiement exclusif {targetInvoice!.DocRef}";
+                }
             }
             else
             {
@@ -151,7 +157,7 @@ namespace StoreFlow.Desktop.Views
 
         private decimal ParsedDiscount()
         {
-            if (_targetInvoice != null) return 0m;
+            if (_targetInvoice != null || !_allowDiscount) return 0m;
             var raw = DiscountTextBox?.Text;
             if (string.IsNullOrWhiteSpace(raw)) return 0m;
             return TryParseAmount(raw, out var d) ? d : -1m;

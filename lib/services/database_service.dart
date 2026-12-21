@@ -69,7 +69,9 @@ class DatabaseService {
 
     if (oldVersion < 5) {
       try {
-        await db.execute('ALTER TABLE sync_queue ADD COLUMN owner_user_id TEXT');
+        await db.execute(
+          'ALTER TABLE sync_queue ADD COLUMN owner_user_id TEXT',
+        );
       } catch (_) {}
     }
 
@@ -552,5 +554,11 @@ class DatabaseService {
     } catch (e) {
       debugPrint("Caught error: $e");
     }
+  }
+
+  /// Removes cached wholesale buying prices from local SQLite products table.
+  Future<void> clearProductBuyingPrices() async {
+    final db = await database;
+    await db.rawUpdate('UPDATE products SET buying_price = NULL');
   }
 }

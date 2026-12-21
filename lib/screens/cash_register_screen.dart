@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/cash_register_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/expense_category_service.dart';
 import '../models/expense_category.dart';
 import '../l10n/app_localizations.dart';
@@ -29,11 +30,17 @@ class _CashRegisterScreenState extends State<CashRegisterScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    DriverPermissionService().revision.addListener(_onPermissionsChanged);
     _loadRegister();
+  }
+
+  void _onPermissionsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    DriverPermissionService().revision.removeListener(_onPermissionsChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -566,14 +573,29 @@ class _CashRegisterScreenState extends State<CashRegisterScreen>
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      formatCurrency(reg.expectedBalance),
+                      DriverPermissionService().canViewCashBalance
+                          ? formatCurrency(reg.expectedBalance)
+                          : '•••••• DA',
                       style: TextStyle(
                         fontSize: 32,
                         fontWeight: FontWeight.bold,
                         color: Theme.of(context).primaryColor,
                       ),
                     ),
-                    if (reg.isClosed) ...[
+                    if (!DriverPermissionService().canViewCashBalance)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Solde caisse masqué par l\'administrateur',
+                          style: TextStyle(
+                            color: Colors.grey,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    if (reg.isClosed &&
+                        DriverPermissionService().canViewCashBalance) ...[
                       const Divider(height: 32),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -617,6 +639,8 @@ class _CashRegisterScreenState extends State<CashRegisterScreen>
                           ),
                         ],
                       ],
+                    ],
+                    if (reg.isClosed) ...[
                       const SizedBox(height: 16),
                       Container(
                         padding: const EdgeInsets.symmetric(
@@ -641,28 +665,29 @@ class _CashRegisterScreenState extends State<CashRegisterScreen>
               ),
               const SizedBox(height: 16),
 
-              // Breakdown
-              Row(
-                children: [
-                  Expanded(
-                    child: _buildMiniCard(
-                      l10n.inflow,
-                      reg.totalInflows,
-                      Colors.green[50]!,
-                      Colors.green,
+              // Breakdown (hidden if balance visibility revoked)
+              if (DriverPermissionService().canViewCashBalance)
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildMiniCard(
+                        l10n.inflow,
+                        reg.totalInflows,
+                        Colors.green[50]!,
+                        Colors.green,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _buildMiniCard(
-                      l10n.outflow,
-                      reg.totalOutflows,
-                      Colors.orange[50]!,
-                      Colors.orange,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildMiniCard(
+                        l10n.outflow,
+                        reg.totalOutflows,
+                        Colors.orange[50]!,
+                        Colors.orange,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
               const SizedBox(height: 24),
 
               // Transactions List
@@ -740,121 +765,150 @@ class _CashRegisterScreenState extends State<CashRegisterScreen>
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: _addInflow,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.green,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 12,
-                                horizontal: 4,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              elevation: 2,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.add_circle_outline, size: 24),
-                                const SizedBox(height: 4),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    l10n.addMoney,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                    ),
-                                    textAlign: TextAlign.center,
+                    Builder(
+                      builder: (context) {
+                        final perms = DriverPermissionService();
+                        final canManual = perms.hasPermission(
+                          DriverPermissionKeys.cashManualEntry,
+                        );
+                        final canTransfer = perms.hasPermission(
+                          DriverPermissionKeys.cashTransfer,
+                        );
+                        final actionButtons = <Widget>[
+                          if (canManual)
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: _addInflow,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.green,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                    horizontal: 4,
                                   ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  elevation: 2,
                                 ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.add_circle_outline,
+                                      size: 24,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        l10n.addMoney,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (canManual)
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: _addExpense,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.orange,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                    horizontal: 4,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  elevation: 2,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.remove_circle_outline,
+                                      size: 24,
+                                    ),
+                                    const SizedBox(height: 4),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        l10n.addExpense,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (canTransfer)
+                            Expanded(
+                              child: ElevatedButton(
+                                onPressed: _navigateToTransfer,
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.blue,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 12,
+                                    horizontal: 4,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  elevation: 2,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.swap_horiz, size: 24),
+                                    const SizedBox(height: 4),
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        l10n.transferBtn,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ];
+                        if (actionButtons.isEmpty) {
+                          return const SizedBox.shrink();
+                        }
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Row(
+                              children: [
+                                for (int i = 0; i < actionButtons.length; i++) ...[
+                                  if (i > 0) const SizedBox(width: 8),
+                                  actionButtons[i],
+                                ],
                               ],
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: _addExpense,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.orange,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 12,
-                                horizontal: 4,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              elevation: 2,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(
-                                  Icons.remove_circle_outline,
-                                  size: 24,
-                                ),
-                                const SizedBox(height: 4),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    l10n.addExpense,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: _navigateToTransfer,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.blue,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 12,
-                                horizontal: 4,
-                              ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              elevation: 2,
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const Icon(Icons.swap_horiz, size: 24),
-                                const SizedBox(height: 4),
-                                FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    l10n.transferBtn,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                    ),
-                                    textAlign: TextAlign.center,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                            const SizedBox(height: 16),
+                          ],
+                        );
+                      },
                     ),
-                    const SizedBox(height: 16),
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton(

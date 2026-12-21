@@ -10,6 +10,7 @@ using Newtonsoft.Json.Linq;
 using StoreFlow.Desktop.Models;
 using Supabase;
 using static Postgrest.Constants;
+using QueryOptions = Postgrest.QueryOptions;
 
 namespace StoreFlow.Desktop.Services
 {
@@ -41,8 +42,8 @@ namespace StoreFlow.Desktop.Services
         {
             if (Guid.TryParse(id, out var guid))
             {
-                var response = await _supabase.From<Product>().Where(x => x.Id == guid).Get();
-                return response.Models.Count > 0 ? response.Models[0] : null;
+                var delta = await GetCatalogDeltaAsync(null, includeInactive: true);
+                return delta.Items.FirstOrDefault(x => x.Id == guid);
             }
             return null;
         }
@@ -54,8 +55,9 @@ namespace StoreFlow.Desktop.Services
 
         public async Task<bool> UpdateProductAsync(Product product)
         {
-            var response = await _supabase.From<Product>().Update(product);
-            bool ok = response.Models != null && response.Models.Count > 0;
+            var opts = new QueryOptions { Returning = QueryOptions.ReturnType.Minimal };
+            var response = await _supabase.From<Product>().Update(product, opts);
+            bool ok = response.ResponseMessage?.IsSuccessStatusCode ?? false;
             if (ok) InvalidateProductCache();
             return ok;
         }
@@ -76,6 +78,7 @@ namespace StoreFlow.Desktop.Services
         {
             try
             {
+                var opts = new QueryOptions { Returning = QueryOptions.ReturnType.Minimal };
                 var response = await _supabase.From<Product>()
                     .Where(p => p.Id == id)
                     .Set(p => p.Name, name.Trim())
@@ -90,9 +93,9 @@ namespace StoreFlow.Desktop.Services
                     .Set(p => p.StockMinimum, stockMinimum)
                     .Set(p => p.IsActive, isActive)
                     .Set(p => p.UpdatedAt, DateTime.UtcNow)
-                    .Update();
+                    .Update(opts);
 
-                if (response.Models == null || response.Models.Count == 0)
+                if (!(response.ResponseMessage?.IsSuccessStatusCode ?? false))
                 {
                     return (false, "La mise à jour a été refusée ou le produit est introuvable.");
                 }
@@ -138,13 +141,14 @@ namespace StoreFlow.Desktop.Services
                 UpdatedAt = DateTime.UtcNow
             };
 
-            var response = await _supabase.From<Product>().Insert(product);
-            if (response.Models == null || response.Models.Count == 0)
+            var opts = new QueryOptions { Returning = QueryOptions.ReturnType.Minimal };
+            var response = await _supabase.From<Product>().Insert(product, opts);
+            if (!(response.ResponseMessage?.IsSuccessStatusCode ?? false))
             {
                 throw new Exception("L'insertion du produit a échoué (droits ou validation).");
             }
             InvalidateProductCache();
-            return response.Models[0];
+            return product;
         }
 
         public async Task<ProductsWorkspaceResult> GetProductsWorkspaceAsync(
@@ -440,8 +444,8 @@ namespace StoreFlow.Desktop.Services
             int idxMinStock = FindColumn(headers, "stock minimum", "stock min", "stock_minimum");
             int idxStatus = FindColumn(headers, "statut", "actif", "is_active", "status");
 
-            var existingProductsResp = await _supabase.From<Product>().Range(0, 9999).Get();
-            var existingProducts = existingProductsResp.Models ?? new List<Product>();
+            var existingDelta = await GetCatalogDeltaAsync(null, includeInactive: true, cancellationToken);
+            var existingProducts = existingDelta.Items;
             var existingCats = await GetCategoriesAsync();
 
             var byBarcode = existingProducts
@@ -765,6 +769,86 @@ namespace StoreFlow.Desktop.Services
                         IsDeficit = b.Value<bool?>("is_deficit") ?? false,
                         IsDepleted = b.Value<bool?>("is_depleted") ?? false
                     });
+                }
+            }
+
+            return result;
+        }
+
+        public async Task<CatalogDeltaResult> GetCatalogDeltaAsync(
+            DateTime? sinceUtc = null,
+            bool includeInactive = false,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var parameters = new Dictionary<string, object?>
+            {
+                { "p_since", sinceUtc?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) },
+                { "p_include_inactive", includeInactive }
+            };
+
+            var response = await _supabase.Rpc("get_products_catalog_delta", parameters);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (response == null || string.IsNullOrWhiteSpace(response.Content))
+                return new CatalogDeltaResult { ServerTimestampUtc = DateTime.UtcNow, CanViewBuyingPrice = false };
+
+            return ParseCatalogDeltaResponse(response.Content, null);
+        }
+
+        public static CatalogDeltaResult ParseCatalogDeltaResponse(string jsonContent, IReadOnlyDictionary<int, string>? categoryNames)
+        {
+            var result = new CatalogDeltaResult
+            {
+                ServerTimestampUtc = DateTime.UtcNow,
+                CanViewBuyingPrice = false
+            };
+
+            if (string.IsNullOrWhiteSpace(jsonContent))
+                return result;
+
+            var root = JObject.Parse(jsonContent);
+            result.ServerTimestampUtc = root.Value<DateTime?>("server_ts")?.ToUniversalTime() ?? DateTime.UtcNow;
+            result.CanViewBuyingPrice = root.Value<bool?>("can_view_buying_price") ?? false;
+
+            if (root["items"] is JArray itemsArr)
+            {
+                foreach (var row in itemsArr.OfType<JObject>())
+                {
+                    if (!Guid.TryParse(row.Value<string?>("id"), out var pid))
+                        continue;
+
+                    int? catId = row.Value<int?>("category_id");
+                    decimal? buyingPrice = result.CanViewBuyingPrice
+                        ? row.Value<decimal?>("buying_price")
+                        : null;
+
+                    var product = new Product
+                    {
+                        Id = pid,
+                        Name = row.Value<string?>("name") ?? string.Empty,
+                        Reference = row.Value<string?>("reference"),
+                        Barcode = row.Value<string?>("barcode"),
+                        Brand = row.Value<string?>("brand"),
+                        CategoryId = catId,
+                        CategoryName = (catId.HasValue && categoryNames != null && categoryNames.TryGetValue(catId.Value, out var cname))
+                            ? cname
+                            : "-",
+                        ImageUrl = row.Value<string?>("image_url"),
+                        PiecesPerCarton = row.Value<int?>("pieces_per_carton") ?? 1,
+                        BuyingPrice = buyingPrice,
+                        PricePerUnit = row.Value<decimal?>("price_per_unit") ?? 0m,
+                        PricePerCarton = row.Value<decimal?>("price_per_carton") ?? 0m,
+                        StockActuel = row.Value<int?>("stock_actuel") ?? 0,
+                        StockMinimum = row.Value<int?>("stock_minimum") ?? 10,
+                        IsActive = row.Value<bool?>("is_active") ?? true,
+                        CreatedAt = row.Value<DateTime?>("created_at"),
+                        UpdatedAt = row.Value<DateTime?>("updated_at")
+                    };
+
+                    ApplyComputedUiFields(product);
+                    result.Items.Add(product);
                 }
             }
 

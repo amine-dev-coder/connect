@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/product.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
+import 'driver_permission_service.dart';
 import 'persistent_cache_service.dart';
 
 class StockAdjustmentHistoryItem {
@@ -79,11 +80,6 @@ class StockService {
   factory StockService() => _instance;
   StockService._internal();
 
-  static const String _adminColumns =
-      'id, name, pieces_per_carton, price_per_unit, price_per_carton, category_id, reference, brand, barcode, buying_price, stock_actuel, stock_minimum, is_active, created_at, updated_at';
-  static const String _driverColumns =
-      'id, name, pieces_per_carton, price_per_unit, price_per_carton, category_id, reference, brand, barcode, stock_actuel, stock_minimum, is_active, created_at, updated_at';
-
   final SupabaseClient _supabase = Supabase.instance.client;
   final ConnectivityService _connectivity = ConnectivityService();
   final DatabaseService _db = DatabaseService();
@@ -98,10 +94,12 @@ class StockService {
   }) async {
     try {
       final rows = await _db.query('products', orderBy: 'name ASC');
+      final allowBuying =
+          isAdmin || DriverPermissionService().canViewBuyingPrice;
       return rows
           .map((r) {
             final map = Map<String, dynamic>.from(r);
-            if (!isAdmin) {
+            if (!isAdmin && !allowBuying) {
               map['buying_price'] = 0.0;
             }
             return Product.fromJson(map);
@@ -114,8 +112,8 @@ class StockService {
     }
   }
 
-  /// Fetches projected product columns (`image_url` excluded) using local SQLite
-  /// cache + incremental `updated_at > last_sync_at` delta sync.
+  /// Fetches catalog products via `get_products_catalog_delta` RPC using local
+  /// SQLite cache + incremental `p_since` delta sync (`buying_price` masked server-side).
   Future<StockWorkspaceResult> getStockProducts({
     required bool isAdmin,
     bool includeArchived = false,
@@ -146,40 +144,30 @@ class StockService {
       final bool useDelta =
           !forceFull && cached.isNotEmpty && lastSyncIso != null;
 
-      final cols = isAdmin ? _adminColumns : _driverColumns;
-      final List<Map<String, dynamic>> remoteRows = [];
+      final raw = await _supabase
+          .rpc(
+            'get_products_catalog_delta',
+            params: {
+              'p_since': useDelta ? lastSyncIso : null,
+              'p_include_inactive': true,
+            },
+          )
+          .timeout(const Duration(seconds: 15));
 
-      if (useDelta) {
-        final response = await _supabase
-            .from('products')
-            .select(cols)
-            .gt('updated_at', lastSyncIso)
-            .order('name')
-            .timeout(const Duration(seconds: 12));
-        for (final row in (response as List)) {
-          if (row is Map) {
-            remoteRows.add(Map<String, dynamic>.from(row));
-          }
-        }
-      } else {
-        const int chunkSize = 1000;
-        int offset = 0;
-        while (true) {
-          final response = await _supabase
-              .from('products')
-              .select(cols)
-              .order('name')
-              .range(offset, offset + chunkSize - 1)
-              .timeout(const Duration(seconds: 12));
-          final batch = (response as List)
-              .whereType<Map>()
-              .map((r) => Map<String, dynamic>.from(r))
-              .toList();
-          remoteRows.addAll(batch);
-          if (batch.length < chunkSize) break;
-          offset += chunkSize;
-        }
+      if (raw is! Map) {
+        throw Exception('Réponse invalide de get_products_catalog_delta.');
       }
+
+      final bool canViewBuying =
+          isAdmin || (raw['can_view_buying_price'] == true);
+      if (!canViewBuying) {
+        await _db.clearProductBuyingPrices();
+      }
+
+      final List<Map<String, dynamic>> remoteRows = ((raw['items'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((r) => Map<String, dynamic>.from(r))
+          .toList();
 
       if (remoteRows.isNotEmpty || !useDelta) {
         final db = await _db.database;
@@ -187,8 +175,8 @@ class StockService {
         for (final row in remoteRows) {
           final p = Product.fromJson(row);
           final map = p.toJson();
-          if (!isAdmin) {
-            map['buying_price'] = 0.0;
+          if (!canViewBuying) {
+            map['buying_price'] = null;
           }
           map['is_synced'] = 1;
           batch.insert('products', map, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -196,24 +184,9 @@ class StockService {
         await batch.commit(noResult: true);
       }
 
-      String maxUpdatedIso = DateTime.now()
-          .toUtc()
-          .subtract(const Duration(seconds: 2))
-          .toIso8601String();
-      for (final row in remoteRows) {
-        final rawTs = row['updated_at']?.toString();
-        if (rawTs != null) {
-          final dt = DateTime.tryParse(rawTs);
-          if (dt != null) {
-            final iso = dt.toUtc().toIso8601String();
-            if (iso.compareTo(maxUpdatedIso) > 0 || !useDelta) {
-              maxUpdatedIso = iso;
-            }
-          }
-        }
-      }
-      if (remoteRows.isNotEmpty || !useDelta) {
-        await _cache.setCache(syncKey, maxUpdatedIso);
+      final serverTs = raw['server_ts']?.toString();
+      if (serverTs != null && serverTs.isNotEmpty && (remoteRows.isNotEmpty || !useDelta)) {
+        await _cache.setCache(syncKey, serverTs);
       }
 
       final freshList = await getCachedProducts(

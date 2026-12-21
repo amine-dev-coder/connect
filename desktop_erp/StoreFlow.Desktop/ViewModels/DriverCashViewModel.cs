@@ -68,6 +68,27 @@ namespace StoreFlow.Desktop.ViewModels
 
         public bool IsAdmin => _supabaseService.IsAdmin;
         public bool IsStrictDriverClose => !_supabaseService.IsAdmin;
+        public bool CanViewCashBalance => _supabaseService.HasPermission(DriverPermissionKeys.CashViewBalance);
+        public bool CanTransferCash => _supabaseService.HasPermission(DriverPermissionKeys.CashTransfer);
+        public bool CanManualCashEntry => _supabaseService.HasPermission(DriverPermissionKeys.CashManualEntry);
+        public bool ShowTransferSection => HasOpenRegister && CanTransferCash;
+        public bool ShowCloseSection => HasOpenRegister && (IsAdmin || CanTransferCash);
+        public bool ShowManualEntrySection => HasOpenRegister && CanManualCashEntry;
+
+        public string SelectedBalanceDisplay => CanViewCashBalance
+            ? $"{(SelectedRegister?.CurrentBalance ?? 0m):N2} DA"
+            : "Solde masqué (droit requis)";
+        public string InflowsDisplay => CanViewCashBalance ? $"+{TotalInflows:N2} DA" : "•••";
+        public string OutflowsDisplay => CanViewCashBalance ? $"-{TotalOutflows:N2} DA" : "•••";
+
+        [ObservableProperty]
+        private string _manualEntryTitle = string.Empty;
+
+        [ObservableProperty]
+        private string _manualEntryAmountText = string.Empty;
+
+        [ObservableProperty]
+        private bool _manualEntryIsInflow = true;
 
         [ObservableProperty]
         private string _transferAmountText = string.Empty;
@@ -168,11 +189,21 @@ namespace StoreFlow.Desktop.ViewModels
                 IsLoading = false;
                 OnPropertyChanged(nameof(HasOpenRegister));
                 OnPropertyChanged(nameof(IsRegisterClosed));
+                OnPropertyChanged(nameof(CanViewCashBalance));
+                OnPropertyChanged(nameof(CanTransferCash));
+                OnPropertyChanged(nameof(CanManualCashEntry));
+                OnPropertyChanged(nameof(ShowTransferSection));
+                OnPropertyChanged(nameof(ShowCloseSection));
+                OnPropertyChanged(nameof(ShowManualEntrySection));
+                OnPropertyChanged(nameof(SelectedBalanceDisplay));
+                OnPropertyChanged(nameof(InflowsDisplay));
+                OnPropertyChanged(nameof(OutflowsDisplay));
             }
         }
 
         partial void OnSelectedRegisterChanged(CashRegister? value)
         {
+            OnPropertyChanged(nameof(SelectedBalanceDisplay));
             if (_suppressSelectionLoad) return;
             _ = LoadSelectedRegisterTransactionsAsync();
         }
@@ -189,12 +220,14 @@ namespace StoreFlow.Desktop.ViewModels
             _txLoadCts = new System.Threading.CancellationTokenSource();
             var ct = _txLoadCts.Token;
 
-            if (SelectedRegister == null || string.IsNullOrEmpty(SelectedRegister.Id))
+            if (!CanViewCashBalance || SelectedRegister == null || string.IsNullOrEmpty(SelectedRegister.Id))
             {
                 _allTransactions = new List<CashTransaction>();
                 FilteredTransactions = new ObservableCollection<CashTransaction>();
                 TotalInflows = 0;
                 TotalOutflows = 0;
+                OnPropertyChanged(nameof(InflowsDisplay));
+                OnPropertyChanged(nameof(OutflowsDisplay));
                 return;
             }
 
@@ -205,6 +238,8 @@ namespace StoreFlow.Desktop.ViewModels
                 _allTransactions = list;
                 TotalInflows = list.Where(t => t.IsInflow).Sum(t => t.Amount);
                 TotalOutflows = list.Where(t => !t.IsInflow).Sum(t => t.Amount);
+                OnPropertyChanged(nameof(InflowsDisplay));
+                OnPropertyChanged(nameof(OutflowsDisplay));
                 ApplyTransactionFilter();
             }
             catch (Exception ex)
@@ -255,6 +290,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand(CanExecute = nameof(CanOperate))]
         private async Task TransferCashAsync()
         {
+            if (!CanTransferCash)
+            {
+                ErrorMessage = "Permission requise : transfert de caisse non autorisé.";
+                return;
+            }
             if (ActiveOpenRegister == null || string.IsNullOrEmpty(ActiveOpenRegister.Id)) return;
             ErrorMessage = string.Empty;
             StatusMessage = string.Empty;
@@ -307,8 +347,62 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand(CanExecute = nameof(CanOperate))]
+        private async Task AddManualEntryAsync()
+        {
+            if (!CanManualCashEntry)
+            {
+                ErrorMessage = "Permission requise : opérations manuelles de caisse non autorisées.";
+                return;
+            }
+            if (ActiveOpenRegister == null || string.IsNullOrEmpty(ActiveOpenRegister.Id)) return;
+
+            ErrorMessage = string.Empty;
+            StatusMessage = string.Empty;
+
+            if (!TryParseDecimal(ManualEntryAmountText, out var amount) || amount <= 0m)
+            {
+                ErrorMessage = "Montant invalide pour l'opération manuelle.";
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(ManualEntryTitle))
+            {
+                ErrorMessage = "Veuillez saisir un libellé / motif pour l'opération manuelle.";
+                return;
+            }
+
+            try
+            {
+                IsLoading = true;
+                var category = ManualEntryIsInflow ? "money income" : "expense";
+                var (ok, msg) = await _cashRegisterService.AddManualCashEntryAsync(
+                    ActiveOpenRegister.Id, amount, ManualEntryIsInflow, ManualEntryTitle, category);
+                if (!ok)
+                {
+                    ErrorMessage = msg;
+                    return;
+                }
+
+                ManualEntryAmountText = string.Empty;
+                ManualEntryTitle = string.Empty;
+                StatusMessage = msg;
+            }
+            finally
+            {
+                IsLoading = false;
+            }
+
+            await RefreshAsync();
+        }
+
+        [RelayCommand(CanExecute = nameof(CanOperate))]
         private async Task CloseRegisterAsync()
         {
+            if (!IsAdmin && !CanTransferCash)
+            {
+                ErrorMessage = "Permission requise : le transfert vers l'admin est requis pour clôturer votre caisse.";
+                return;
+            }
             if (ActiveOpenRegister == null || string.IsNullOrEmpty(ActiveOpenRegister.Id)) return;
             ErrorMessage = string.Empty;
             StatusMessage = string.Empty;

@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../utils/constants.dart';
 import 'database_service.dart';
 import 'storage_service.dart';
+import 'driver_permission_service.dart';
 import 'connectivity_service.dart';
 import 'local_storage_service.dart';
 import 'persistent_cache_service.dart';
@@ -44,6 +45,11 @@ class AuthService {
       final resolvedRole =
           serverRole.isNotEmpty ? serverRole : AppConstants.roleCustomer;
       await _saveVerifiedRole(resolvedRole, uid, verifiedFromServer: true);
+      if (resolvedRole == AppConstants.roleDriver) {
+        await DriverPermissionService().ensureInitializedForDriver(uid);
+      } else if (resolvedRole == AppConstants.roleCustomer) {
+        await DriverPermissionService().clearOnSignOut();
+      }
     } catch (e) {
       final msg = e.toString();
       if (msg.contains('désactivé') || msg.contains('introuvable')) {
@@ -86,6 +92,7 @@ class AuthService {
       await _supabase.auth.signOut();
     } catch (_) {}
     await StorageService().clearUserRole();
+    await DriverPermissionService().clearOnSignOut();
     await StorageService().clearSavedCarts();
     CartProvider.resetActive();
     ProfileService.clearMemoryCache();
@@ -296,6 +303,7 @@ class AuthService {
     final user = currentUser;
     if (user == null) {
       await StorageService().clearUserRole();
+    await DriverPermissionService().clearOnSignOut();
       return AppConstants.roleCustomer;
     }
 

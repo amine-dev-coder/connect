@@ -183,6 +183,7 @@
                     <Button Content="📊 Exporter Excel" Command="{Binding ExportExcelCommand}" Style="{StaticResource ExcelBtn}" Margin="0,0,8,0"/>
                     <Button Content="↻ Actualiser" Command="{Binding RefreshCommand}" Style="{StaticResource OutlineBtn}" Margin="0,0,8,0"/>
                     <Button Content="{Binding PrimaryActionLabel}" Command="{Binding OpenPaymentDialogCommand}"
+                            Visibility="{Binding CanCollectOrPay, Converter={StaticResource BoolToVis}}"
                             Background="{Binding PrimaryActionBg}" Style="{StaticResource PrimaryBtn}"/>
                 </StackPanel>
             </Grid>
@@ -576,6 +577,7 @@
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                     <Button Content="📄 Relevé PDF" Command="{Binding ExportPartyStatementPdfCommand}" Style="{StaticResource OutlineBtn}" Padding="9,4" FontSize="11" Margin="0,0,6,0"/>
                                     <Button Content="{Binding RowActionLabel}" Command="{Binding OpenPaymentDialogCommand}" CommandParameter="{Binding SelectedDebtor}"
+                                            Visibility="{Binding CanCollectOrPay, Converter={StaticResource BoolToVis}}"
                                             Background="{Binding PrimaryActionBg}" Style="{StaticResource PrimaryBtn}" Padding="10,5" FontSize="11"/>
                                 </StackPanel>
                             </Grid>

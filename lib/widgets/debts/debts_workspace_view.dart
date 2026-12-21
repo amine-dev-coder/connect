@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../screens/customer_debts/customer_debt_detail_screen.dart';
 import '../../screens/supplier_debts/supplier_debt_detail_screen.dart';
 import '../../services/debt_service.dart';
+import '../../services/driver_permission_service.dart';
 import '../../services/storage_service.dart';
 import '../offline_banner.dart';
 
@@ -72,7 +73,14 @@ class _DebtsWorkspaceViewState extends State<DebtsWorkspaceView> {
             : null) ??
         StorageService().getUserRole() ??
         'customer';
-    final allowed = role == 'admin' || role == 'driver';
+    final perms = DriverPermissionService();
+    final driverAllowed = role == 'driver' &&
+        (_isCustomer
+            ? (perms.hasPermission(DriverPermissionKeys.debtsCollectCustomer) ||
+                perms.hasPermission(DriverPermissionKeys.customersManage))
+            : (perms.hasPermission(DriverPermissionKeys.debtsPaySupplier) ||
+                perms.hasPermission(DriverPermissionKeys.suppliersManage)));
+    final allowed = role == 'admin' || driverAllowed;
     setState(() {
       _hasAccess = allowed;
       _isAdmin = role == 'admin';

@@ -83,11 +83,13 @@
 
                     <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarButtonStyle}" 
                                  Content="Clients" Tag="👥"
+                                 Visibility="{Binding CanNavCustomers, Converter={StaticResource BooleanToVisibilityConverter}}"
                                  Command="{Binding NavigateToCustomersCommand}"/>
 
                     <!-- Parent: Ventes (Clients) -->
                     <ToggleButton Style="{StaticResource SidebarExpanderStyle}" Tag="🛒 •"
                                   IsChecked="{Binding IsVentesExpanded}"
+                                  Visibility="{Binding CanNavVentesGroup, Converter={StaticResource BooleanToVisibilityConverter}}"
                                   HorizontalContentAlignment="Stretch">
                         <Grid>
                             <TextBlock Text="Ventes" VerticalAlignment="Center"/>
@@ -125,33 +127,40 @@
                         
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Point de vente" 
+                                     Visibility="{Binding CanNavSalesPos, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToSalesCommand}"/>
                                      
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Factures Proforma" 
+                                     Visibility="{Binding CanNavSalesDevis, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToDevisCommand}"/>
 
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Avoir" 
+                                     Visibility="{Binding CanNavClientAvoirs, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToAvoirsClientCommand}"/>
 
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Créances" 
+                                     Visibility="{Binding CanNavCustomerDebts, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToCustomerDebtsCommand}"/>
 
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Historique" 
+                                     Visibility="{Binding CanNavSalesHistory, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToVentesHistoriqueCommand}"/>
                     </StackPanel>
 
                     <!-- Direct: Fournisseurs -->
                     <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarButtonStyle}" 
                                  Content="Fournisseurs" Tag="🏢"
+                                 Visibility="{Binding CanNavSuppliers, Converter={StaticResource BooleanToVisibilityConverter}}"
                                  Command="{Binding NavigateToSuppliersCommand}"/>
 
                     <!-- Parent: Achats (Fournisseurs) -->
                     <ToggleButton Style="{StaticResource SidebarExpanderStyle}" Tag="🛍️ •"
                                   IsChecked="{Binding IsAchatsExpanded}"
+                                  Visibility="{Binding CanNavAchatsGroup, Converter={StaticResource BooleanToVisibilityConverter}}"
                                   HorizontalContentAlignment="Stretch">
                         <Grid>
                             <TextBlock Text="Achats" VerticalAlignment="Center"/>
@@ -189,22 +198,27 @@
                         
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Achat direct" 
+                                     Visibility="{Binding CanNavPurchasesCreate, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToPurchasesCommand}"/>
                                      
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Bons de Commande" 
+                                     Visibility="{Binding CanNavBonCommande, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToBonsDeCommandeCommand}"/>
 
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Avoir" 
+                                     Visibility="{Binding CanNavSupplierAvoirs, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToAvoirsFournisseurCommand}"/>
 
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Dettes" 
+                                     Visibility="{Binding CanNavSupplierDebts, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToSupplierDebtsCommand}"/>
 
                         <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarSubItemStyle}" 
                                      Content="Historique" 
+                                     Visibility="{Binding CanNavPurchasesHistory, Converter={StaticResource BooleanToVisibilityConverter}}"
                                      Command="{Binding NavigateToAchatsHistoriqueCommand}"/>
                     </StackPanel>
 
@@ -229,13 +243,18 @@
 
                     <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarButtonStyle}" 
                                  Content="Ma Caisse" Tag="💼"
-                                 Visibility="{Binding IsDriverUser, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                 Visibility="{Binding CanNavDriverCash, Converter={StaticResource BooleanToVisibilityConverter}}"
                                  Command="{Binding NavigateToCashRegistersCommand}"/>
                     </StackPanel>
                 </ScrollViewer>
 
                 <!-- Footer / Logout -->
                 <StackPanel Grid.Row="2" Margin="0,20" VerticalAlignment="Bottom">
+                    <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarButtonStyle}" 
+                                 Content="Droits Vendeurs" Tag="🛡️"
+                                 Visibility="{Binding IsAdminUser, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                 Command="{Binding NavigateToDriverPermissionsCommand}"/>
+
                     <RadioButton GroupName="SidebarMenu" Style="{StaticResource SidebarButtonStyle}" 
                                  Content="Objectifs &amp; KPIs" Tag="🎯"
                                  Visibility="{Binding IsAdminUser, Converter={StaticResource BooleanToVisibilityConverter}}"

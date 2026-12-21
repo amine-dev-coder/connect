@@ -30,6 +30,12 @@ namespace StoreFlow.Desktop.Services
 
             var root = JObject.Parse(response.Content);
 
+            if (root["permissions"] is JObject permObj)
+            {
+                var parsedPerms = DriverPermissionService.ParseMyPermissions(permObj);
+                _supabaseService.SetUserPermissions(parsedPerms.Permissions, parsedPerms.Preset);
+            }
+
             if (root["suppliers"] is JArray supArr)
             {
                 foreach (var s in supArr.OfType<JObject>())
@@ -55,11 +61,15 @@ namespace StoreFlow.Desktop.Services
 
             if (root["products"] is JArray prodArr)
             {
+                bool canViewBuying = _supabaseService.IsAdmin ||
+                    _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
+
                 foreach (var row in prodArr.OfType<JObject>())
                 {
                     if (!Guid.TryParse(row.Value<string?>("id"), out var pid))
                         continue;
 
+                    decimal? buyingPrice = canViewBuying ? row.Value<decimal?>("buying_price") : null;
                     var p = new Product
                     {
                         Id = pid,
@@ -70,13 +80,13 @@ namespace StoreFlow.Desktop.Services
                         CategoryId = row.Value<int?>("category_id"),
                         CategoryName = row.Value<string?>("category_name") ?? "-",
                         PiecesPerCarton = row.Value<int?>("pieces_per_carton") ?? 1,
-                        BuyingPrice = row.Value<decimal?>("buying_price") ?? 0m,
+                        BuyingPrice = buyingPrice,
                         PricePerUnit = row.Value<decimal?>("price_per_unit") ?? 0m,
                         PricePerCarton = row.Value<decimal?>("price_per_carton") ?? 0m,
                         StockActuel = row.Value<int?>("stock_actuel") ?? 0,
                         StockMinimum = row.Value<int?>("stock_minimum") ?? 10,
                         IsActive = row.Value<bool?>("is_active") ?? true,
-                        FifoAvgCost = row.Value<decimal?>("fifo_avg_cost") ?? (row.Value<decimal?>("buying_price") ?? 0m)
+                        FifoAvgCost = canViewBuying ? (row.Value<decimal?>("fifo_avg_cost") ?? (buyingPrice ?? 0m)) : 0m
                     };
 
                     ProductService.ApplyComputedUiFields(p);

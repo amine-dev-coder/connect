@@ -8,6 +8,7 @@ import '../models/commune.dart';
 import '../services/profile_service.dart';
 import '../services/order_service.dart';
 import '../services/location_service.dart';
+import '../services/driver_permission_service.dart';
 
 class PaymentConfirmationDialog extends StatefulWidget {
   final double totalAmount;
@@ -546,20 +547,30 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
                                   _fetchCustomerDetails(profile.id);
                                 },
                               )),
-                              const Divider(height: 1),
-                              ListTile(
-                                leading: const CircleAvatar(
-                                  backgroundColor: Colors.green,
-                                  child: Icon(Icons.add, color: Colors.white),
+                              if (DriverPermissionService().hasPermission(
+                                DriverPermissionKeys.customersManage,
+                              )) ...[
+                                const Divider(height: 1),
+                                ListTile(
+                                  leading: const CircleAvatar(
+                                    backgroundColor: Colors.green,
+                                    child: Icon(Icons.add, color: Colors.white),
+                                  ),
+                                  title: Text(
+                                    'Créer le client "${_nameController.text}"',
+                                    style: const TextStyle(
+                                      color: Colors.green,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  onTap: () {
+                                    _searchFocusNode.unfocus();
+                                    setState(() {
+                                      _isCreatingNewClient = true;
+                                    });
+                                  },
                                 ),
-                                title: Text('Créer le client "${_nameController.text}"', style: const TextStyle(color: Colors.green, fontWeight: FontWeight.bold)),
-                                onTap: () {
-                                  _searchFocusNode.unfocus();
-                                  setState(() {
-                                    _isCreatingNewClient = true;
-                                  });
-                                },
-                              ),
+                              ],
                               ],
                             ),
                           ),
@@ -623,26 +634,37 @@ class _PaymentConfirmationDialogState extends State<PaymentConfirmationDialog> {
               ),
               const SizedBox(height: 16),
               
-              TextField(
-                controller: _discountController,
-                decoration: InputDecoration(
-                  labelText: l10n.discountAmount,
-                  prefixIcon: const Icon(Icons.discount_outlined),
-                  border: const OutlineInputBorder(),
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+              if (DriverPermissionService().hasPermission(
+                DriverPermissionKeys.salesCustomDiscount,
+              )) ...[
+                TextField(
+                  controller: _discountController,
+                  decoration: InputDecoration(
+                    labelText: l10n.discountAmount,
+                    prefixIcon: const Icon(Icons.discount_outlined),
+                    border: const OutlineInputBorder(),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                  ),
+                  keyboardType: TextInputType.number,
+                  onChanged: (value) {
+                    setState(() {
+                      final parsed = double.tryParse(value) ?? 0;
+                      _discount = parsed.clamp(0.0, widget.totalAmount);
+                      final updatedNetPayable =
+                          widget.totalAmount +
+                          (_selectedCustomerDebt ?? 0) -
+                          _discount;
+                      _paid = updatedNetPayable;
+                      _amountController.text =
+                          updatedNetPayable.toStringAsFixed(0);
+                    });
+                  },
                 ),
-                keyboardType: TextInputType.number,
-                onChanged: (value) {
-                  setState(() {
-                    final parsed = double.tryParse(value) ?? 0;
-                    _discount = parsed.clamp(0.0, widget.totalAmount);
-                    final updatedNetPayable = widget.totalAmount + (_selectedCustomerDebt ?? 0) - _discount;
-                    _paid = updatedNetPayable;
-                    _amountController.text = updatedNetPayable.toStringAsFixed(0);
-                  });
-                },
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 16),
+              ],
 
               // Fast Options
               Row(

@@ -7,6 +7,7 @@ import '../models/pre_order_item.dart';
 import '../models/product.dart';
 import '../providers/cart_provider.dart';
 import '../services/pre_order_service.dart';
+import '../services/driver_permission_service.dart';
 import '../services/profile_service.dart';
 import '../services/receipt_service.dart';
 import '../services/storage_service.dart';
@@ -93,7 +94,21 @@ class _PreOrderDetailScreenState extends State<PreOrderDetailScreen> {
         ? (StorageService().getUserRoleForUser(uid) ?? _callerRole)
         : _callerRole;
     if (role == 'admin') return true;
-    return uid != null && _preOrder!.createdBy == uid;
+    final docPerm = _preOrder!.type == 'bon_commande'
+        ? DriverPermissionKeys.purchasesBonCommande
+        : DriverPermissionKeys.salesDevis;
+    return uid != null &&
+        _preOrder!.createdBy == uid &&
+        DriverPermissionService().hasPermission(docPerm);
+  }
+
+  bool get _canConvertDocument {
+    if (_preOrder == null || _preOrder!.isConverted) return false;
+    final convertPerm = _preOrder!.type == 'devis'
+        ? DriverPermissionKeys.salesPos
+        : DriverPermissionKeys.purchasesCreate;
+    return _canManageDocument &&
+        DriverPermissionService().hasPermission(convertPerm);
   }
 
   Future<void> _convertAtomically() async {
@@ -675,18 +690,19 @@ class _PreOrderDetailScreenState extends State<PreOrderDetailScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ElevatedButton.icon(
-                    onPressed: _convertAtomically,
-                    icon: const Icon(Icons.shopping_cart_checkout),
-                    label: Text(
-                      'CONVERTIR EN ${_preOrder!.type == 'devis' ? 'VENTE' : 'ACHAT'}',
+                  if (_canConvertDocument)
+                    ElevatedButton.icon(
+                      onPressed: _convertAtomically,
+                      icon: const Icon(Icons.shopping_cart_checkout),
+                      label: Text(
+                        'CONVERTIR EN ${_preOrder!.type == 'devis' ? 'VENTE' : 'ACHAT'}',
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        foregroundColor: Colors.white,
+                      ),
                     ),
-                    style: ElevatedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 15),
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Colors.white,
-                    ),
-                  ),
                   if (_canManageDocument) ...[
                     const SizedBox(height: 8),
                     Row(

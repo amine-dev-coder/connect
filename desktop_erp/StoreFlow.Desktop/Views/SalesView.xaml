@@ -488,7 +488,8 @@
                             </Popup>
 
                             <Button Grid.Column="2" Content="+ Client" Command="{Binding QuickAddClientVM.OpenCommand}"
-                                    Style="{StaticResource OutlineBtn}" Height="36"/>
+                                    Style="{StaticResource OutlineBtn}" Height="36"
+                                    Visibility="{Binding CanCreateCustomer, Converter={StaticResource BoolToVis}}"/>
                         </Grid>
 
                         <Grid Grid.Row="2">
@@ -755,6 +756,7 @@
                                                 </Border>
                                                 <TextBox Text="{Binding UnitPriceText, UpdateSourceTrigger=LostFocus}" Width="78" Height="28" Padding="5,2"
                                                          HorizontalContentAlignment="Right" FontWeight="SemiBold" FontSize="12"
+                                                         IsEnabled="{Binding Data.CanEditCustomDiscountOrPrice, Source={StaticResource AdminProxy}}"
                                                          Style="{StaticResource CompactInputBoxStyle}"/>
                                             </StackPanel>
                                         </DataTemplate>
@@ -766,6 +768,7 @@
                                         <DataTemplate>
                                             <TextBox Text="{Binding DiscountPercentText, UpdateSourceTrigger=LostFocus}" Width="52" Height="28" Padding="4,2"
                                                      HorizontalContentAlignment="Right" FontSize="12"
+                                                     IsEnabled="{Binding Data.CanEditCustomDiscountOrPrice, Source={StaticResource AdminProxy}}"
                                                      Style="{StaticResource CompactInputBoxStyle}"/>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
@@ -841,6 +844,7 @@
                                     <TextBlock Grid.Column="0" Text="Remise globale (DA) :" FontSize="12" Foreground="#64748B" VerticalAlignment="Center"/>
                                     <TextBox Grid.Column="1" Text="{Binding DiscountText, UpdateSourceTrigger=PropertyChanged}"
                                              HorizontalContentAlignment="Right" FontWeight="SemiBold"
+                                             IsEnabled="{Binding CanEditCustomDiscountOrPrice}"
                                              Style="{StaticResource CompactInputBoxStyle}"/>
                                 </Grid>
 

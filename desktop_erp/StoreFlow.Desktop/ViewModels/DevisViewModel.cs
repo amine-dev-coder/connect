@@ -26,6 +26,7 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ICatalogLookupCache _catalogCache;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanCreateDevis => _supabaseService.HasPermission(DriverPermissionKeys.SalesDevis);
 
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _searchDebounceCts;
@@ -373,6 +374,11 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenCreateDevisAsync()
         {
+            if (!CanCreateDevis)
+            {
+                ErrorMessage = "Permission requise : création de factures proforma non autorisée.";
+                return;
+            }
             await _createPreOrderVM.InitializeAsync("devis", null, _cachedCustomers, _cachedProducts);
             IsCreateOverlayVisible = true;
         }

@@ -577,7 +577,7 @@
 
                             <!-- Prix d'Achat -->
                             <DataGridTemplateColumn Header="ACHAT" HeaderStyle="{StaticResource RightHeaderStyle}" Width="105"
-                                                    Visibility="{Binding Data.IsAdmin, Source={StaticResource AdminProxy}, Converter={StaticResource BoolToVis}}">
+                                                    Visibility="{Binding Data.CanViewBuyingPrice, Source={StaticResource AdminProxy}, Converter={StaticResource BoolToVis}}">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding DisplayBuyingPrice}" FontWeight="SemiBold" Foreground="#334155" HorizontalAlignment="Right"/>
@@ -593,7 +593,7 @@
                                             <TextBlock Text="{Binding DisplayRetailPrice}" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Right"/>
                                             <TextBlock Text="{Binding DisplayRetailMargin}" FontSize="10.5" FontWeight="SemiBold"
                                                        Foreground="{Binding RetailMarginColor}" HorizontalAlignment="Right"
-                                                       Visibility="{Binding Data.IsAdmin, Source={StaticResource AdminProxy}, Converter={StaticResource BoolToVis}}"/>
+                                                       Visibility="{Binding Data.CanViewBuyingPrice, Source={StaticResource AdminProxy}, Converter={StaticResource BoolToVis}}"/>
                                         </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>

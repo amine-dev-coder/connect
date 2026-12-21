@@ -65,6 +65,10 @@ namespace StoreFlow.Desktop.ViewModels
         // Strict context-isolated UI properties
         public bool IsAdmin => _supabaseService.IsAdmin;
         public bool CanShowRemindersButton => IsAdmin && IsClientContext;
+        public bool CanCollectOrPay => IsClientContext
+            ? _supabaseService.HasPermission(DriverPermissionKeys.DebtsCollectCustomer)
+            : _supabaseService.HasPermission(DriverPermissionKeys.DebtsPaySupplier);
+        public bool CanApplyDebtDiscount => _supabaseService.HasPermission(DriverPermissionKeys.DebtsApplyDiscount);
 
         public string PageTitle => IsClientContext ? "Créances Clients" : "Dettes Fournisseurs";
         public string PageSubtitle => IsClientContext
@@ -106,6 +110,8 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(SearchPlaceholder));
             OnPropertyChanged(nameof(InvoicesHeaderLabel));
             OnPropertyChanged(nameof(CanShowRemindersButton));
+            OnPropertyChanged(nameof(CanCollectOrPay));
+            OnPropertyChanged(nameof(CanApplyDebtDiscount));
         }
 
         partial void OnSelectedDebtorChanged(DebtorWorkspaceItemDto? value)
@@ -278,6 +284,13 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenPaymentDialogAsync(DebtorWorkspaceItemDto? party)
         {
+            if (!CanCollectOrPay)
+            {
+                ErrorMessage = IsClientContext
+                    ? "Permission requise : encaissement des créances clients non autorisé."
+                    : "Permission requise : règlement des dettes fournisseurs non autorisé.";
+                return;
+            }
             var target = party ?? SelectedDebtor;
             if (target == null)
             {
@@ -285,7 +298,7 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-            var dlg = new DebtPaymentWindow(target, IsClientContext, _openRegisters, targetInvoice: null);
+            var dlg = new DebtPaymentWindow(target, IsClientContext, _openRegisters, targetInvoice: null, allowDiscount: CanApplyDebtDiscount);
             if (Application.Current?.MainWindow != null && Application.Current.MainWindow.IsVisible)
                 dlg.Owner = Application.Current.MainWindow;
 
@@ -351,6 +364,13 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         private async Task OpenExclusivePaymentForInvoiceAsync(OpenInvoiceItemDto? invoice)
         {
+            if (!CanCollectOrPay)
+            {
+                ErrorMessage = IsClientContext
+                    ? "Permission requise : encaissement des créances clients non autorisé."
+                    : "Permission requise : règlement des dettes fournisseurs non autorisé.";
+                return;
+            }
             if (invoice == null || SelectedDebtor == null) return;
 
             var dlg = new DebtPaymentWindow(SelectedDebtor, IsClientContext, _openRegisters, targetInvoice: invoice);

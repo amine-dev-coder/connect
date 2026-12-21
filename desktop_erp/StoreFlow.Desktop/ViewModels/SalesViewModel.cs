@@ -24,6 +24,9 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ICatalogLookupCache _catalogCache;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanCreateCustomer => _supabaseService.HasPermission(DriverPermissionKeys.CustomersManage);
+        public bool CanEditCustomDiscountOrPrice => _supabaseService.HasPermission(DriverPermissionKeys.SalesCustomDiscount);
+        public bool CanViewBuyingPrice => _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
 
         private CancellationTokenSource? _loadCts;
         private bool _isInitialized;
@@ -220,6 +223,17 @@ namespace StoreFlow.Desktop.ViewModels
 
         partial void OnDiscountTextChanged(string value)
         {
+            if (!CanEditCustomDiscountOrPrice)
+            {
+                if (DiscountAmount != 0m || value != "0")
+                {
+                    DiscountAmount = 0m;
+                    DiscountText = "0";
+                }
+                UpdateTotals();
+                return;
+            }
+
             if (TryParseDecimal(value, out var parsed))
             {
                 if (parsed < 0) parsed = 0m;
@@ -671,6 +685,18 @@ namespace StoreFlow.Desktop.ViewModels
             if (IsLoading) return;
             ErrorMessage = string.Empty;
             SuccessMessage = string.Empty;
+
+            if (!_supabaseService.HasPermission(DriverPermissionKeys.SalesPos))
+            {
+                ErrorMessage = "Permission requise : vous n'avez pas l'autorisation d'enregistrer des ventes POS.";
+                return;
+            }
+
+            if (!CanEditCustomDiscountOrPrice && (DiscountAmount > 0m || CartItems.Any(i => i.DiscountPercent > 0m || i.IsCustomPrice)))
+            {
+                ErrorMessage = "Permission requise : vous n'avez pas le droit d'appliquer des remises ou des prix personnalisés.";
+                return;
+            }
 
             if (SelectedCustomer == null || !Guid.TryParse(SelectedCustomer.Id, out var customerId))
             {

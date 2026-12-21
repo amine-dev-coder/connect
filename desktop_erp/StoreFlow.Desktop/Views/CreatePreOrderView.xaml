@@ -4,6 +4,7 @@
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:StoreFlow.Desktop.Views"
+             xmlns:utils="clr-namespace:StoreFlow.Desktop.Utils"
              mc:Ignorable="d"
              d:DesignHeight="720" d:DesignWidth="1060"
              Background="#800F172A"
@@ -11,6 +12,7 @@
 
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <utils:BindingProxy x:Key="PreOrderProxy" Data="{Binding}"/>
 
         <Style x:Key="OutlineBtn" TargetType="Button">
             <Setter Property="Background" Value="White"/>
@@ -319,7 +321,8 @@
                                     </Border>
                                 </Popup>
 
-                                <Button Grid.Column="4" Content="{Binding PartyQuickAddLabel}" Command="{Binding OpenQuickAddPartyCommand}" Style="{StaticResource OutlineBtn}" Height="34"/>
+                                <Button Grid.Column="4" Content="{Binding PartyQuickAddLabel}" Command="{Binding OpenQuickAddPartyCommand}" Style="{StaticResource OutlineBtn}" Height="34"
+                                        Visibility="{Binding CanCreateParty, Converter={StaticResource BoolToVis}}"/>
                             </Grid>
 
                             <Grid Grid.Row="2">
@@ -462,7 +465,8 @@
                                     </Border>
                                 </Popup>
 
-                                <Button Grid.Column="4" Content="+ Produit" Command="{Binding QuickAddProductVM.OpenCommand}" Style="{StaticResource OutlineBtn}" Height="34"/>
+                                <Button Grid.Column="4" Content="+ Produit" Command="{Binding QuickAddProductVM.OpenCommand}" Style="{StaticResource OutlineBtn}" Height="34"
+                                        Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}"/>
                                 <Button Grid.Column="6" Content="+ Ajouter" Command="{Binding AddProductFromSearchCommand}" Style="{StaticResource PrimaryBtn}" Height="34"/>
                             </Grid>
 
@@ -549,6 +553,7 @@
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <TextBox Text="{Binding UnitPriceText, UpdateSourceTrigger=LostFocus}" Width="78" Height="28"
+                                                         IsEnabled="{Binding Data.CanEditCustomDiscountOrPrice, Source={StaticResource PreOrderProxy}}"
                                                          HorizontalContentAlignment="Right" FontWeight="SemiBold" Style="{StaticResource CompactInputBoxStyle}"/>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
@@ -558,6 +563,7 @@
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <TextBox Text="{Binding DiscountPercentText, UpdateSourceTrigger=LostFocus}" Width="50" Height="28"
+                                                         IsEnabled="{Binding Data.CanEditCustomDiscountOrPrice, Source={StaticResource PreOrderProxy}}"
                                                          HorizontalContentAlignment="Right" Style="{StaticResource CompactInputBoxStyle}"/>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
@@ -611,6 +617,7 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="Remise globale (DA) :" FontSize="12" Foreground="#64748B" VerticalAlignment="Center"/>
                                 <TextBox Grid.Column="1" Text="{Binding DiscountText, UpdateSourceTrigger=PropertyChanged}"
+                                         IsEnabled="{Binding CanEditCustomDiscountOrPrice}"
                                          HorizontalContentAlignment="Right" FontWeight="SemiBold" Style="{StaticResource CompactInputBoxStyle}"/>
                             </Grid>
 

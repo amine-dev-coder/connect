@@ -90,5 +90,10 @@ namespace StoreFlow.Desktop.Services
             int page = 1,
             int pageSize = 200,
             CancellationToken cancellationToken = default);
+
+        Task<CatalogDeltaResult> GetCatalogDeltaAsync(
+            DateTime? sinceUtc = null,
+            bool includeInactive = false,
+            CancellationToken cancellationToken = default);
     }
 }

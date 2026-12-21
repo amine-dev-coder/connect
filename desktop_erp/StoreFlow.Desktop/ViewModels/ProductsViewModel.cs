@@ -33,6 +33,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         public bool IsAdmin => _supabaseService.IsAdmin;
         public bool IsDriver => !_supabaseService.IsAdmin;
+        public bool CanViewBuyingPrice => _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
 
         public QuickAddProductViewModel QuickAddProductVM { get; }
 
@@ -53,7 +54,7 @@ namespace StoreFlow.Desktop.ViewModels
             _supabaseService = supabaseService;
             QuickAddProductVM = quickAddProductVM;
 
-            if (!IsAdmin)
+            if (!CanViewBuyingPrice)
             {
                 SearchColumns.Remove("Prix d'achat");
             }

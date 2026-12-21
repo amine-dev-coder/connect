@@ -18,8 +18,6 @@ namespace StoreFlow.Desktop.Services
     {
         private const string PartyColumns =
             "id, name, phone, email, address, wilaya_id, commune_id, total_debt, contact_name, rc, nif, role, updated_at";
-        private const string ProductColumns =
-            "id, name, reference, barcode, brand, category_id, pieces_per_carton, buying_price, price_per_unit, price_per_carton, stock_actuel, stock_minimum, is_active, updated_at";
 
         private readonly SupabaseService _supabaseService;
         private readonly ILocationService _locationService;
@@ -37,6 +35,7 @@ namespace StoreFlow.Desktop.Services
         private List<Product>? _products;
         private DateTime? _lastProductsSyncUtc;
         private Dictionary<int, string>? _categoryNames;
+        private bool? _cachedCanViewBuyingPrice;
 
         private string? _cacheUserId;
 
@@ -114,10 +113,19 @@ namespace StoreFlow.Desktop.Services
             _productGate.Wait();
             try
             {
+                bool canViewBuying = _supabaseService.IsAdmin ||
+                    _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
+                _cachedCanViewBuyingPrice = canViewBuying;
+
                 var list = new List<Product>();
                 foreach (var p in products.Where(x => x != null && x.Id != Guid.Empty))
                 {
                     var copy = CloneProduct(p);
+                    if (!canViewBuying)
+                    {
+                        copy.BuyingPrice = null;
+                        copy.FifoAvgCost = 0m;
+                    }
                     ProductService.ApplyComputedUiFields(copy);
                     list.Add(copy);
                 }
@@ -207,22 +215,55 @@ namespace StoreFlow.Desktop.Services
             {
                 EnsureSameSessionUser();
                 var catMap = await EnsureCategoriesAsync();
+                bool currentPermCanView = _supabaseService.IsAdmin ||
+                    _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
+
+                if (_cachedCanViewBuyingPrice.HasValue && _cachedCanViewBuyingPrice.Value != currentPermCanView)
+                {
+                    if (!currentPermCanView && _products != null)
+                    {
+                        foreach (var prod in _products)
+                        {
+                            prod.BuyingPrice = null;
+                            prod.FifoAvgCost = 0m;
+                            ProductService.ApplyComputedUiFields(prod);
+                        }
+                        _cachedCanViewBuyingPrice = false;
+                    }
+                    else
+                    {
+                        _products = null;
+                        _lastProductsSyncUtc = null;
+                    }
+                }
 
                 if (_products == null)
                 {
-                    var all = await FetchProductsCoreAsync(null, catMap, cancellationToken);
-                    _products = all.Where(p => p.IsActive ?? true).ToList();
-                    _lastProductsSyncUtc = MaxUpdatedAtOrDefault(all.Select(p => p.UpdatedAt), DateTime.UtcNow.AddSeconds(-2));
+                    var fullRes = await FetchProductsDeltaAsync(null, catMap, cancellationToken);
+                    _products = fullRes.Items.Where(p => p.IsActive ?? true).ToList();
+                    _cachedCanViewBuyingPrice = fullRes.CanViewBuyingPrice;
+                    _lastProductsSyncUtc = fullRes.ServerTimestampUtc;
                     return _products.Select(CloneProduct).ToList();
                 }
 
                 if (deltaRefresh && _lastProductsSyncUtc.HasValue)
                 {
-                    var delta = await FetchProductsCoreAsync(_lastProductsSyncUtc.Value, catMap, cancellationToken);
-                    if (delta.Count > 0)
+                    var deltaRes = await FetchProductsDeltaAsync(_lastProductsSyncUtc.Value, catMap, cancellationToken);
+                    _cachedCanViewBuyingPrice = deltaRes.CanViewBuyingPrice;
+                    if (!deltaRes.CanViewBuyingPrice)
+                    {
+                        foreach (var prod in _products)
+                        {
+                            prod.BuyingPrice = null;
+                            prod.FifoAvgCost = 0m;
+                            ProductService.ApplyComputedUiFields(prod);
+                        }
+                    }
+
+                    if (deltaRes.Items.Count > 0)
                     {
                         var map = _products.ToDictionary(p => p.Id);
-                        foreach (var row in delta)
+                        foreach (var row in deltaRes.Items)
                         {
                             if (row.IsActive == false)
                             {
@@ -230,19 +271,24 @@ namespace StoreFlow.Desktop.Services
                                 continue;
                             }
 
-                            if (map.TryGetValue(row.Id, out var old) && old.FifoAvgCost > 0m && row.BuyingPrice == old.BuyingPrice)
+                            if (!deltaRes.CanViewBuyingPrice)
+                            {
+                                row.BuyingPrice = null;
+                                row.FifoAvgCost = 0m;
+                            }
+                            else if (map.TryGetValue(row.Id, out var old) && old.FifoAvgCost > 0m && row.BuyingPrice == old.BuyingPrice)
                             {
                                 row.FifoAvgCost = old.FifoAvgCost;
                             }
+                            ProductService.ApplyComputedUiFields(row);
                             map[row.Id] = row;
                         }
 
                         _products = map.Values
                             .OrderBy(p => p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)
                             .ToList();
-
-                        _lastProductsSyncUtc = MaxUpdatedAtOrDefault(delta.Select(p => p.UpdatedAt), _lastProductsSyncUtc.Value);
                     }
+                    _lastProductsSyncUtc = deltaRes.ServerTimestampUtc;
                 }
 
                 return _products.Select(CloneProduct).ToList();
@@ -520,6 +566,24 @@ namespace StoreFlow.Desktop.Services
                 _products = null;
                 _lastProductsSyncUtc = null;
                 _categoryNames = null;
+                _cachedCanViewBuyingPrice = null;
+            }
+            finally { _productGate.Release(); }
+        }
+
+        public void MaskBuyingPrice()
+        {
+            _productGate.Wait();
+            try
+            {
+                _cachedCanViewBuyingPrice = false;
+                if (_products == null) return;
+                foreach (var prod in _products)
+                {
+                    prod.BuyingPrice = null;
+                    prod.FifoAvgCost = 0m;
+                    ProductService.ApplyComputedUiFields(prod);
+                }
             }
             finally { _productGate.Release(); }
         }
@@ -548,6 +612,7 @@ namespace StoreFlow.Desktop.Services
                 _products = null;
                 _lastProductsSyncUtc = null;
                 _categoryNames = null;
+                _cachedCanViewBuyingPrice = null;
             }
             finally { _productGate.Release(); }
 
@@ -602,54 +667,22 @@ namespace StoreFlow.Desktop.Services
             return results;
         }
 
-        private async Task<List<Product>> FetchProductsCoreAsync(DateTime? sinceUtc, Dictionary<int, string> catMap, CancellationToken ct)
+        private async Task<CatalogDeltaResult> FetchProductsDeltaAsync(DateTime? sinceUtc, Dictionary<int, string> catMap, CancellationToken ct)
         {
-            const int chunkSize = 1000;
-            int offset = 0;
-            var results = new List<Product>();
-            string? sinceIso = sinceUtc?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
-
-            while (true)
+            ct.ThrowIfCancellationRequested();
+            var parameters = new Dictionary<string, object?>
             {
-                ct.ThrowIfCancellationRequested();
-                var query = _supabaseService.Client
-                    .From<Product>()
-                    .Select(ProductColumns);
+                { "p_since", sinceUtc?.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture) },
+                { "p_include_inactive", sinceUtc.HasValue }
+            };
 
-                if (sinceIso != null)
-                {
-                    query = query.Filter("updated_at", Constants.Operator.GreaterThan, sinceIso);
-                }
-                else
-                {
-                    query = query.Filter("is_active", Constants.Operator.Equals, "true");
-                }
+            var resp = await _supabaseService.Client.Rpc("get_products_catalog_delta", parameters);
+            ct.ThrowIfCancellationRequested();
 
-                var resp = await query
-                    .Order(p => p.Name, Constants.Ordering.Ascending)
-                    .Range(offset, offset + chunkSize - 1)
-                    .Get();
+            if (resp == null || string.IsNullOrWhiteSpace(resp.Content))
+                return new CatalogDeltaResult { ServerTimestampUtc = DateTime.UtcNow, CanViewBuyingPrice = false };
 
-                var batch = resp.Models;
-                if (batch == null || batch.Count == 0)
-                    break;
-
-                foreach (var p in batch)
-                {
-                    p.CategoryName = p.CategoryId.HasValue && catMap.TryGetValue(p.CategoryId.Value, out var cname)
-                        ? cname
-                        : "-";
-                    ProductService.ApplyComputedUiFields(p);
-                    results.Add(p);
-                }
-
-                if (batch.Count < chunkSize)
-                    break;
-
-                offset += chunkSize;
-            }
-
-            return results;
+            return ProductService.ParseCatalogDeltaResponse(resp.Content, catMap);
         }
 
         private async Task<Dictionary<int, string>> EnsureCategoriesAsync()

@@ -18,6 +18,7 @@ import 'package:provider/provider.dart';
 import '../providers/locale_provider.dart';
 import '../widgets/record_payment_dialog.dart';
 import '../services/notification_service.dart';
+import '../services/driver_permission_service.dart';
 
 class DriverHomeScreen extends StatefulWidget {
   const DriverHomeScreen({super.key});
@@ -238,137 +239,189 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
         onPersonalInfoTap: _showProfileBottomSheet,
         onLanguageTap: _showLanguageDialog,
       ),
-      body: Column(
-        children: [
-          OfflineBanner(
-            isAdmin: false,
-            onReconnect: () {
-              _fetchProfile();
-              _fetchPendingCount();
-            },
-          ),
-          if (_pendingOrdersCount > 0)
-            GestureDetector(
-              onTap: () async {
-                await Navigator.pushNamed(context, '/driver_dashboard');
-                _fetchPendingCount();
-              },
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  vertical: 8,
-                  horizontal: 16,
-                ),
-                color: Colors.orange.shade100,
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.info_outline,
-                      color: Colors.orange,
-                      size: 20,
+      body: ValueListenableBuilder<int>(
+        valueListenable: DriverPermissionService().revision,
+        builder: (context, _, __) {
+          final perms = DriverPermissionService();
+          final canOrders = perms.hasPermission(DriverPermissionKeys.ordersManage);
+          final canPos = perms.hasPermission(DriverPermissionKeys.salesPos);
+          final canPreOrders =
+              perms.hasPermission(DriverPermissionKeys.salesDevis) ||
+              perms.hasPermission(DriverPermissionKeys.purchasesBonCommande);
+          final canCollect =
+              perms.hasPermission(DriverPermissionKeys.debtsCollectCustomer);
+          final canPurchase =
+              perms.hasPermission(DriverPermissionKeys.purchasesCreate);
+          final canPaySupplier =
+              perms.hasPermission(DriverPermissionKeys.debtsPaySupplier);
+          final canDirectory =
+              canCollect ||
+              canPaySupplier ||
+              perms.hasPermission(DriverPermissionKeys.customersManage) ||
+              perms.hasPermission(DriverPermissionKeys.suppliersManage);
+
+          final menuButtons = <Widget>[
+            if (canPos)
+              _buildBigButton(
+                icon: Icons.point_of_sale,
+                label: l10n.newDirectSale,
+                color: Colors.teal,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const CategoryScreen(isDriverSale: true),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        l10n.pendingOrdersMessage(_pendingOrdersCount),
-                        style: const TextStyle(
+                  );
+                },
+              ),
+            if (canPreOrders)
+              _buildBigButton(
+                icon: Icons.receipt_long,
+                label: 'Devis & Commandes',
+                color: Colors.blue.shade700,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const PreOrderListScreen(),
+                    ),
+                  );
+                },
+              ),
+            if (canCollect)
+              _buildBigButton(
+                icon: Icons.attach_money,
+                label: l10n.payDebtOnly,
+                color: Colors.indigo,
+                onTap: _showPayDebtDialog,
+              ),
+            if (canPurchase)
+              _buildBigButton(
+                icon: Icons.add_shopping_cart,
+                label: l10n.newPurchase,
+                color: Colors.purple,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const DriverPurchaseScreen(),
+                    ),
+                  );
+                },
+              ),
+            if (canPaySupplier)
+              _buildBigButton(
+                icon: Icons.payments_outlined,
+                label: l10n.paySupplier,
+                color: Colors.red.shade700,
+                onTap: _showPaySupplierDialog,
+              ),
+            if (canDirectory)
+              _buildBigButton(
+                icon: Icons.people_alt_outlined,
+                label: l10n.debtorsList,
+                color: Colors.orange.shade800,
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const CustomerDebtsListScreen(),
+                    ),
+                  );
+                },
+              ),
+          ];
+
+          return Column(
+            children: [
+              OfflineBanner(
+                isAdmin: false,
+                onReconnect: () {
+                  _fetchProfile();
+                  _fetchPendingCount();
+                  perms.refreshPermissions();
+                },
+              ),
+              if (canOrders && _pendingOrdersCount > 0)
+                GestureDetector(
+                  onTap: () async {
+                    await Navigator.pushNamed(context, '/driver_dashboard');
+                    _fetchPendingCount();
+                  },
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 8,
+                      horizontal: 16,
+                    ),
+                    color: Colors.orange.shade100,
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.info_outline,
                           color: Colors.orange,
-                          fontWeight: FontWeight.bold,
+                          size: 20,
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.pendingOrdersMessage(_pendingOrdersCount),
+                            style: const TextStyle(
+                              color: Colors.orange,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const Icon(
+                          Icons.arrow_forward_ios,
+                          color: Colors.orange,
+                          size: 14,
+                        ),
+                      ],
                     ),
-                    const Icon(
-                      Icons.arrow_forward_ios,
-                      color: Colors.orange,
-                      size: 14,
-                    ),
-                  ],
+                  ),
+                ),
+              Expanded(
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24.0),
+                    child: menuButtons.isEmpty
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.lock_outline_rounded,
+                                size: 48,
+                                color: Colors.grey.shade500,
+                              ),
+                              const SizedBox(height: 12),
+                              const Text(
+                                'Aucun module opérationnel activé pour votre compte.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                            ],
+                          )
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              for (int i = 0; i < menuButtons.length; i++) ...[
+                                if (i > 0) const SizedBox(height: 20),
+                                menuButtons[i],
+                              ],
+                            ],
+                          ),
+                  ),
                 ),
               ),
-            ),
-          Expanded(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    _buildBigButton(
-                      icon: Icons.point_of_sale,
-                      label: l10n.newDirectSale,
-                      color: Colors.teal,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) =>
-                                const CategoryScreen(isDriverSale: true),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 20),
-                    _buildBigButton(
-                      icon: Icons.receipt_long,
-                      label: 'Devis & Commandes',
-                      color: Colors.blue.shade700,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const PreOrderListScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 20),
-                    _buildBigButton(
-                      icon: Icons.attach_money,
-                      label: l10n.payDebtOnly,
-                      color: Colors.indigo,
-                      onTap: _showPayDebtDialog,
-                    ),
-                    const SizedBox(height: 20),
-                    _buildBigButton(
-                      icon: Icons.add_shopping_cart,
-                      label: l10n.newPurchase,
-                      color: Colors.purple,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const DriverPurchaseScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 20),
-                    _buildBigButton(
-                      icon: Icons.payments_outlined,
-                      label: l10n.paySupplier,
-                      color: Colors.red.shade700,
-                      onTap: _showPaySupplierDialog,
-                    ),
-                    const SizedBox(height: 20),
-                    _buildBigButton(
-                      icon: Icons.people_alt_outlined,
-                      label: l10n.debtorsList,
-                      color: Colors.orange.shade800,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const CustomerDebtsListScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }

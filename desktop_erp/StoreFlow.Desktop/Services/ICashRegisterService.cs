@@ -42,5 +42,6 @@ namespace StoreFlow.Desktop.Services
         Task<List<TransferTargetRegisterOption>> GetTransferTargetRegistersAsync();
         Task<(bool Success, string Message)> TransferDriverCashAsync(string sourceRegisterId, TransferTargetRegisterOption target, decimal amount, string? description = null);
         Task<(bool Success, string Message)> CloseDriverRegisterAsync(string sourceRegisterId, TransferTargetRegisterOption target, decimal actualClosingBalance, string discrepancyReason);
+        Task<(bool Success, string Message)> AddManualCashEntryAsync(string registerId, decimal amount, bool isInflow, string title, string category);
     }
 }

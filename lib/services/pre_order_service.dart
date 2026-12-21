@@ -9,6 +9,8 @@ import '../models/pre_order_item.dart';
 import '../models/product.dart';
 import 'database_service.dart';
 import 'connectivity_service.dart';
+import 'driver_permission_service.dart';
+import 'product_service.dart';
 import 'storage_service.dart';
 import 'sync_service.dart';
 
@@ -569,12 +571,21 @@ class PreOrderService {
           final Map<String, Product> catalogMap = {};
           if (prodIds.isNotEmpty) {
             try {
-              final prodRows = await _supabase
-                  .from('products')
-                  .select()
-                  .inFilter('id', prodIds);
-              for (final r in prodRows as List) {
-                final p = Product.fromJson(Map<String, dynamic>.from(r));
+              await ProductService().syncCatalogDelta();
+              final db = await _db.database;
+              final placeholders = List.filled(prodIds.length, '?').join(',');
+              final prodRows = await db.query(
+                'products',
+                where: 'id IN ($placeholders)',
+                whereArgs: prodIds,
+              );
+              final allowCost = DriverPermissionService().canViewBuyingPrice;
+              for (final r in prodRows) {
+                final map = Map<String, dynamic>.from(r);
+                if (!allowCost) {
+                  map['buying_price'] = null;
+                }
+                final p = Product.fromJson(map);
                 catalogMap[p.id] = p;
               }
             } catch (_) {}

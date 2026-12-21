@@ -24,6 +24,8 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ICatalogLookupCache _catalogCache;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
+        public bool CanCreateSupplier => _supabaseService.HasPermission(DriverPermissionKeys.SuppliersManage);
+        public bool CanViewBuyingPrice => _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
 
         private CancellationTokenSource? _loadCts;
         private bool _isInitialized;
@@ -789,6 +791,12 @@ namespace StoreFlow.Desktop.ViewModels
             ErrorMessage = string.Empty;
             SuccessMessage = string.Empty;
 
+            if (!_supabaseService.HasPermission(DriverPermissionKeys.PurchasesCreate))
+            {
+                ErrorMessage = "Permission requise : vous n'avez pas l'autorisation d'enregistrer des achats.";
+                return;
+            }
+
             if (SelectedSupplier == null || !Guid.TryParse(SelectedSupplier.Id, out var supplierId))
             {
                 ErrorMessage = "Veuillez sélectionner un fournisseur.";
@@ -1126,7 +1134,7 @@ namespace StoreFlow.Desktop.ViewModels
 
             PiecesPerCarton = product.PiecesPerCarton ?? 1;
             CurrentStock = product.StockActuel ?? 0;
-            PreviousBuyingPrice = Math.Round(product.BuyingPrice ?? 0m, 2);
+            PreviousBuyingPrice = product.BuyingPrice.HasValue ? Math.Round(product.BuyingPrice.Value, 2) : 0m;
             OriginalRetailPrice = Math.Round(product.PricePerUnit ?? 0m, 2);
             OriginalWholesalePrice = Math.Round(product.PricePerCarton ?? 0m, 2);
 
