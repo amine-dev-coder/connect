@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Newtonsoft.Json;
 using Postgrest;
 using StoreFlow.Desktop.Models;
 
@@ -37,7 +39,22 @@ namespace StoreFlow.Desktop.Services
         private Dictionary<int, string>? _categoryNames;
         private bool? _cachedCanViewBuyingPrice;
 
+        private DateTime? _lastPosBootstrapTsUtc;
+        private DateTime? _lastPurchaseBootstrapTsUtc;
+        private List<ExpenseRegisterOptionDto>? _cachedOpenRegisters;
+
         private string? _cacheUserId;
+
+        private sealed class BootstrapDiskSnapshot
+        {
+            public string UserId { get; set; } = string.Empty;
+            public bool IsAdmin { get; set; }
+            public bool CanViewBuyingPrice { get; set; }
+            public DateTime ServerTimestampUtc { get; set; }
+            public List<Profile> Parties { get; set; } = new();
+            public List<Product> Products { get; set; } = new();
+            public List<ExpenseRegisterOptionDto> OpenRegisters { get; set; } = new();
+        }
 
         public CatalogLookupCache(SupabaseService supabaseService, ILocationService locationService)
         {
@@ -137,6 +154,285 @@ namespace StoreFlow.Desktop.Services
                 _productGate.Release();
             }
         }
+
+        public bool TryGetCachedPosBootstrap(
+            out DateTime? serverTsUtc,
+            out List<Profile> customers,
+            out List<Product> products,
+            out List<ExpenseRegisterOptionDto> openRegisters)
+            => TryGetCachedBootstrapCore(
+                isPurchase: false,
+                out serverTsUtc,
+                out customers,
+                out products,
+                out openRegisters);
+
+        public (List<Profile> Customers, List<Product> Products, List<ExpenseRegisterOptionDto> OpenRegisters) ApplyPosBootstrapDelta(
+            PosBootstrapResult delta,
+            List<Profile>? fallbackCustomers = null,
+            List<Product>? fallbackProducts = null,
+            List<ExpenseRegisterOptionDto>? fallbackRegisters = null)
+            => ApplyBootstrapDeltaCore(
+                isPurchase: false,
+                unchanged: delta.Unchanged,
+                isDelta: delta.IsDelta,
+                fullProducts: delta.FullProducts,
+                registersChanged: delta.RegistersChanged,
+                serverTsUtc: delta.ServerTimestampUtc,
+                incomingParties: delta.Customers,
+                incomingProducts: delta.Products,
+                incomingRegisters: delta.OpenRegisters,
+                fallbackParties: fallbackCustomers,
+                fallbackProducts: fallbackProducts,
+                fallbackRegisters: fallbackRegisters);
+
+        public bool TryGetCachedPurchaseBootstrap(
+            out DateTime? serverTsUtc,
+            out List<Profile> suppliers,
+            out List<Product> products,
+            out List<ExpenseRegisterOptionDto> openRegisters)
+            => TryGetCachedBootstrapCore(
+                isPurchase: true,
+                out serverTsUtc,
+                out suppliers,
+                out products,
+                out openRegisters);
+
+        public (List<Profile> Suppliers, List<Product> Products, List<ExpenseRegisterOptionDto> OpenRegisters) ApplyPurchaseBootstrapDelta(
+            PurchaseBootstrapResult delta,
+            List<Profile>? fallbackSuppliers = null,
+            List<Product>? fallbackProducts = null,
+            List<ExpenseRegisterOptionDto>? fallbackRegisters = null)
+            => ApplyBootstrapDeltaCore(
+                isPurchase: true,
+                unchanged: delta.Unchanged,
+                isDelta: delta.IsDelta,
+                fullProducts: delta.FullProducts,
+                registersChanged: delta.RegistersChanged,
+                serverTsUtc: delta.ServerTimestampUtc,
+                incomingParties: delta.Suppliers,
+                incomingProducts: delta.Products,
+                incomingRegisters: delta.OpenRegisters,
+                fallbackParties: fallbackSuppliers,
+                fallbackProducts: fallbackProducts,
+                fallbackRegisters: fallbackRegisters);
+
+        private bool TryGetCachedBootstrapCore(
+            bool isPurchase,
+            out DateTime? serverTsUtc,
+            out List<Profile> parties,
+            out List<Product> products,
+            out List<ExpenseRegisterOptionDto> openRegisters)
+        {
+            EnsureSameSessionUser();
+            serverTsUtc = null;
+            parties = new List<Profile>();
+            products = new List<Product>();
+            openRegisters = new List<ExpenseRegisterOptionDto>();
+
+            bool currentCanViewBuying = _supabaseService.IsAdmin ||
+                _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
+
+            var gate = isPurchase ? _supplierGate : _customerGate;
+            gate.Wait();
+            _productGate.Wait();
+            try
+            {
+                var memTs = isPurchase ? _lastPurchaseBootstrapTsUtc : _lastPosBootstrapTsUtc;
+                var memParties = isPurchase ? _suppliers : _customers;
+                if (memTs.HasValue && memParties != null && _products != null && _cachedOpenRegisters != null &&
+                    (!_cachedCanViewBuyingPrice.HasValue || _cachedCanViewBuyingPrice.Value == currentCanViewBuying))
+                {
+                    serverTsUtc = memTs.Value;
+                    parties = memParties.Select(CloneParty).ToList();
+                    products = _products.Select(p =>
+                    {
+                        var copy = CloneProduct(p);
+                        if (!currentCanViewBuying)
+                        {
+                            copy.BuyingPrice = null;
+                            copy.FifoAvgCost = 0m;
+                        }
+                        ProductService.ApplyComputedUiFields(copy);
+                        return copy;
+                    }).ToList();
+                    openRegisters = _cachedOpenRegisters.Select(CloneRegister).ToList();
+                    return true;
+                }
+
+                var snap = TryLoadBootstrapSnapshotFromDisk(isPurchase, currentCanViewBuying);
+                if (snap != null)
+                {
+                    serverTsUtc = snap.ServerTimestampUtc;
+                    parties = snap.Parties.Select(CloneParty).ToList();
+                    products = snap.Products.Select(p =>
+                    {
+                        var copy = CloneProduct(p);
+                        if (!currentCanViewBuying)
+                        {
+                            copy.BuyingPrice = null;
+                            copy.FifoAvgCost = 0m;
+                        }
+                        ProductService.ApplyComputedUiFields(copy);
+                        return copy;
+                    }).ToList();
+                    openRegisters = snap.OpenRegisters.Select(CloneRegister).ToList();
+
+                    if (isPurchase)
+                    {
+                        _suppliers = parties.Select(CloneParty).ToList();
+                        _lastSuppliersSyncUtc = serverTsUtc;
+                        _lastPurchaseBootstrapTsUtc = serverTsUtc;
+                    }
+                    else
+                    {
+                        _customers = parties.Select(CloneParty).ToList();
+                        _lastCustomersSyncUtc = serverTsUtc;
+                        _lastPosBootstrapTsUtc = serverTsUtc;
+                    }
+
+                    _products = products.Select(CloneProduct).ToList();
+                    _lastProductsSyncUtc = serverTsUtc;
+                    _cachedCanViewBuyingPrice = currentCanViewBuying;
+                    _cachedOpenRegisters = openRegisters.Select(CloneRegister).ToList();
+                    return true;
+                }
+
+                return false;
+            }
+            finally
+            {
+                _productGate.Release();
+                gate.Release();
+            }
+        }
+
+        private (List<Profile> Parties, List<Product> Products, List<ExpenseRegisterOptionDto> OpenRegisters) ApplyBootstrapDeltaCore(
+            bool isPurchase,
+            bool unchanged,
+            bool isDelta,
+            bool fullProducts,
+            bool registersChanged,
+            DateTime? serverTsUtc,
+            List<Profile> incomingParties,
+            List<Product> incomingProducts,
+            List<ExpenseRegisterOptionDto> incomingRegisters,
+            List<Profile>? fallbackParties,
+            List<Product>? fallbackProducts,
+            List<ExpenseRegisterOptionDto>? fallbackRegisters)
+        {
+            EnsureSameSessionUser();
+            var syncTs = (serverTsUtc ?? DateTime.UtcNow).ToUniversalTime();
+            bool currentCanViewBuying = _supabaseService.IsAdmin ||
+                _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
+
+            var gate = isPurchase ? _supplierGate : _customerGate;
+            gate.Wait();
+            _productGate.Wait();
+            try
+            {
+                var existingParties = (isPurchase ? _suppliers : _customers) ?? fallbackParties ?? new List<Profile>();
+                List<Profile> mergedParties;
+                if (unchanged)
+                {
+                    mergedParties = existingParties.Select(CloneParty).ToList();
+                }
+                else if (!isDelta)
+                {
+                    mergedParties = incomingParties.Select(CloneParty).ToList();
+                }
+                else
+                {
+                    var map = existingParties
+                        .Where(p => !string.IsNullOrWhiteSpace(p.Id))
+                        .ToDictionary(p => p.Id, StringComparer.OrdinalIgnoreCase);
+                    foreach (var row in incomingParties.Where(p => p != null && !string.IsNullOrWhiteSpace(p.Id)))
+                    {
+                        map[row.Id] = CloneParty(row);
+                    }
+                    mergedParties = map.Values
+                        .OrderBy(p => p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+
+                var existingProducts = _products ?? fallbackProducts ?? new List<Product>();
+                List<Product> mergedProducts;
+                if (unchanged)
+                {
+                    mergedProducts = existingProducts.Select(CloneProduct).ToList();
+                }
+                else if (fullProducts)
+                {
+                    mergedProducts = incomingProducts.Where(p => p.IsActive ?? true).Select(CloneProduct).ToList();
+                }
+                else
+                {
+                    var map = existingProducts.ToDictionary(p => p.Id);
+                    foreach (var row in incomingProducts)
+                    {
+                        if (row.IsActive == false)
+                        {
+                            map.Remove(row.Id);
+                            continue;
+                        }
+
+                        var copy = CloneProduct(row);
+                        if (!currentCanViewBuying)
+                        {
+                            copy.BuyingPrice = null;
+                            copy.FifoAvgCost = 0m;
+                        }
+                        ProductService.ApplyComputedUiFields(copy);
+                        map[copy.Id] = copy;
+                    }
+                    mergedProducts = map.Values
+                        .OrderBy(p => p.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+                        .ToList();
+                }
+
+                List<ExpenseRegisterOptionDto> mergedRegisters;
+                if (unchanged || !registersChanged)
+                {
+                    mergedRegisters = (_cachedOpenRegisters ?? fallbackRegisters ?? new List<ExpenseRegisterOptionDto>())
+                        .Select(CloneRegister)
+                        .ToList();
+                }
+                else
+                {
+                    mergedRegisters = incomingRegisters.Select(CloneRegister).ToList();
+                }
+
+                if (isPurchase)
+                {
+                    _suppliers = mergedParties.Select(CloneParty).ToList();
+                    _lastSuppliersSyncUtc = syncTs;
+                    _lastPurchaseBootstrapTsUtc = syncTs;
+                }
+                else
+                {
+                    _customers = mergedParties.Select(CloneParty).ToList();
+                    _lastCustomersSyncUtc = syncTs;
+                    _lastPosBootstrapTsUtc = syncTs;
+                }
+
+                _products = mergedProducts.Select(CloneProduct).ToList();
+                _lastProductsSyncUtc = syncTs;
+                _cachedCanViewBuyingPrice = currentCanViewBuying;
+                _cachedOpenRegisters = mergedRegisters.Select(CloneRegister).ToList();
+
+                SaveBootstrapSnapshotToDisk(isPurchase, syncTs, currentCanViewBuying, _suppliers_or_customers(isPurchase), _products, _cachedOpenRegisters);
+
+                return (mergedParties, mergedProducts, mergedRegisters);
+            }
+            finally
+            {
+                _productGate.Release();
+                gate.Release();
+            }
+        }
+
+        private List<Profile> _suppliers_or_customers(bool isPurchase)
+            => (isPurchase ? _suppliers : _customers) ?? new List<Profile>();
 
         public async Task<List<Profile>> GetPartiesAsync(string role, bool deltaRefresh = true, CancellationToken cancellationToken = default)
         {
@@ -577,6 +873,7 @@ namespace StoreFlow.Desktop.Services
             try
             {
                 _cachedCanViewBuyingPrice = false;
+                DeleteDiskSnapshots(_cacheUserId ?? _supabaseService.Client.Auth.CurrentUser?.Id);
                 if (_products == null) return;
                 foreach (var prod in _products)
                 {
@@ -590,11 +887,14 @@ namespace StoreFlow.Desktop.Services
 
         public void Clear()
         {
+            var prevUid = _cacheUserId ?? _supabaseService.Client.Auth.CurrentUser?.Id;
+
             _customerGate.Wait();
             try
             {
                 _customers = null;
                 _lastCustomersSyncUtc = null;
+                _lastPosBootstrapTsUtc = null;
             }
             finally { _customerGate.Release(); }
 
@@ -603,6 +903,7 @@ namespace StoreFlow.Desktop.Services
             {
                 _suppliers = null;
                 _lastSuppliersSyncUtc = null;
+                _lastPurchaseBootstrapTsUtc = null;
             }
             finally { _supplierGate.Release(); }
 
@@ -613,11 +914,120 @@ namespace StoreFlow.Desktop.Services
                 _lastProductsSyncUtc = null;
                 _categoryNames = null;
                 _cachedCanViewBuyingPrice = null;
+                _cachedOpenRegisters = null;
             }
             finally { _productGate.Release(); }
 
+            DeleteDiskSnapshots(prevUid);
             _cacheUserId = null;
         }
+
+        private static string GetBootstrapCacheDir()
+            => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StoreFlow", "Cache");
+
+        private string? GetBootstrapCacheFilePath(bool isPurchase, string? uidOverride = null)
+        {
+            var uid = uidOverride ?? _cacheUserId ?? _supabaseService.Client.Auth.CurrentUser?.Id;
+            if (string.IsNullOrWhiteSpace(uid)) return null;
+            var safeUid = string.Concat(uid.Where(c => char.IsLetterOrDigit(c) || c == '-' || c == '_'));
+            var kind = isPurchase ? "purchase" : "pos";
+            return Path.Combine(GetBootstrapCacheDir(), $"bootstrap_{kind}_{safeUid}.json");
+        }
+
+        private BootstrapDiskSnapshot? TryLoadBootstrapSnapshotFromDisk(bool isPurchase, bool currentCanViewBuying)
+        {
+            try
+            {
+                var path = GetBootstrapCacheFilePath(isPurchase);
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+
+                var json = File.ReadAllText(path);
+                var snap = JsonConvert.DeserializeObject<BootstrapDiskSnapshot>(json);
+                var uid = _cacheUserId ?? _supabaseService.Client.Auth.CurrentUser?.Id;
+                if (snap == null || string.IsNullOrWhiteSpace(uid) ||
+                    !string.Equals(snap.UserId, uid, StringComparison.OrdinalIgnoreCase) ||
+                    snap.IsAdmin != _supabaseService.IsAdmin ||
+                    snap.CanViewBuyingPrice != currentCanViewBuying ||
+                    snap.ServerTimestampUtc == default ||
+                    snap.Parties == null || snap.Products == null || snap.OpenRegisters == null)
+                {
+                    return null;
+                }
+                return snap;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void SaveBootstrapSnapshotToDisk(
+            bool isPurchase,
+            DateTime serverTsUtc,
+            bool canViewBuyingPrice,
+            List<Profile> parties,
+            List<Product> products,
+            List<ExpenseRegisterOptionDto> registers)
+        {
+            try
+            {
+                var path = GetBootstrapCacheFilePath(isPurchase);
+                var uid = _cacheUserId ?? _supabaseService.Client.Auth.CurrentUser?.Id;
+                if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(uid)) return;
+
+                Directory.CreateDirectory(GetBootstrapCacheDir());
+                var snap = new BootstrapDiskSnapshot
+                {
+                    UserId = uid,
+                    IsAdmin = _supabaseService.IsAdmin,
+                    CanViewBuyingPrice = canViewBuyingPrice,
+                    ServerTimestampUtc = serverTsUtc.ToUniversalTime(),
+                    Parties = parties,
+                    Products = canViewBuyingPrice
+                        ? products
+                        : products.Select(p =>
+                        {
+                            var copy = CloneProduct(p);
+                            copy.BuyingPrice = null;
+                            copy.FifoAvgCost = 0m;
+                            return copy;
+                        }).ToList(),
+                    OpenRegisters = registers
+                };
+                File.WriteAllText(path, JsonConvert.SerializeObject(snap));
+            }
+            catch { }
+        }
+
+        private void DeleteDiskSnapshots(string? uid)
+        {
+            try
+            {
+                foreach (var path in new[]
+                {
+                    GetBootstrapCacheFilePath(false, uid),
+                    GetBootstrapCacheFilePath(true, uid)
+                })
+                {
+                    if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+                        File.Delete(path);
+                }
+            }
+            catch { }
+        }
+
+        private static ExpenseRegisterOptionDto CloneRegister(ExpenseRegisterOptionDto r) => new()
+        {
+            Id = r.Id,
+            Type = r.Type,
+            DriverId = r.DriverId,
+            DriverName = r.DriverName,
+            Label = r.Label,
+            ShortLabel = r.ShortLabel,
+            CurrentBalance = r.CurrentBalance,
+            IsClosed = r.IsClosed,
+            Date = r.Date
+        };
 
         private async Task<List<Profile>> FetchAllPartiesAsync(string role, DateTime? sinceUtc, CancellationToken ct)
         {

@@ -389,29 +389,20 @@ namespace StoreFlow.Desktop.ViewModels
                 List<Product> products;
                 List<ExpenseRegisterOptionDto> registers;
 
-                if (!_catalogCache.HasParties("supplier") || !_catalogCache.HasProducts)
-                {
-                    var bootstrap = await _purchaseService.GetPurchaseBootstrapAsync(cts.Token);
-                    if (cts.IsCancellationRequested) return;
+                bool hasCached = _catalogCache.TryGetCachedPurchaseBootstrap(
+                    out var sinceUtc,
+                    out var cachedSuppliers,
+                    out var cachedProducts,
+                    out var cachedRegisters);
 
-                    suppliers = bootstrap.Suppliers;
-                    products = bootstrap.Products;
-                    registers = bootstrap.OpenRegisters;
-                    _catalogCache.SeedParties("supplier", suppliers);
-                    _catalogCache.SeedProducts(products);
-                }
-                else
-                {
-                    var supTask = _catalogCache.GetPartiesAsync("supplier", deltaRefresh: true, cts.Token);
-                    var prodTask = _catalogCache.GetProductsAsync(deltaRefresh: true, cts.Token);
-                    var regTask = _catalogCache.GetOpenRegistersAsync(cts.Token);
-                    await Task.WhenAll(supTask, prodTask, regTask);
-                    if (cts.IsCancellationRequested) return;
+                var bootstrap = await _purchaseService.GetPurchaseBootstrapAsync(hasCached ? sinceUtc : null, cts.Token);
+                if (cts.IsCancellationRequested) return;
 
-                    suppliers = supTask.Result;
-                    products = prodTask.Result;
-                    registers = regTask.Result;
-                }
+                (suppliers, products, registers) = _catalogCache.ApplyPurchaseBootstrapDelta(
+                    bootstrap,
+                    hasCached ? cachedSuppliers : null,
+                    hasCached ? cachedProducts : null,
+                    hasCached ? cachedRegisters : null);
 
                 _allSuppliers = suppliers;
                 RefreshFilteredSuppliers();

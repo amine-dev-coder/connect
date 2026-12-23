@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using Postgrest;
 using StoreFlow.Desktop.Models;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.Services
 {
@@ -214,7 +215,10 @@ namespace StoreFlow.Desktop.Services
                     { "p_discount", Math.Round(discount, 2) }
                 };
 
-                var response = await _supabaseService.Client.Rpc("process_payment_allocation", parameters!);
+                var response = await RpcRetryHelper.ExecuteIdempotentRpcAsync(
+                    _supabaseService.Client,
+                    "process_payment_allocation",
+                    parameters!);
 
                 if (response != null && !string.IsNullOrEmpty(response.Content))
                 {

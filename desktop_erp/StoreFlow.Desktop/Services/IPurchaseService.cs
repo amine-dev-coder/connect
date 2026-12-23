@@ -9,6 +9,7 @@ namespace StoreFlow.Desktop.Services
     public interface IPurchaseService
     {
         Task<PurchaseBootstrapResult> GetPurchaseBootstrapAsync(CancellationToken cancellationToken = default);
+        Task<PurchaseBootstrapResult> GetPurchaseBootstrapAsync(DateTime? sinceUtc, CancellationToken cancellationToken = default);
 
         Task<PurchaseTransactionResult> ProcessPurchaseAsync(
             Guid supplierId,

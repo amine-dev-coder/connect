@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using StoreFlow.Desktop.Models;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.Services
 {
@@ -17,11 +19,20 @@ namespace StoreFlow.Desktop.Services
             _supabaseService = supabaseService;
         }
 
-        public async Task<PosBootstrapResult> GetPosBootstrapAsync(CancellationToken cancellationToken = default)
+        public Task<PosBootstrapResult> GetPosBootstrapAsync(CancellationToken cancellationToken = default)
+            => GetPosBootstrapAsync(null, cancellationToken);
+
+        public async Task<PosBootstrapResult> GetPosBootstrapAsync(DateTime? sinceUtc, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var response = await _supabaseService.Client.Rpc("get_pos_bootstrap", new Dictionary<string, object?>());
+            var parameters = new Dictionary<string, object?>();
+            if (sinceUtc.HasValue)
+            {
+                parameters["p_since"] = sinceUtc.Value.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+            }
+
+            var response = await _supabaseService.Client.Rpc("get_pos_bootstrap", parameters);
             cancellationToken.ThrowIfCancellationRequested();
 
             var result = new PosBootstrapResult();
@@ -29,6 +40,14 @@ namespace StoreFlow.Desktop.Services
                 return result;
 
             var root = JObject.Parse(response.Content);
+            result.Unchanged = root.Value<bool?>("unchanged") ?? false;
+            result.IsDelta = root.Value<bool?>("delta") ?? false;
+            result.FullProducts = root.Value<bool?>("full_products") ?? !result.IsDelta;
+            result.RegistersChanged = root.Value<bool?>("regs_changed") ?? !result.Unchanged;
+            result.ServerTimestampUtc = BootstrapResponseParser.ParseUtcTimestamp(root["server_ts"]) ?? DateTime.UtcNow;
+
+            if (result.Unchanged)
+                return result;
 
             if (root["permissions"] is JObject permObj)
             {
@@ -36,83 +55,14 @@ namespace StoreFlow.Desktop.Services
                 _supabaseService.SetUserPermissions(parsedPerms.Permissions, parsedPerms.Preset);
             }
 
-            if (root["customers"] is JArray custArr)
+            bool canViewBuying = _supabaseService.IsAdmin ||
+                _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
+
+            result.Customers = BootstrapResponseParser.ParseParties(root["customers"] as JArray, "customer");
+            result.Products = BootstrapResponseParser.ParseProducts(root["products"] as JArray, canViewBuying);
+            if (result.RegistersChanged)
             {
-                foreach (var c in custArr.OfType<JObject>())
-                {
-                    result.Customers.Add(new Profile
-                    {
-                        Id = c.Value<string?>("id") ?? string.Empty,
-                        Name = c.Value<string?>("name"),
-                        Phone = c.Value<string?>("phone"),
-                        Email = c.Value<string?>("email"),
-                        Address = c.Value<string?>("address"),
-                        WilayaId = c.Value<int?>("wilaya_id"),
-                        CommuneId = c.Value<int?>("commune_id"),
-                        WilayaName = c.Value<string?>("wilaya_name") ?? string.Empty,
-                        TotalDebt = c.Value<decimal?>("total_debt") ?? 0m,
-                        ContactName = c.Value<string?>("contact_name"),
-                        RC = c.Value<string?>("rc"),
-                        NIF = c.Value<string?>("nif"),
-                        Role = "customer"
-                    });
-                }
-            }
-
-            if (root["products"] is JArray prodArr)
-            {
-                bool canViewBuying = _supabaseService.IsAdmin ||
-                    _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
-
-                foreach (var row in prodArr.OfType<JObject>())
-                {
-                    if (!Guid.TryParse(row.Value<string?>("id"), out var pid))
-                        continue;
-
-                    decimal? buyingPrice = canViewBuying ? row.Value<decimal?>("buying_price") : null;
-                    var p = new Product
-                    {
-                        Id = pid,
-                        Name = row.Value<string?>("name") ?? string.Empty,
-                        Reference = row.Value<string?>("reference"),
-                        Barcode = row.Value<string?>("barcode"),
-                        Brand = row.Value<string?>("brand"),
-                        CategoryId = row.Value<int?>("category_id"),
-                        CategoryName = row.Value<string?>("category_name") ?? "-",
-                        PiecesPerCarton = row.Value<int?>("pieces_per_carton") ?? 1,
-                        BuyingPrice = buyingPrice,
-                        PricePerUnit = row.Value<decimal?>("price_per_unit") ?? 0m,
-                        PricePerCarton = row.Value<decimal?>("price_per_carton") ?? 0m,
-                        StockActuel = row.Value<int?>("stock_actuel") ?? 0,
-                        StockMinimum = row.Value<int?>("stock_minimum") ?? 10,
-                        IsActive = row.Value<bool?>("is_active") ?? true,
-                        FifoAvgCost = canViewBuying ? (row.Value<decimal?>("fifo_avg_cost") ?? (buyingPrice ?? 0m)) : 0m
-                    };
-
-                    ProductService.ApplyComputedUiFields(p);
-                    result.Products.Add(p);
-                }
-            }
-
-            if (root["open_registers"] is JArray regArr)
-            {
-                foreach (var r in regArr.OfType<JObject>())
-                {
-                    if (!Guid.TryParse(r.Value<string?>("id"), out var rid))
-                        continue;
-
-                    result.OpenRegisters.Add(new ExpenseRegisterOptionDto
-                    {
-                        Id = rid,
-                        Type = r.Value<string?>("type") ?? "driver",
-                        DriverId = Guid.TryParse(r.Value<string?>("driver_id"), out var did) ? did : null,
-                        DriverName = r.Value<string?>("driver_name") ?? string.Empty,
-                        ShortLabel = r.Value<string?>("short_label") ?? "Caisse",
-                        CurrentBalance = r.Value<decimal?>("current_balance") ?? 0m,
-                        IsClosed = false,
-                        Date = r.Value<DateTime?>("date")
-                    });
-                }
+                result.OpenRegisters = BootstrapResponseParser.ParseRegisters(root["open_registers"] as JArray);
             }
 
             return result;
@@ -154,7 +104,11 @@ namespace StoreFlow.Desktop.Services
                 { "p_client_request_id", reqId }
             };
 
-            var response = await _supabaseService.Client.Rpc("process_sale_transaction", parameters);
+            var response = await RpcRetryHelper.ExecuteIdempotentRpcAsync(
+                _supabaseService.Client,
+                "process_sale_transaction",
+                parameters,
+                cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
             if (response == null || string.IsNullOrWhiteSpace(response.Content))

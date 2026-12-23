@@ -393,29 +393,20 @@ namespace StoreFlow.Desktop.ViewModels
                 List<Product> products;
                 List<ExpenseRegisterOptionDto> registers;
 
-                if (!_catalogCache.HasParties("customer") || !_catalogCache.HasProducts)
-                {
-                    var bootstrap = await _salesService.GetPosBootstrapAsync(cts.Token);
-                    if (cts.IsCancellationRequested) return;
+                bool hasCached = _catalogCache.TryGetCachedPosBootstrap(
+                    out var sinceUtc,
+                    out var cachedCustomers,
+                    out var cachedProducts,
+                    out var cachedRegisters);
 
-                    customers = bootstrap.Customers;
-                    products = bootstrap.Products;
-                    registers = bootstrap.OpenRegisters;
-                    _catalogCache.SeedParties("customer", customers);
-                    _catalogCache.SeedProducts(products);
-                }
-                else
-                {
-                    var custTask = _catalogCache.GetPartiesAsync("customer", deltaRefresh: true, cts.Token);
-                    var prodTask = _catalogCache.GetProductsAsync(deltaRefresh: true, cts.Token);
-                    var regTask = _catalogCache.GetOpenRegistersAsync(cts.Token);
-                    await Task.WhenAll(custTask, prodTask, regTask);
-                    if (cts.IsCancellationRequested) return;
+                var bootstrap = await _salesService.GetPosBootstrapAsync(hasCached ? sinceUtc : null, cts.Token);
+                if (cts.IsCancellationRequested) return;
 
-                    customers = custTask.Result;
-                    products = prodTask.Result;
-                    registers = regTask.Result;
-                }
+                (customers, products, registers) = _catalogCache.ApplyPosBootstrapDelta(
+                    bootstrap,
+                    hasCached ? cachedCustomers : null,
+                    hasCached ? cachedProducts : null,
+                    hasCached ? cachedRegisters : null);
 
                 _allCustomers = customers;
                 RefreshFilteredCustomers();

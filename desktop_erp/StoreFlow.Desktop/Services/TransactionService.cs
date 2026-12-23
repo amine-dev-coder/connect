@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using StoreFlow.Desktop.Models;
+using StoreFlow.Desktop.Utils;
 using Supabase;
 using static Postgrest.Constants;
 
@@ -424,7 +425,7 @@ namespace StoreFlow.Desktop.Services
                     { "p_client_request_id", reqId }
                 };
 
-                var response = await _supabase.Rpc(rpcName, parameters!);
+                var response = await RpcRetryHelper.ExecuteIdempotentRpcAsync(_supabase, rpcName, parameters!);
                 if (!TryParseRpcSuccess(response?.Content, out var rpcErr))
                 {
                     return (false, rpcErr ?? "Le serveur a refusé le paiement exclusif.", null);

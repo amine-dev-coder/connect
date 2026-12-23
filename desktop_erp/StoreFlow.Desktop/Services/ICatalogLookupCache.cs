@@ -14,6 +14,28 @@ namespace StoreFlow.Desktop.Services
         void SeedParties(string role, IEnumerable<Profile> parties);
         void SeedProducts(IEnumerable<Product> products);
 
+        bool TryGetCachedPosBootstrap(
+            out DateTime? serverTsUtc,
+            out List<Profile> customers,
+            out List<Product> products,
+            out List<ExpenseRegisterOptionDto> openRegisters);
+        (List<Profile> Customers, List<Product> Products, List<ExpenseRegisterOptionDto> OpenRegisters) ApplyPosBootstrapDelta(
+            PosBootstrapResult delta,
+            List<Profile>? fallbackCustomers = null,
+            List<Product>? fallbackProducts = null,
+            List<ExpenseRegisterOptionDto>? fallbackRegisters = null);
+
+        bool TryGetCachedPurchaseBootstrap(
+            out DateTime? serverTsUtc,
+            out List<Profile> suppliers,
+            out List<Product> products,
+            out List<ExpenseRegisterOptionDto> openRegisters);
+        (List<Profile> Suppliers, List<Product> Products, List<ExpenseRegisterOptionDto> OpenRegisters) ApplyPurchaseBootstrapDelta(
+            PurchaseBootstrapResult delta,
+            List<Profile>? fallbackSuppliers = null,
+            List<Product>? fallbackProducts = null,
+            List<ExpenseRegisterOptionDto>? fallbackRegisters = null);
+
         Task<List<Profile>> GetPartiesAsync(string role, bool deltaRefresh = true, CancellationToken cancellationToken = default);
         Task<List<Product>> GetProductsAsync(bool deltaRefresh = true, CancellationToken cancellationToken = default);
         Task<List<ExpenseRegisterOptionDto>> GetOpenRegistersAsync(CancellationToken cancellationToken = default);

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using StoreFlow.Desktop.Models;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.Services
 {
@@ -321,7 +322,11 @@ namespace StoreFlow.Desktop.Services
                 { "p_client_request_id", reqId }
             };
 
-            var response = await _supabaseService.Client.Rpc("convert_pre_order_atomic", parameters);
+            var response = await RpcRetryHelper.ExecuteIdempotentRpcAsync(
+                _supabaseService.Client,
+                "convert_pre_order_atomic",
+                parameters,
+                cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
 
             if (response == null || string.IsNullOrWhiteSpace(response.Content))

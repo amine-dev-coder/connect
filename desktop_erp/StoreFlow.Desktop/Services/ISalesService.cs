@@ -9,6 +9,7 @@ namespace StoreFlow.Desktop.Services
     public interface ISalesService
     {
         Task<PosBootstrapResult> GetPosBootstrapAsync(CancellationToken cancellationToken = default);
+        Task<PosBootstrapResult> GetPosBootstrapAsync(DateTime? sinceUtc, CancellationToken cancellationToken = default);
 
         Task<PosSaleResult> ProcessSaleAsync(
             Guid customerId,

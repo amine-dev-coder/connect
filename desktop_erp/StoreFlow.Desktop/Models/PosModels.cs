@@ -5,6 +5,11 @@ namespace StoreFlow.Desktop.Models
 {
     public sealed class PosBootstrapResult
     {
+        public bool Unchanged { get; set; }
+        public bool IsDelta { get; set; }
+        public bool FullProducts { get; set; } = true;
+        public bool RegistersChanged { get; set; } = true;
+        public DateTime? ServerTimestampUtc { get; set; }
         public List<Profile> Customers { get; set; } = new();
         public List<Product> Products { get; set; } = new();
         public List<ExpenseRegisterOptionDto> OpenRegisters { get; set; } = new();
