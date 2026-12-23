@@ -11,6 +11,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 using StoreFlow.Desktop.Views;
 
 namespace StoreFlow.Desktop.ViewModels
@@ -28,6 +29,7 @@ namespace StoreFlow.Desktop.ViewModels
         public bool CanViewBuyingPrice => _supabaseService.HasPermission(DriverPermissionKeys.ProductsViewBuyingPrice);
 
         private CancellationTokenSource? _loadCts;
+        private int _disposed;
         private bool _isInitialized;
         private bool _suppressSupplierTextChange;
         private bool _suppressProductTextChange;
@@ -373,10 +375,7 @@ namespace StoreFlow.Desktop.ViewModels
         [RelayCommand]
         public async Task LoadDataAsync()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            var cts = new CancellationTokenSource();
-            _loadCts = cts;
+            var cts = DisposeHelper.ReplaceCts(ref _loadCts);
 
             IsLoading = true;
             ErrorMessage = string.Empty;
@@ -1089,8 +1088,8 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            DisposeHelper.CancelAndDispose(ref _loadCts);
             foreach (var item in CartItems)
                 item.PropertyChanged -= OnCartItemPropertyChanged;
         }

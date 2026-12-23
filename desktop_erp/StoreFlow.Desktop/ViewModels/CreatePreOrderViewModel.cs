@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.ViewModels
 {
@@ -21,6 +22,7 @@ namespace StoreFlow.Desktop.ViewModels
         private bool _isEditMode;
         private PreOrder? _editingPreOrder;
         private CancellationTokenSource? _loadCts;
+        private int _disposed;
         private bool _suppressPartyTextChange;
         private bool _suppressProductTextChange;
         private bool _suppressTierRecalc;
@@ -305,10 +307,7 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            var cts = new CancellationTokenSource();
-            _loadCts = cts;
+            var cts = DisposeHelper.ReplaceCts(ref _loadCts);
 
             IsLoading = true;
             try
@@ -803,8 +802,8 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            DisposeHelper.CancelAndDispose(ref _loadCts);
             foreach (var item in CartItems)
                 item.PropertyChanged -= OnCartItemPropertyChanged;
         }

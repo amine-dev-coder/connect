@@ -16,6 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Win32;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.ViewModels
 {
@@ -55,10 +56,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         partial void OnSearchQueryChanged(string value)
         {
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
-            _searchDebounceCts = new CancellationTokenSource();
-            var ct = _searchDebounceCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _searchDebounceCts).Token;
 
             _ = Task.Run(async () =>
             {
@@ -185,6 +183,7 @@ namespace StoreFlow.Desktop.ViewModels
         private DateTime _lastLoadedUtc = DateTime.MinValue;
         private CancellationTokenSource? _searchDebounceCts;
         private CancellationTokenSource? _statsCts;
+        private int _disposed;
         private int _statsSeq;
         private string? _pendingPaymentRequestId;
         private readonly EventHandler _onCollectionRemindersClosed;
@@ -294,10 +293,7 @@ namespace StoreFlow.Desktop.ViewModels
         {
             if (customer == null || string.IsNullOrWhiteSpace(customer.Id)) return;
 
-            _statsCts?.Cancel();
-            _statsCts?.Dispose();
-            _statsCts = new CancellationTokenSource();
-            var ct = _statsCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _statsCts).Token;
             var seq = Interlocked.Increment(ref _statsSeq);
 
             try
@@ -1250,14 +1246,13 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             CollectionRemindersVM.CloseRequested -= _onCollectionRemindersClosed;
             CreatePreOrderVM.CloseRequested -= _onCreatePreOrderClosed;
             QuickAddClientVM.OnClientAdded = null;
             QuickAddClientVM.OnClientUpdated = null;
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
-            _statsCts?.Cancel();
-            _statsCts?.Dispose();
+            DisposeHelper.CancelAndDispose(ref _searchDebounceCts);
+            DisposeHelper.CancelAndDispose(ref _statsCts);
         }
     }
 }

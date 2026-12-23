@@ -37,6 +37,7 @@ namespace StoreFlow.Desktop.ViewModels
         private DateTime _lastLoadedUtc = DateTime.MinValue;
         private CancellationTokenSource? _searchCts;
         private CancellationTokenSource? _statsCts;
+        private int _disposed;
         private int _statsSeq;
         private string? _pendingPaymentRequestId;
         private readonly EventHandler _onCreatePreOrderClosed;
@@ -66,10 +67,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         partial void OnSearchQueryChanged(string value)
         {
-            _searchCts?.Cancel();
-            _searchCts?.Dispose();
-            var cts = new CancellationTokenSource();
-            _searchCts = cts;
+            var cts = DisposeHelper.ReplaceCts(ref _searchCts);
 
             _ = Task.Run(async () =>
             {
@@ -277,10 +275,7 @@ namespace StoreFlow.Desktop.ViewModels
         {
             if (supplier == null || string.IsNullOrWhiteSpace(supplier.Id)) return;
 
-            _statsCts?.Cancel();
-            _statsCts?.Dispose();
-            _statsCts = new CancellationTokenSource();
-            var ct = _statsCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _statsCts).Token;
             var seq = Interlocked.Increment(ref _statsSeq);
 
             try
@@ -1321,13 +1316,12 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             CreatePreOrderVM.CloseRequested -= _onCreatePreOrderClosed;
             QuickAddSupplierVM.OnSupplierAdded = null;
             QuickAddSupplierVM.OnSupplierUpdated = null;
-            _searchCts?.Cancel();
-            _searchCts?.Dispose();
-            _statsCts?.Cancel();
-            _statsCts?.Dispose();
+            DisposeHelper.CancelAndDispose(ref _searchCts);
+            DisposeHelper.CancelAndDispose(ref _statsCts);
         }
     }
 }

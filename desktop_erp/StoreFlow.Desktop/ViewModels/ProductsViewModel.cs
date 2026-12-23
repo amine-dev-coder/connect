@@ -27,6 +27,7 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly SupabaseService _supabaseService;
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _searchDebounceCts;
+        private int _disposed;
         private bool _suppressFilter;
         private readonly HashSet<Guid> _selectedProductIds = new();
         private bool _lookupsLoaded;
@@ -74,10 +75,9 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            DisposeHelper.CancelAndDispose(ref _loadCts);
+            DisposeHelper.CancelAndDispose(ref _searchDebounceCts);
         }
 
         // ============================================================
@@ -310,10 +310,7 @@ namespace StoreFlow.Desktop.ViewModels
         partial void OnSearchQueryChanged(string value)
         {
             if (_suppressFilter) return;
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
-            var cts = new CancellationTokenSource();
-            _searchDebounceCts = cts;
+            var cts = DisposeHelper.ReplaceCts(ref _searchDebounceCts);
             _ = DebounceReloadAsync(cts.Token);
         }
 
@@ -499,15 +496,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         public async Task LoadAsync()
         {
-            var prevCts = _loadCts;
-            _loadCts = null;
-            if (prevCts != null)
-            {
-                try { prevCts.Cancel(); } catch (ObjectDisposedException) { }
-                prevCts.Dispose();
-            }
-            var cts = new CancellationTokenSource();
-            _loadCts = cts;
+            var cts = DisposeHelper.ReplaceCts(ref _loadCts);
             var token = cts.Token;
 
             IsBusy = true;

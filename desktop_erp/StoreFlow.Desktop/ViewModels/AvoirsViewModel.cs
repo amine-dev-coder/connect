@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 using StoreFlow.Desktop.Views;
 
 namespace StoreFlow.Desktop.ViewModels
@@ -27,6 +28,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _searchDebounceCts;
+        private int _disposed;
         private bool _isSuppressingFilterReload;
 
         private List<Profile> _cachedParties = new();
@@ -171,10 +173,7 @@ namespace StoreFlow.Desktop.ViewModels
         partial void OnSearchQueryChanged(string value)
         {
             if (_isSuppressingFilterReload) return;
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
-            _searchDebounceCts = new CancellationTokenSource();
-            var token = _searchDebounceCts.Token;
+            var token = DisposeHelper.ReplaceCts(ref _searchDebounceCts).Token;
 
             _ = Task.Run(async () =>
             {
@@ -284,10 +283,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         public async Task LoadAvoirsAsync(bool resetPage = false)
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            _loadCts = new CancellationTokenSource();
-            var ct = _loadCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _loadCts).Token;
 
             if (resetPage) CurrentPage = 1;
 
@@ -688,10 +684,9 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            DisposeHelper.CancelAndDispose(ref _loadCts);
+            DisposeHelper.CancelAndDispose(ref _searchDebounceCts);
         }
     }
 }

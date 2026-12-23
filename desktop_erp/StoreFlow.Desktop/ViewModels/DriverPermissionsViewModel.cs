@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.ViewModels
 {
@@ -59,6 +60,7 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly IDriverPermissionService _permissionService;
         private readonly SupabaseService _supabaseService;
         private CancellationTokenSource? _loadCts;
+        private int _disposed;
         private bool _suppressToggleCallback;
 
         private DriverPermissionsWorkspaceResult _workspace = new();
@@ -136,13 +138,8 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
-            var cts = _loadCts;
-            _loadCts = null;
-            if (cts != null)
-            {
-                try { cts.Cancel(); } catch (ObjectDisposedException) { }
-                cts.Dispose();
-            }
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            DisposeHelper.CancelAndDispose(ref _loadCts);
         }
 
         private void BuildPermissionGroups()
@@ -209,9 +206,7 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-            _loadCts?.Cancel();
-            _loadCts = new CancellationTokenSource();
-            var ct = _loadCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _loadCts).Token;
 
             var previouslySelectedId = SelectedDriver?.DriverId;
             IsLoading = true;

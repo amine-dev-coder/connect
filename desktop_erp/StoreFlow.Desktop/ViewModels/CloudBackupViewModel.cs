@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.ViewModels
 {
@@ -16,6 +17,7 @@ namespace StoreFlow.Desktop.ViewModels
         private readonly ICloudBackupService _cloudBackupService;
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _pollCts;
+        private int _disposed;
         private bool _isPolling;
         private bool _reloginTriggered;
 
@@ -101,10 +103,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         public async Task InitializeAsync()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            _loadCts = new CancellationTokenSource();
-            var ct = _loadCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _loadCts).Token;
 
             IsLoading = true;
             ErrorMessage = string.Empty;
@@ -297,18 +296,13 @@ namespace StoreFlow.Desktop.ViewModels
             if (!HasActiveJob && !TrackedRestoreJobId.HasValue) return;
             if (_isPolling) return;
 
-            _pollCts?.Cancel();
-            _pollCts?.Dispose();
-            _pollCts = new CancellationTokenSource();
-            var ct = _pollCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _pollCts).Token;
             _ = PollJobsLoopAsync(ct);
         }
 
         public void StopPolling()
         {
-            _pollCts?.Cancel();
-            _pollCts?.Dispose();
-            _pollCts = null;
+            DisposeHelper.CancelAndDispose(ref _pollCts);
             _isPolling = false;
         }
 
@@ -450,8 +444,8 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            DisposeHelper.CancelAndDispose(ref _loadCts);
             StopPolling();
         }
     }

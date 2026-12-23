@@ -12,6 +12,7 @@ using CommunityToolkit.Mvvm.Input;
 using Microsoft.Win32;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 using StoreFlow.Desktop.Views;
 
 namespace StoreFlow.Desktop.ViewModels
@@ -26,6 +27,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         private CancellationTokenSource? _loadCts;
         private CancellationTokenSource? _searchDebounceCts;
+        private int _disposed;
         private bool _suppressFilterReload;
         private List<ProductFifoBatchDto> _allBatches = new();
 
@@ -181,10 +183,7 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(HasSearchText));
             if (_suppressFilterReload) return;
 
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
-            var cts = new CancellationTokenSource();
-            _searchDebounceCts = cts;
+            var cts = DisposeHelper.ReplaceCts(ref _searchDebounceCts);
 
             _ = Task.Run(async () =>
             {
@@ -295,10 +294,7 @@ namespace StoreFlow.Desktop.ViewModels
         {
             if (resetPage) CurrentPage = 1;
 
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
-            var cts = new CancellationTokenSource();
-            _loadCts = cts;
+            var cts = DisposeHelper.ReplaceCts(ref _loadCts);
 
             IsBusy = true;
             ErrorMessage = null;
@@ -699,10 +695,9 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
-            _searchDebounceCts?.Cancel();
-            _searchDebounceCts?.Dispose();
-            _loadCts?.Cancel();
-            _loadCts?.Dispose();
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            DisposeHelper.CancelAndDispose(ref _searchDebounceCts);
+            DisposeHelper.CancelAndDispose(ref _loadCts);
         }
     }
 }

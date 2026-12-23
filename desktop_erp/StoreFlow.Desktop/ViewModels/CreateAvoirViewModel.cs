@@ -11,6 +11,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using StoreFlow.Desktop.Models;
 using StoreFlow.Desktop.Services;
+using StoreFlow.Desktop.Utils;
 
 namespace StoreFlow.Desktop.ViewModels
 {
@@ -139,6 +140,7 @@ namespace StoreFlow.Desktop.ViewModels
         private bool _isLoadingDraft;
         private bool _isUpdatingTiersText;
         private CancellationTokenSource? _historyCts;
+        private int _disposed;
         private PreOrder? _currentPreOrder;
         private readonly System.Windows.Threading.DispatcherTimer _searchTimer;
 
@@ -476,10 +478,7 @@ namespace StoreFlow.Desktop.ViewModels
 
         private async Task LoadReturnableInvoicesForSelectedPartyAsync()
         {
-            _historyCts?.Cancel();
-            _historyCts?.Dispose();
-            _historyCts = new CancellationTokenSource();
-            var ct = _historyCts.Token;
+            var ct = DisposeHelper.ReplaceCts(ref _historyCts).Token;
 
             FacturesList.Clear();
             ProductsList.Clear();
@@ -992,10 +991,10 @@ namespace StoreFlow.Desktop.ViewModels
 
         public void Dispose()
         {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _searchTimer.Stop();
             _searchTimer.Tick -= SearchTimer_Tick;
-            _historyCts?.Cancel();
-            _historyCts?.Dispose();
+            DisposeHelper.CancelAndDispose(ref _historyCts);
         }
     }
 }
