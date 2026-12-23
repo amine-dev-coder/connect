@@ -423,82 +423,6 @@ class TransactionService {
     }
   }
 
-  Future<double> getTodaySaleRevenue(String sellerId) async {
-    // 1. Calculate Local Day Range (Start & End)
-    final now = DateTime.now();
-    final startOfDay = DateTime(now.year, now.month, now.day);
-    final endOfDay = startOfDay.add(const Duration(days: 1));
-
-    // 2. Convert to UTC ISO Strings
-    final startIso = startOfDay.toUtc().toIso8601String();
-    final endIso = endOfDay.toUtc().toIso8601String();
-
-    debugPrint(
-      '💰 [REVENUE_DEBUG] Fetching for seller: $sellerId (Item-Centric)',
-    );
-
-    double totalRevenue = 0.0;
-    final isConnected = await _connectivity.isConnected();
-
-    if (isConnected) {
-      try {
-        // ONLINE: Use the dedicated gross revenue view
-        final dynamic response = await _supabase
-            .from('transaction_gross_revenue')
-            .select('gross_revenue')
-            .eq('created_by', sellerId)
-            .gte('created_at', startIso)
-            .lt('created_at', endIso);
-
-        final List<dynamic> data = response as List<dynamic>;
-        for (var item in data) {
-          totalRevenue += (item['gross_revenue'] as num).toDouble();
-        }
-        debugPrint('💰 [REVENUE_DEBUG] Remote Total (Items): $totalRevenue');
-        return totalRevenue;
-      } catch (e) {
-        debugPrint('⚠️ [REVENUE_DEBUG] Remote fetch failed: $e');
-      }
-    }
-
-    // OFFLINE / FALLBACK: Sum items locally
-    try {
-      final db = await _db.database;
-      final localSales = await db.rawQuery(
-        '''
-        SELECT 
-          t.created_at,
-          t.discount,
-          (SELECT SUM(total_price) FROM transaction_items WHERE transaction_id = t.id) as gross_total
-        FROM transactions t
-        WHERE t.category = 'sale' AND t.created_by = ?
-      ''',
-        [sellerId],
-      );
-
-      for (var tx in localSales) {
-        final createdAtStr = tx['created_at'] as String;
-        final createdAt = DateTime.tryParse(createdAtStr);
-
-        if (createdAt != null) {
-          final localCreatedAt = createdAt.toLocal();
-          if (localCreatedAt.isAfter(
-                startOfDay.subtract(const Duration(milliseconds: 1)),
-              ) &&
-              localCreatedAt.isBefore(endOfDay)) {
-            final grossTotal = (tx['gross_total'] as num?)?.toDouble() ?? 0.0;
-            totalRevenue += grossTotal;
-          }
-        }
-      }
-      debugPrint('💰 [REVENUE_DEBUG] Local Total (Items): $totalRevenue');
-    } catch (e) {
-      debugPrint('❌ [REVENUE_DEBUG] Local calc failed: $e');
-    }
-
-    return totalRevenue;
-  }
-
   Future<double> getTodayTotalRevenue(String sellerId) async {
     final now = DateTime.now();
     final startOfDay = DateTime(now.year, now.month, now.day);
@@ -628,8 +552,9 @@ class TransactionService {
         }
       } catch (_) {}
 
-      final stillMissing =
-          missing.where((id) => !nameByPartyId.containsKey(id)).toList();
+      final stillMissing = missing
+          .where((id) => !nameByPartyId.containsKey(id))
+          .toList();
       if (stillMissing.isNotEmpty && isConnected) {
         try {
           final remoteRows = await _supabase

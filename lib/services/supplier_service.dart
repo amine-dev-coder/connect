@@ -258,17 +258,6 @@ class SupplierService {
     return 0.0;
   }
 
-  Future<void> updateSupplierDebt(String supplierId, double delta) async {
-    final connected = await _connectivity.isConnected();
-    if (!connected) {
-      throw Exception('Connexion internet requise pour modifier la dette fournisseur.');
-    }
-    await _supabase.rpc(
-      'update_supplier_debt',
-      params: {'p_supplier_id': supplierId, 'p_delta': delta},
-    );
-  }
-
   Future<Supplier?> getSupplierByName(String name) async {
     if (_localCache.isEmpty) {
       await _loadFromLocal();

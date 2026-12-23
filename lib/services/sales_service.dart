@@ -4,55 +4,6 @@ import 'connectivity_service.dart';
 import 'persistent_cache_service.dart';
 import '../utils/date_logic.dart';
 
-class DriverSalesOverview {
-  final String driverId;
-  final String driverName;
-  final double dailySalesVolume;
-  final double dailyNetSalesVolume;
-  final double lifetimeSalesVolume;
-  final double lifetimeNetSalesVolume;
-
-  DriverSalesOverview({
-    required this.driverId,
-    required this.driverName,
-    required this.dailySalesVolume,
-    required this.dailyNetSalesVolume,
-    required this.lifetimeSalesVolume,
-    required this.lifetimeNetSalesVolume,
-  });
-
-  factory DriverSalesOverview.fromJson(Map<String, dynamic> json) {
-    return DriverSalesOverview(
-      driverId: json['driver_id'],
-      driverName: json['driver_name'] ?? 'Unknown',
-      dailySalesVolume: (json['daily_sales_volume'] as num?)?.toDouble() ?? 0.0,
-      dailyNetSalesVolume: (json['daily_net_sales_volume'] as num?)?.toDouble() ?? 0.0,
-      lifetimeSalesVolume: (json['lifetime_sales_volume'] as num?)?.toDouble() ?? 0.0,
-      lifetimeNetSalesVolume: (json['lifetime_net_sales_volume'] as num?)?.toDouble() ?? 0.0,
-    );
-  }
-}
-
-class DriverDetailedStats {
-  final double totalSalesValue;
-  final int orderCount;
-  final double averageOrderValue;
-
-  DriverDetailedStats({
-    required this.totalSalesValue,
-    required this.orderCount,
-    required this.averageOrderValue,
-  });
-
-  factory DriverDetailedStats.fromJson(Map<String, dynamic> json) {
-    return DriverDetailedStats(
-      totalSalesValue: (json['total_sales_value'] as num).toDouble(),
-      orderCount: (json['order_count'] as num).toInt(),
-      averageOrderValue: (json['average_order_value'] as num).toDouble(),
-    );
-  }
-}
-
 Map<String, dynamic> _parseAnalyticsJson(dynamic response) {
   return Map<String, dynamic>.from(response);
 }
@@ -322,52 +273,6 @@ class SalesService {
       return _parseSalesDetailWorkspace(payload, isFromCache: false);
     } catch (e) {
       if (cached != null) return cached;
-      rethrow;
-    }
-  }
-
-  /// Fetches an overview of all drivers and their daily sales volume.
-  Future<List<DriverSalesOverview>> getDriversOverview() async {
-    await _checkConnectivity();
-    
-    // Get local today date string (YYYY-MM-DD)
-    final localNow = DateTime.now();
-    final localToday = "${localNow.year}-${localNow.month.toString().padLeft(2, '0')}-${localNow.day.toString().padLeft(2, '0')}";
-
-    try {
-      final response = await _supabase.rpc(
-        'get_drivers_sales_overview',
-        params: {'p_local_today': localToday},
-      );
-
-      final List<dynamic> data = response as List<dynamic>;
-      return data.map((json) => DriverSalesOverview.fromJson(json)).toList();
-    } catch (e) {
-      debugPrint('Error fetching drivers sales overview: $e');
-      rethrow;
-    }
-  }
-
-  /// Fetches detailed stats for a specific driver for a given timeframe ('daily', 'weekly', 'monthly').
-  Future<DriverDetailedStats> getDriverDetailedStats(String driverId, String timeframe) async {
-    await _checkConnectivity();
-    
-    // Send current ISO string so DB can anchor the calculations
-    final localNowIso = DateTime.now().toIso8601String();
-
-    try {
-      final response = await _supabase.rpc(
-        'get_driver_timeframe_stats',
-        params: {
-          'p_driver_id': driverId,
-          'p_timeframe': timeframe,
-          'p_local_now': localNowIso,
-        },
-      );
-
-      return DriverDetailedStats.fromJson(response[0]);
-    } catch (e) {
-      debugPrint('Error fetching driver detailed stats: $e');
       rethrow;
     }
   }

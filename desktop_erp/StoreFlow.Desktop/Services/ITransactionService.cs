@@ -100,8 +100,6 @@ namespace StoreFlow.Desktop.Services
         Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null, string? clientRequestId = null);
         Task<(bool Success, string Message)> ExecuteSupplierExclusivePaymentAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null, string? clientRequestId = null);
         Task<(bool Success, string Message, string? PaymentTransactionId)> ExecuteSupplierExclusivePaymentDetailedAsync(string transactionId, decimal amount, string paymentMethod, string reason, string userId, Guid? registerId = null, string? clientRequestId = null);
-        Task<(bool Success, string Message)> RegisterSupplierPaymentAsync(string supplierId, decimal amount, string paymentMethod, string notes, string userId);
-        Task<(bool Success, string Message)> RegisterCustomerPaymentAsync(string customerId, decimal amount, string paymentMethod, string notes, string userId);
         Task<(bool Success, string Message)> CancelTransactionUnifiedAsync(string transactionId, string userId, string reason, string category, string? source = null);
         Task<string?> GetPreOrderIdFromTransactionAsync(string transactionId);
         Task<List<TransactionLogWithDetails>> GetTransactionLogsAsync(string preOrderId, string? transactionId);

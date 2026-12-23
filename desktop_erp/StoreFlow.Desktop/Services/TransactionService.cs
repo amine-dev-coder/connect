@@ -475,58 +475,6 @@ namespace StoreFlow.Desktop.Services
             return true;
         }
 
-        public async Task<(bool Success, string Message)> RegisterSupplierPaymentAsync(string supplierId, decimal amount, string paymentMethod, string notes, string userId)
-        {
-            ArgumentNullException.ThrowIfNullOrWhiteSpace(supplierId);
-            ArgumentNullException.ThrowIfNullOrWhiteSpace(paymentMethod);
-            ArgumentNullException.ThrowIfNullOrWhiteSpace(userId);
-            try
-            {
-                var parameters = new Dictionary<string, object>
-                {
-                    { "p_supplier_id", supplierId },
-                    { "p_amount", amount },
-                    { "p_method", paymentMethod },
-                    { "p_notes", notes },
-                    { "p_user_id", userId }
-                };
-
-                await _supabase.Rpc("register_supplier_payment", parameters);
-                return (true, "Paiement enregistré avec succès.");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error registering supplier payment: {ex.Message}");
-                return (false, $"Erreur lors du paiement: {ex.Message}");
-            }
-        }
-
-        public async Task<(bool Success, string Message)> RegisterCustomerPaymentAsync(string customerId, decimal amount, string paymentMethod, string notes, string userId)
-        {
-            ArgumentNullException.ThrowIfNullOrWhiteSpace(customerId);
-            ArgumentNullException.ThrowIfNullOrWhiteSpace(paymentMethod);
-            ArgumentNullException.ThrowIfNullOrWhiteSpace(userId);
-            try
-            {
-                var parameters = new Dictionary<string, object>
-                {
-                    { "p_customer_id", customerId },
-                    { "p_amount", amount },
-                    { "p_method", paymentMethod },
-                    { "p_notes", notes },
-                    { "p_user_id", userId }
-                };
-
-                await _supabase.Rpc("register_customer_payment", parameters);
-                return (true, "Paiement enregistré avec succès.");
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Error registering customer payment: {ex.Message}");
-                return (false, $"Erreur lors du paiement: {ex.Message}");
-            }
-        }
-
         public async Task<(bool Success, string Message)> CancelTransactionUnifiedAsync(string transactionId, string userId, string reason, string category, string? source = null)
         {
             ArgumentNullException.ThrowIfNullOrWhiteSpace(transactionId);

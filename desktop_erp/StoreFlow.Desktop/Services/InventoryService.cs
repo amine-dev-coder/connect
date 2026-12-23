@@ -34,40 +34,6 @@ namespace StoreFlow.Desktop.Services
             return 0m;
         }
 
-        public async Task<List<InventoryValueBreakdown>> GetInventoryValueBreakdownAsync()
-        {
-            try
-            {
-                var response = await _supabase.Rpc("get_inventory_value_breakdown", new Dictionary<string, object>());
-                if (response != null && !string.IsNullOrWhiteSpace(response.Content))
-                {
-                    return JsonConvert.DeserializeObject<List<InventoryValueBreakdown>>(response.Content) ?? new List<InventoryValueBreakdown>();
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"GetInventoryValueBreakdownAsync Error: {ex.Message}");
-            }
-            return new List<InventoryValueBreakdown>();
-        }
-
-        public async Task<List<InventoryTrendItem>> GetInventory30DayTrendAsync()
-        {
-            try
-            {
-                var response = await _supabase.Rpc("get_inventory_30_day_trend", new Dictionary<string, object>());
-                if (response != null && !string.IsNullOrWhiteSpace(response.Content))
-                {
-                    return JsonConvert.DeserializeObject<List<InventoryTrendItem>>(response.Content) ?? new List<InventoryTrendItem>();
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"GetInventory30DayTrendAsync Error: {ex.Message}");
-            }
-            return new List<InventoryTrendItem>();
-        }
-
         public async Task<decimal> GetPositiveFifoStockAsync(Guid productId, decimal fallback = 0m)
         {
             try

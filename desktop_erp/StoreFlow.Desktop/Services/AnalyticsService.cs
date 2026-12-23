@@ -50,12 +50,6 @@ namespace StoreFlow.Desktop.Services
             return await _supabaseService.Client.Rpc("get_comprehensive_financial_report", parameters);
         }
 
-        public async Task<BaseResponse> GetAnalyticsPnlAsync(Dictionary<string, object> parameters)
-        {
-            ArgumentNullException.ThrowIfNull(parameters);
-            return await _supabaseService.Client.Rpc("get_analytics_pnl", parameters);
-        }
-
         public async Task<BaseResponse> GetAnalyticsSalesAsync(Dictionary<string, object> parameters)
         {
             ArgumentNullException.ThrowIfNull(parameters);
