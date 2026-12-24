@@ -1276,4 +1276,34 @@ class AppLocalizationsAr extends AppLocalizations {
   String stockExceedsWarning(String count) {
     return 'يتجاوز المخزون (ناقص $count)';
   }
+
+  @override
+  String get turnoverSubtitle => 'الفواتير والطلبات';
+
+  @override
+  String get zeroBalanceHint => 'لا توجد عمليات بعد';
+
+  @override
+  String get debtSettledPill => 'مسدّد';
+
+  @override
+  String get debtDuePill => 'مستحق';
+
+  @override
+  String get debtZeroHint => 'الرصيد مسدّد';
+
+  @override
+  String get statusConfirmed => 'مؤكدة';
+
+  @override
+  String get statusDelivering => 'قيد التوصيل';
+
+  @override
+  String get statusCancelled => 'ملغاة';
+
+  @override
+  String get driverAssigned => 'تم تعيين السائق';
+
+  @override
+  String get detailsPill => 'الكشف';
 }

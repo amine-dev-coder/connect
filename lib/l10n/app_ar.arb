@@ -621,5 +621,15 @@
   "stockOutOfStock": "نفذ المخزون",
   "stockLowLabel": "مخزون منخفض",
   "stockInStockLabel": "متوفر",
-  "stockExceedsWarning": "يتجاوز المخزون (ناقص {count})"
+  "stockExceedsWarning": "يتجاوز المخزون (ناقص {count})",
+  "turnoverSubtitle": "الفواتير والطلبات",
+  "zeroBalanceHint": "لا توجد عمليات بعد",
+  "debtSettledPill": "مسدّد",
+  "debtDuePill": "مستحق",
+  "debtZeroHint": "الرصيد مسدّد",
+  "statusConfirmed": "مؤكدة",
+  "statusDelivering": "قيد التوصيل",
+  "statusCancelled": "ملغاة",
+  "driverAssigned": "تم تعيين السائق",
+  "detailsPill": "الكشف"
 }

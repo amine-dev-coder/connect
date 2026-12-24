@@ -104,7 +104,7 @@ class OrderService {
               'created_at': order.createdAt.toIso8601String(),
               'delivered_at': order.deliveredAt?.toIso8601String(),
               'delivered_by': order.deliveredBy,
-              'delivery_date': order.deliveryDate,
+              'delivery_date': order.deliveryDate?.toUtc().toIso8601String(),
               'is_synced': 1,
             }, conflictAlgorithm: ConflictAlgorithm.replace);
           }
@@ -178,7 +178,7 @@ class OrderService {
               'created_at': order.createdAt.toIso8601String(),
               'delivered_at': order.deliveredAt?.toIso8601String(),
               'delivered_by': order.deliveredBy,
-              'delivery_date': order.deliveryDate,
+              'delivery_date': order.deliveryDate?.toUtc().toIso8601String(),
               'is_synced': 1,
             }, conflictAlgorithm: ConflictAlgorithm.ignore);
             batch.update(
@@ -190,7 +190,7 @@ class OrderService {
                 'status': order.status.toMap,
                 'delivered_at': order.deliveredAt?.toIso8601String(),
                 'delivered_by': order.deliveredBy,
-                'delivery_date': order.deliveryDate,
+                'delivery_date': order.deliveryDate?.toUtc().toIso8601String(),
                 'is_synced': 1,
               },
               where: 'id = ?',
@@ -227,17 +227,7 @@ class OrderService {
     List<Order>? prefetchedOrders,
     int prefetchedLimit = 50,
   }) async {
-    final debt = prefetchedDebt ?? await getDebt(userId);
     double totalSpent = 0;
-
-    if (prefetchedOrders != null && prefetchedOrders.length < prefetchedLimit) {
-      for (final order in prefetchedOrders) {
-        if (order.status == OrderStatus.delivered) {
-          totalSpent += order.totalAmount;
-        }
-      }
-      return {'totalSpent': totalSpent, 'debt': debt};
-    }
 
     final connected = await _connectivity.isConnected();
     if (connected) {
@@ -248,7 +238,10 @@ class OrderService {
         if (response is Map) {
           totalSpent = (response['total_spent'] as num?)?.toDouble() ?? 0.0;
           final serverDebt =
-              (response['total_debt'] as num?)?.toDouble() ?? debt;
+              (response['total_debt'] as num?)?.toDouble() ??
+              prefetchedDebt ??
+              0.0;
+          await _db.update('profiles', {'total_debt': serverDebt}, userId);
           return {'totalSpent': totalSpent, 'debt': serverDebt};
         }
       } catch (e) {
@@ -256,6 +249,7 @@ class OrderService {
       }
     }
 
+    final debt = prefetchedDebt ?? await getDebt(userId);
     final orders = prefetchedOrders ?? await getAllOrders(userId);
     for (final order in orders) {
       if (order.status == OrderStatus.delivered) {

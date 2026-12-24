@@ -1278,4 +1278,34 @@ class AppLocalizationsFr extends AppLocalizations {
   String stockExceedsWarning(String count) {
     return 'Dépasse le stock (manque $count)';
   }
+
+  @override
+  String get turnoverSubtitle => 'Factures & commandes';
+
+  @override
+  String get zeroBalanceHint => 'Aucune opération';
+
+  @override
+  String get debtSettledPill => 'Réglé';
+
+  @override
+  String get debtDuePill => 'À régler';
+
+  @override
+  String get debtZeroHint => 'Solde à jour';
+
+  @override
+  String get statusConfirmed => 'Confirmée';
+
+  @override
+  String get statusDelivering => 'En livraison';
+
+  @override
+  String get statusCancelled => 'Annulée';
+
+  @override
+  String get driverAssigned => 'Livreur assigné';
+
+  @override
+  String get detailsPill => 'Relevé';
 }

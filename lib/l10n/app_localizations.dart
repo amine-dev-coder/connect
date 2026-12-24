@@ -2385,6 +2385,66 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Exceeds stock ({count} short)'**
   String stockExceedsWarning(String count);
+
+  /// No description provided for @turnoverSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Invoices & orders'**
+  String get turnoverSubtitle;
+
+  /// No description provided for @zeroBalanceHint.
+  ///
+  /// In en, this message translates to:
+  /// **'No activity yet'**
+  String get zeroBalanceHint;
+
+  /// No description provided for @debtSettledPill.
+  ///
+  /// In en, this message translates to:
+  /// **'Settled'**
+  String get debtSettledPill;
+
+  /// No description provided for @debtDuePill.
+  ///
+  /// In en, this message translates to:
+  /// **'Due'**
+  String get debtDuePill;
+
+  /// No description provided for @debtZeroHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Balance settled'**
+  String get debtZeroHint;
+
+  /// No description provided for @statusConfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirmed'**
+  String get statusConfirmed;
+
+  /// No description provided for @statusDelivering.
+  ///
+  /// In en, this message translates to:
+  /// **'Delivering'**
+  String get statusDelivering;
+
+  /// No description provided for @statusCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancelled'**
+  String get statusCancelled;
+
+  /// No description provided for @driverAssigned.
+  ///
+  /// In en, this message translates to:
+  /// **'Driver assigned'**
+  String get driverAssigned;
+
+  /// No description provided for @detailsPill.
+  ///
+  /// In en, this message translates to:
+  /// **'Ledger'**
+  String get detailsPill;
 }
 
 class _AppLocalizationsDelegate

@@ -29,20 +29,24 @@ class Order {
 
   factory Order.fromJson(Map<String, dynamic> json) {
     return Order(
-      id: json['id'],
-      customerId: json['customer_id'],
-      driverId: json['driver_id'],
-      sellerId: json['seller_id'],
-      totalAmount: (json['total_amount'] as num).toDouble(),
-      paidAmount: (json['paid_amount'] as num).toDouble(),
-      status: OrderStatusExtension.fromMap(json['status']),
-      createdAt: DateTime.parse(json['created_at']),
+      id: json['id']?.toString() ?? '',
+      customerId: json['customer_id']?.toString() ?? '',
+      driverId: json['driver_id']?.toString(),
+      sellerId: json['seller_id']?.toString(),
+      totalAmount: (json['total_amount'] as num? ?? 0).toDouble(),
+      paidAmount: (json['paid_amount'] as num? ?? 0).toDouble(),
+      status: OrderStatusExtension.fromMap(
+        json['status']?.toString() ?? 'pending',
+      ),
+      createdAt:
+          DateTime.tryParse(json['created_at']?.toString() ?? '') ??
+          DateTime.now(),
       deliveredAt: json['delivered_at'] != null
-          ? DateTime.parse(json['delivered_at'])
+          ? DateTime.tryParse(json['delivered_at'].toString())
           : null,
-      deliveredBy: json['delivered_by'],
+      deliveredBy: json['delivered_by']?.toString(),
       deliveryDate: json['delivery_date'] != null
-          ? DateTime.parse(json['delivery_date'])
+          ? DateTime.tryParse(json['delivery_date'].toString())
           : null,
     );
   }

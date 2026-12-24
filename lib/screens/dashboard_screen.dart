@@ -118,27 +118,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _isFetching = true;
 
     try {
-      final profile = await _profileService.getProfile(user.id);
-      if (profile == null) {
-        if (mounted) setState(() => _isLoading = false);
-        return;
-      }
+      final profileFuture = _profileService.getProfile(user.id);
+      final ordersFuture = _orderService
+          .getAllOrders(user.id, limit: 50)
+          .catchError((_) => <Order>[]);
+      final statsFuture = _orderService.getOrderStats(user.id);
+      final ledgerFuture = _orderService
+          .getCustomerLedger(user.id, limit: 25)
+          .catchError((_) => <Map<String, dynamic>>[]);
 
-      // FETCH ORDERS (Constrained Limit: 50) - Reuse profile.totalDebt and allOrders to avoid double fetch
-      final allOrders = await _orderService.getAllOrders(profile.id, limit: 50);
-      final stats = await _orderService.getOrderStats(
-        profile.id,
-        prefetchedDebt: profile.totalDebt,
-        prefetchedOrders: allOrders,
-        prefetchedLimit: 50,
-      );
-      final ledger = await _orderService.getCustomerLedger(profile.id, limit: 25);
+      final profile = await profileFuture;
+      final allOrders = await ordersFuture;
+      final stats = await statsFuture;
+      final ledger = await ledgerFuture;
 
       if (!mounted) return;
+      final effectiveProfile =
+          profile ??
+          _profile ??
+          Profile(
+            id: user.id,
+            name:
+                user.userMetadata?['full_name']?.toString() ??
+                user.userMetadata?['name']?.toString() ??
+                user.email?.split('@').first ??
+                'Client',
+            email: user.email ?? '',
+            phone: user.userMetadata?['phone']?.toString(),
+            address: user.userMetadata?['address']?.toString(),
+            role: UserRole.customer,
+            createdAt: DateTime.now(),
+            totalDebt: stats['debt'] ?? 0,
+          );
+
       setState(() {
-        _profile = profile;
-        _totalSpent = stats['totalSpent'] ?? 0;
-        _debt = stats['debt'] ?? 0;
+        _profile = effectiveProfile;
+        _totalSpent = stats['totalSpent'] ?? _totalSpent;
+        _debt = stats['debt'] ?? profile?.totalDebt ?? _debt;
         _recentOrders = allOrders;
         if (ledger.isNotEmpty || _ledger.isEmpty) {
           _ledger = ledger;
@@ -150,7 +166,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final key = _cacheKey;
       if (key != null) {
         await _cacheService.setCache(key, {
-          'profile': profile.toJson(),
+          'profile': effectiveProfile.toJson(),
           'totalSpent': _totalSpent,
           'debt': _debt,
           'recentOrders': _recentOrders.map((o) => o.toJson()).toList(),
@@ -158,11 +174,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
         });
       }
 
-      // Save to local archive
-      if (_recentOrders.isNotEmpty) {
+      // Save ONLY terminal orders (delivered / cancelled) into Archive cache
+      final archivedOrders = _recentOrders
+          .where(
+            (o) =>
+                o.status == OrderStatus.delivered ||
+                o.status == OrderStatus.cancelled,
+          )
+          .map((o) => o.toJson())
+          .toList();
+      await _localStorage.clearLocalArchive(effectiveProfile.id);
+      if (archivedOrders.isNotEmpty) {
         await _localStorage.saveOrdersToLocalArchive(
-          _recentOrders.map((o) => o.toJson()).toList(),
-          profile.id,
+          archivedOrders,
+          effectiveProfile.id,
         );
       }
     } catch (e) {
@@ -853,30 +878,41 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                     // Stats Cards
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: _buildStatCard(
-                            l10n.totalSpent,
-                            formatCurrency(_totalSpent),
-                            const Color(0xFF4F46E5),
-                            Icons.shopping_bag_outlined,
-                            'Commandes livrées',
+                            title: l10n.totalSpent,
+                            amount: _totalSpent,
+                            accentColor: const Color(0xFF4F46E5),
+                            icon: Icons.shopping_bag_outlined,
+                            subText: _totalSpent <= 0
+                                ? l10n.zeroBalanceHint
+                                : l10n.turnoverSubtitle,
+                            statusPillText: l10n.detailsPill,
+                            statusPillColor: const Color(0xFF4F46E5),
+                            onTap: _showLedgerSheet,
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(16),
+                          child: _buildStatCard(
+                            title: l10n.debt,
+                            amount: _debt,
+                            accentColor: _debt > 0
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFF059669),
+                            icon: Icons.account_balance_wallet_outlined,
+                            subText: _debt > 0
+                                ? l10n.tapForDetails
+                                : l10n.debtZeroHint,
+                            statusPillText: _debt > 0
+                                ? l10n.debtDuePill
+                                : l10n.debtSettledPill,
+                            statusPillColor: _debt > 0
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFF059669),
                             onTap: _showLedgerSheet,
-                            child: _buildStatCard(
-                              l10n.debt,
-                              formatCurrency(_debt),
-                              _debt > 0
-                                  ? const Color(0xFFDC2626)
-                                  : const Color(0xFF059669),
-                              Icons.account_balance_wallet_outlined,
-                              'Solde dû',
-                            ),
                           ),
                         ),
                       ],
@@ -946,80 +982,149 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildStatCard(
-    String title,
-    String value,
-    Color accentColor,
-    IconData icon,
-    String subText,
-  ) {
+  Widget _buildStatCard({
+    required String title,
+    required double amount,
+    required Color accentColor,
+    required IconData icon,
+    required String subText,
+    required String statusPillText,
+    required Color statusPillColor,
+    required VoidCallback onTap,
+  }) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border(
-          left: BorderSide(color: accentColor, width: 4),
-          top: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : const Color(0xFFE2E8F0),
-          ),
-          right: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : const Color(0xFFE2E8F0),
-          ),
-          bottom: BorderSide(
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.08)
-                : const Color(0xFFE2E8F0),
-          ),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 15, color: accentColor),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: cs.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w900,
-                color: cs.onSurface,
-              ),
+    final bool isZero = amount.abs() < 0.005;
+    final formatted = formatCurrency(amount).trim();
+    final hasDa = formatted.endsWith('DA');
+    final numberPart = hasDa
+        ? formatted.substring(0, formatted.length - 2).trim()
+        : formatted;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border(
+            left: BorderSide(color: accentColor, width: 4),
+            top: BorderSide(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : const Color(0xFFE2E8F0),
+            ),
+            right: BorderSide(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : const Color(0xFFE2E8F0),
+            ),
+            bottom: BorderSide(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : const Color(0xFFE2E8F0),
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            subText,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
-          ),
-        ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 15, color: accentColor),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusPillColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    statusPillText,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                      color: statusPillColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: AlignmentDirectional.centerStart,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    numberPart,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w900,
+                      color: isZero
+                          ? cs.onSurfaceVariant.withValues(alpha: 0.72)
+                          : cs.onSurface,
+                    ),
+                  ),
+                  if (hasDa) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      'DA',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: isZero
+                            ? cs.onSurfaceVariant.withValues(alpha: 0.65)
+                            : accentColor,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    subText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 14,
+                  color: cs.onSurfaceVariant.withValues(alpha: 0.7),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1458,102 +1563,308 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
+  String _formatShortDate(DateTime dt, {bool includeTime = false}) {
+    final local = dt.toLocal();
+    final d =
+        '${local.day.toString().padLeft(2, '0')}/${local.month.toString().padLeft(2, '0')}/${local.year}';
+    if (!includeTime) return d;
+    final t =
+        '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+    return '$d $t';
+  }
+
+  int _orderStepIndex(OrderStatus status) {
+    switch (status) {
+      case OrderStatus.pending:
+        return 0;
+      case OrderStatus.confirmed:
+        return 1;
+      case OrderStatus.delivering:
+        return 2;
+      case OrderStatus.delivered:
+        return 3;
+      case OrderStatus.cancelled:
+        return -1;
+    }
+  }
+
+  Widget _buildOrderProgressStepper(Order order, AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
+    final activeIdx = _orderStepIndex(order.status);
+    final steps = [
+      (label: l10n.pending, icon: Icons.schedule_rounded),
+      (label: l10n.statusConfirmed, icon: Icons.verified_outlined),
+      (label: l10n.statusDelivering, icon: Icons.local_shipping_outlined),
+      (label: l10n.delivered, icon: Icons.check_circle_outline),
+    ];
+
+    return Row(
+      children: [
+        for (int i = 0; i < steps.length; i++) ...[
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    if (i > 0)
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          color: i <= activeIdx
+                              ? _getStatusColor(order.status)
+                              : cs.outlineVariant.withValues(alpha: 0.45),
+                        ),
+                      ),
+                    Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: i <= activeIdx
+                            ? _getStatusColor(order.status)
+                            : cs.surfaceContainerHighest.withValues(alpha: 0.6),
+                      ),
+                      child: Icon(
+                        i < activeIdx ? Icons.check_rounded : steps[i].icon,
+                        size: 13,
+                        color: i <= activeIdx
+                            ? Colors.white
+                            : cs.onSurfaceVariant,
+                      ),
+                    ),
+                    if (i < steps.length - 1)
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          color: i < activeIdx
+                              ? _getStatusColor(order.status)
+                              : cs.outlineVariant.withValues(alpha: 0.45),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  steps[i].label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: i == activeIdx ? FontWeight.w800 : FontWeight.w500,
+                    color: i <= activeIdx
+                        ? (i == activeIdx
+                            ? _getStatusColor(order.status)
+                            : cs.onSurface)
+                        : cs.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildOrderRow(Order order, AppLocalizations l10n) {
+    final cs = Theme.of(context).colorScheme;
+    final statusColor = _getStatusColor(order.status);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final hasDriver =
+        order.driverId != null && order.driverId!.trim().isNotEmpty;
+
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4.0),
+      margin: const EdgeInsets.symmetric(vertical: 5.0),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.5)),
+        color: isDark ? const Color(0xFF0F172A) : cs.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: statusColor.withValues(alpha: 0.25),
+        ),
       ),
       child: InkWell(
         onTap: () => _showOrderDetails(order),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.all(12.0),
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Left Side: ID and Date
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '#${_shortOrderId(order.id, len: 5)}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        Text(
-                          // Using orderDate label for creation date
-                          '${l10n.orderDate}: ${order.createdAt.toString().split(' ')[0]}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: Colors.grey,
-                          ),
-                        ),
-                        if ((order.status == OrderStatus.confirmed ||
-                                order.status == OrderStatus.delivering) &&
-                            order.deliveryDate != null)
-                          Row(
-                            children: [
-                              const Icon(
-                                Icons.event_available,
-                                size: 10,
-                                color: Colors.blue,
+                        Row(
+                          children: [
+                            Text(
+                              '#${_shortOrderId(order.id, len: 5)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${l10n.deliveryDate}: ${order.deliveryDate.toString().split(' ')[0]}',
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  color: Colors.blue,
-                                  fontWeight: FontWeight.bold,
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: statusColor.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                _getStatusLabel(order.status, l10n),
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: statusColor,
+                                  fontWeight: FontWeight.w800,
                                 ),
                               ),
-                            ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatShortDate(order.createdAt, includeTime: true),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onSurfaceVariant,
                           ),
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  // Right Side: Amount and Status
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '${order.totalAmount} ${l10n.currency}',
+                        formatCurrency(order.totalAmount),
                         style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 13,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 13.5,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: _getStatusColor(order.status).withValues(alpha: 0.1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          _getStatusLabel(order.status, l10n),
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: _getStatusColor(order.status),
-                            fontWeight: FontWeight.bold,
-                          ),
+                      const SizedBox(height: 2),
+                      Text(
+                        l10n.tapForDetails,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.chevron_right, size: 16, color: Colors.grey),
                 ],
               ),
+              const SizedBox(height: 12),
+              _buildOrderProgressStepper(order, l10n),
+              if (order.deliveryDate != null ||
+                  hasDriver ||
+                  order.status == OrderStatus.pending) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if ((order.status == OrderStatus.confirmed ||
+                            order.status == OrderStatus.delivering) &&
+                        order.deliveryDate != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF2563EB).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.event_available_rounded,
+                              size: 12,
+                              color: Color(0xFF2563EB),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              '${l10n.deliveryDate}: ${_formatShortDate(order.deliveryDate!)}',
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: Color(0xFF2563EB),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (hasDriver)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF4F46E5).withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.delivery_dining_outlined,
+                              size: 12,
+                              color: Color(0xFF4F46E5),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              l10n.driverAssigned,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                color: Color(0xFF4F46E5),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (order.status == OrderStatus.pending)
+                      OutlinedButton.icon(
+                        onPressed: () => _cancelOrder(order),
+                        icon: const Icon(Icons.close_rounded, size: 14),
+                        label: Text(
+                          l10n.cancelOrder,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: cs.error,
+                          side: BorderSide(
+                            color: cs.error.withValues(alpha: 0.45),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -1564,13 +1875,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Color _getStatusColor(OrderStatus status) {
     switch (status) {
       case OrderStatus.delivered:
-        return Colors.green;
+        return const Color(0xFF059669);
       case OrderStatus.confirmed:
-        return Colors.blue;
+        return const Color(0xFF2563EB);
       case OrderStatus.delivering:
-        return Colors.green;
+        return const Color(0xFF4F46E5);
       case OrderStatus.pending:
-        return Colors.orange;
+        return const Color(0xFFD97706);
       default:
         return Colors.grey;
     }
@@ -1581,11 +1892,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       case OrderStatus.delivered:
         return l10n.delivered;
       case OrderStatus.confirmed:
-        return 'Confirmée';
+        return l10n.statusConfirmed;
       case OrderStatus.delivering:
-        return 'En livraison';
+        return l10n.statusDelivering;
       case OrderStatus.cancelled:
-        return 'Annulée';
+        return l10n.statusCancelled;
       case OrderStatus.pending:
         return l10n.pending;
     }

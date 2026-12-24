@@ -431,5 +431,15 @@
   "stockOutOfStock": "Rupture",
   "stockLowLabel": "Stock faible",
   "stockInStockLabel": "En stock",
-  "stockExceedsWarning": "Dépasse le stock (manque {count})"
+  "stockExceedsWarning": "Dépasse le stock (manque {count})",
+  "turnoverSubtitle": "Factures & commandes",
+  "zeroBalanceHint": "Aucune opération",
+  "debtSettledPill": "Réglé",
+  "debtDuePill": "À régler",
+  "debtZeroHint": "Solde à jour",
+  "statusConfirmed": "Confirmée",
+  "statusDelivering": "En livraison",
+  "statusCancelled": "Annulée",
+  "driverAssigned": "Livreur assigné",
+  "detailsPill": "Relevé"
 }

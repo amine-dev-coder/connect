@@ -124,9 +124,10 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
 
       final localOrders = await _localStorage.getLocalArchive(targetId);
       if (!mounted) return;
-      if (localOrders.isNotEmpty) {
+      final filteredLocal = _filterArchiveRows(localOrders);
+      if (filteredLocal.isNotEmpty) {
         setState(() {
-          _orders = localOrders;
+          _orders = filteredLocal;
           _orders.sort(
             (a, b) => (b['created_at']?.toString() ?? '').compareTo(
               a['created_at']?.toString() ?? '',
@@ -137,6 +138,16 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
       }
     }
     await _fetchOrders(isRefresh: true);
+  }
+
+  List<Map<String, dynamic>> _filterArchiveRows(
+    List<Map<String, dynamic>> rows,
+  ) {
+    if (_isStaffCaller) return rows;
+    return rows.where((o) {
+      final s = o['status']?.toString() ?? '';
+      return s == 'delivered' || s == 'cancelled';
+    }).toList();
   }
 
   Future<void> _fetchOrders({bool isRefresh = false}) async {
@@ -168,12 +179,18 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     }
 
     try {
-      final response = await Supabase.instance.client
+      var query = Supabase.instance.client
           .from('orders')
           .select(
             'id, customer_id, driver_id, total_amount, paid_amount, status, items, delivery_date, delivered_at, created_at',
           )
-          .eq('customer_id', targetId)
+          .eq('customer_id', targetId);
+
+      if (!_isStaffCaller) {
+        query = query.inFilter('status', const ['delivered', 'cancelled']);
+      }
+
+      final response = await query
           .order('created_at', ascending: false)
           .range(_offset, _offset + _limit - 1)
           .limit(_limit);
@@ -183,11 +200,16 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
 
       _hasMore = remoteOrders.length == _limit;
 
+      if (isRefresh && !_isStaffCaller) {
+        await _localStorage.clearLocalArchive(targetId);
+      }
       if (remoteOrders.isNotEmpty) {
         await _localStorage.saveOrdersToLocalArchive(remoteOrders, targetId);
       }
 
-      final localOrders = await _localStorage.getLocalArchive(targetId);
+      final localOrders = _filterArchiveRows(
+        await _localStorage.getLocalArchive(targetId),
+      );
 
       final Map<String, Map<String, dynamic>> mergedMap = {};
 
@@ -255,10 +277,18 @@ class _AllOrdersScreenState extends State<AllOrdersScreen> {
     _offset += _limit;
 
     try {
-      final response = await Supabase.instance.client
+      var query = Supabase.instance.client
           .from('orders')
-          .select()
-          .eq('customer_id', _resolvedTargetId!)
+          .select(
+            'id, customer_id, driver_id, total_amount, paid_amount, status, items, delivery_date, delivered_at, created_at',
+          )
+          .eq('customer_id', _resolvedTargetId!);
+
+      if (!_isStaffCaller) {
+        query = query.inFilter('status', const ['delivered', 'cancelled']);
+      }
+
+      final response = await query
           .order('created_at', ascending: false)
           .range(_offset, _offset + _limit - 1)
           .limit(_limit);
