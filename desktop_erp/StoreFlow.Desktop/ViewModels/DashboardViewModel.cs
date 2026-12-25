@@ -140,6 +140,8 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private decimal _pendingOrdersAmount;
         [ObservableProperty] private int _openDevisCount;
         [ObservableProperty] private decimal _openDevisAmount;
+        [ObservableProperty] private int _openBonsCommandeCount;
+        [ObservableProperty] private decimal _openBonsCommandeAmount;
 
         public bool IsAdmin => _supabaseService.IsAdmin;
         public bool HasOpenDriverRegisters => OpenDriverRegistersCount > 0;
@@ -148,8 +150,13 @@ namespace StoreFlow.Desktop.ViewModels
         public bool HasOutOfStockProducts => OutOfStockProductsCount > 0;
         public bool HasDeficitProducts => IsAdmin && DeficitProductsCount > 0;
         public bool HasPipelineAlerts => PendingOrdersCount > 0 || OpenDevisCount > 0;
-        public bool HasAnyAlerts => HasOpenDriverRegisters || HasDueReminders || HasLowStockProducts || HasOutOfStockProducts || HasDeficitProducts || HasPipelineAlerts;
+        public bool HasOpenBonsCommande => OpenBonsCommandeCount > 0;
+        public bool HasAnyAlerts => HasOpenDriverRegisters || HasDueReminders || HasLowStockProducts || HasOutOfStockProducts || HasDeficitProducts || HasPipelineAlerts || HasOpenBonsCommande;
         public bool AllClearAlerts => !HasAnyAlerts && !IsLoading && !HasErrorMessage;
+
+        public string OpenBonsCommandeLabel => OpenBonsCommandeCount == 1
+            ? $"1 BC Frs ouvert ({FormatCompactCurrency(OpenBonsCommandeAmount)})"
+            : $"{OpenBonsCommandeCount} BC Frs ouverts ({FormatCompactCurrency(OpenBonsCommandeAmount)})";
 
         public string PipelineAlertsLabel
         {
@@ -200,6 +207,8 @@ namespace StoreFlow.Desktop.ViewModels
         partial void OnPendingOrdersAmountChanged(decimal value) => NotifyAlertProperties();
         partial void OnOpenDevisCountChanged(int value) => NotifyAlertProperties();
         partial void OnOpenDevisAmountChanged(decimal value) => NotifyAlertProperties();
+        partial void OnOpenBonsCommandeCountChanged(int value) => NotifyAlertProperties();
+        partial void OnOpenBonsCommandeAmountChanged(decimal value) => NotifyAlertProperties();
         partial void OnIsLoadingChanged(bool value) => OnPropertyChanged(nameof(AllClearAlerts));
         partial void OnHasErrorMessageChanged(bool value) => OnPropertyChanged(nameof(AllClearAlerts));
 
@@ -211,6 +220,7 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(HasOutOfStockProducts));
             OnPropertyChanged(nameof(HasDeficitProducts));
             OnPropertyChanged(nameof(HasPipelineAlerts));
+            OnPropertyChanged(nameof(HasOpenBonsCommande));
             OnPropertyChanged(nameof(HasAnyAlerts));
             OnPropertyChanged(nameof(AllClearAlerts));
             OnPropertyChanged(nameof(OpenDriverRegistersLabel));
@@ -220,6 +230,7 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(DeficitProductsLabel));
             OnPropertyChanged(nameof(PipelineAlertsLabel));
             OnPropertyChanged(nameof(PipelineAlertsTooltip));
+            OnPropertyChanged(nameof(OpenBonsCommandeLabel));
         }
 
         // ==================== KPI CARDS (8 EXECUTIVE METRICS) ====================
@@ -259,11 +270,20 @@ namespace StoreFlow.Desktop.ViewModels
 
         // Card 3: Purchases
         [ObservableProperty] private decimal _purchases;
+        [ObservableProperty] private decimal _purchasesBrut;
         [ObservableProperty] private int _purchasesInvoiceCount;
         [ObservableProperty] private decimal _purchasesRemises;
         [ObservableProperty] private decimal _purchasesRetours;
         [ObservableProperty] private decimal _purchasesPaid;
         [ObservableProperty] private decimal _purchasesUnpaid;
+        [ObservableProperty] private decimal _purchasesSettledRatePercent;
+        [ObservableProperty] private decimal _purchasesReturnsRatePercent;
+        [ObservableProperty] private string _purchasesSettledBadgeText = "Réglé 0%";
+        [ObservableProperty] private string _purchasesSettledBadgeBg = "#ECFDF5";
+        [ObservableProperty] private string _purchasesSettledBadgeFg = "#047857";
+        [ObservableProperty] private string _purchasesReturnsBadgeText = "Retours 0%";
+        [ObservableProperty] private string _purchasesReturnsBadgeBg = "#F1F5F9";
+        [ObservableProperty] private string _purchasesReturnsBadgeFg = "#64748B";
         [ObservableProperty] private string _purchasesSubtitle = "Payé 0 DA • Crédit Frs 0 DA";
         [ObservableProperty] private string _purchasesTooltip = "Aucun achat sur la période";
         [ObservableProperty] private string _purchasesDeltaText = string.Empty;
@@ -291,7 +311,11 @@ namespace StoreFlow.Desktop.ViewModels
 
         [ObservableProperty] private decimal _supplierDebts;
         [ObservableProperty] private decimal _supplierOverdue30;
+        [ObservableProperty] private decimal _supplierOverdue60;
+        [ObservableProperty] private decimal _supplierAdvanceCredit;
+        [ObservableProperty] private decimal _dpoDays;
         [ObservableProperty] private string _supplierDebtsSubtitle = "Reste à régler aux fournisseurs";
+        [ObservableProperty] private string _supplierDebtsTooltip = "Reste à régler aux fournisseurs";
 
         [ObservableProperty] private decimal _liquidity;
         [ObservableProperty] private decimal _adminLiquidity;
@@ -330,6 +354,7 @@ namespace StoreFlow.Desktop.ViewModels
         [ObservableProperty] private string _selectedDonutGrouping = "Marque";
         [ObservableProperty] private bool _showCollectionsSeries;
         [ObservableProperty] private string _selectedProductsChartMode = "Top";
+        [ObservableProperty] private string _selectedPartiesChartMode = "Clients";
 
         public bool IsDonutByBrand => SelectedDonutGrouping == "Marque";
         public bool IsDonutByCategory => SelectedDonutGrouping == "Catégorie";
@@ -337,6 +362,15 @@ namespace StoreFlow.Desktop.ViewModels
         public bool IsDonutByClient => SelectedDonutGrouping == "Client";
         public bool IsProductsTopMode => SelectedProductsChartMode == "Top";
         public bool IsProductsRiskMode => SelectedProductsChartMode == "Risk";
+        public bool IsPartiesClientsMode => SelectedPartiesChartMode == "Clients";
+        public bool IsPartiesSuppliersMode => SelectedPartiesChartMode == "Suppliers";
+        public string PartiesChartTitle => IsPartiesSuppliersMode ? "Top 5 Fournisseurs" : "Top 5 Clients";
+        public string PartiesChartSubtitle => IsPartiesSuppliersMode
+            ? "Achats nets, part % & dette actuelle"
+            : "CA réalisé vs dette actuelle";
+        public string PartiesEmptyText => IsPartiesSuppliersMode
+            ? "Aucun fournisseur trouvé pour ces critères"
+            : "Aucun client trouvé pour ces critères";
 
         partial void OnSelectedDonutGroupingChanged(string value)
         {
@@ -353,6 +387,16 @@ namespace StoreFlow.Desktop.ViewModels
             OnPropertyChanged(nameof(IsProductsTopMode));
             OnPropertyChanged(nameof(IsProductsRiskMode));
             RenderProductsChart();
+        }
+
+        partial void OnSelectedPartiesChartModeChanged(string value)
+        {
+            OnPropertyChanged(nameof(IsPartiesClientsMode));
+            OnPropertyChanged(nameof(IsPartiesSuppliersMode));
+            OnPropertyChanged(nameof(PartiesChartTitle));
+            OnPropertyChanged(nameof(PartiesChartSubtitle));
+            OnPropertyChanged(nameof(PartiesEmptyText));
+            RenderTopPartiesChart();
         }
 
         // ==================== CHARTS, SCOREBOARD & EMPTY STATES ====================
@@ -423,6 +467,8 @@ namespace StoreFlow.Desktop.ViewModels
         };
 
         private readonly List<(string Label, decimal Revenue, decimal Profit, decimal Expenses, decimal Collections)> _cachedLinePoints = new();
+        private readonly List<(string Label, decimal Revenue, decimal Debt)> _cachedTopClients = new();
+        private readonly List<(string Label, decimal NetPurchases, decimal Debt, decimal SharePct)> _cachedTopSuppliers = new();
         private readonly List<(string Label, decimal Revenue, decimal Profit)> _cachedTopProducts = new();
         private readonly List<(string Label, decimal Revenue, decimal Profit)> _cachedMarginRiskTopProducts = new();
 
@@ -463,6 +509,7 @@ namespace StoreFlow.Desktop.ViewModels
             SelectedDonutGrouping = "Marque";
             ShowCollectionsSeries = false;
             SelectedProductsChartMode = "Top";
+            SelectedPartiesChartMode = "Clients";
 
             Revenue = 0; SalesInvoiceCount = 0; SalesRemises = 0; SalesRetours = 0;
             SalesEncaisse = 0; SalesCredit = 0; SalesCollectionRatePercent = 0;
@@ -476,8 +523,11 @@ namespace StoreFlow.Desktop.ViewModels
             HasProfitDelta = false; ProfitDeltaText = string.Empty;
             HasNetProfitTarget = false; NetProfitTargetRatio = string.Empty; NetProfitTargetProgress = 0; NetProfitTargetTooltip = string.Empty;
 
-            Purchases = 0; PurchasesInvoiceCount = 0; PurchasesRemises = 0; PurchasesRetours = 0;
+            Purchases = 0; PurchasesBrut = 0; PurchasesInvoiceCount = 0; PurchasesRemises = 0; PurchasesRetours = 0;
             PurchasesPaid = 0; PurchasesUnpaid = 0;
+            PurchasesSettledRatePercent = 0; PurchasesReturnsRatePercent = 0;
+            PurchasesSettledBadgeText = "Réglé 0%"; PurchasesSettledBadgeBg = "#ECFDF5"; PurchasesSettledBadgeFg = "#047857";
+            PurchasesReturnsBadgeText = "Retours 0%"; PurchasesReturnsBadgeBg = "#F1F5F9"; PurchasesReturnsBadgeFg = "#64748B";
             PurchasesSubtitle = "Payé 0 DA • Crédit Frs 0 DA"; PurchasesTooltip = string.Empty;
             HasPurchasesDelta = false; PurchasesDeltaText = string.Empty;
 
@@ -486,7 +536,9 @@ namespace StoreFlow.Desktop.ViewModels
             HasExpensesDelta = false; ExpensesDeltaText = string.Empty;
             StockValue = 0; StockTotalUnits = 0; StockRetailValue = 0; StockSubtitle = "Valorisation FIFO actuelle";
             CustomerDebts = 0; CustomerOverdue30 = 0; DsoDays = 0; CustomerDebtsSubtitle = "Encours à recouvrer";
-            SupplierDebts = 0; SupplierOverdue30 = 0; SupplierDebtsSubtitle = "Reste à régler aux fournisseurs";
+            SupplierDebts = 0; SupplierOverdue30 = 0; SupplierOverdue60 = 0; SupplierAdvanceCredit = 0; DpoDays = 0;
+            SupplierDebtsSubtitle = "Reste à régler aux fournisseurs";
+            SupplierDebtsTooltip = "Reste à régler aux fournisseurs";
             Liquidity = 0; AdminLiquidity = 0; DriversLiquidity = 0; LiquiditySubtitle = "Trésorerie totale disponible";
             WorkingCapital = 0; WorkingCapitalColor = "#34D399";
 
@@ -495,6 +547,7 @@ namespace StoreFlow.Desktop.ViewModels
             DeficitProductsCount = 0; DeficitUncostedCount = 0;
             PendingOrdersCount = 0; PendingOrdersAmount = 0;
             OpenDevisCount = 0; OpenDevisAmount = 0;
+            OpenBonsCommandeCount = 0; OpenBonsCommandeAmount = 0;
 
             AvailableWilayas.Clear();
             AvailableCommunes.Clear();
@@ -509,6 +562,8 @@ namespace StoreFlow.Desktop.ViewModels
             MarginRiskProductsList.Clear();
             DeadStock90dCount = 0;
             _cachedLinePoints.Clear();
+            _cachedTopClients.Clear();
+            _cachedTopSuppliers.Clear();
             _cachedTopProducts.Clear();
             _cachedMarginRiskTopProducts.Clear();
 
@@ -724,6 +779,22 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         [RelayCommand]
+        private void ChangePartiesChartMode(string mode)
+        {
+            if (string.IsNullOrWhiteSpace(mode) || SelectedPartiesChartMode == mode) return;
+            SelectedPartiesChartMode = mode;
+        }
+
+        [RelayCommand]
+        private void NavigateToBonsDeCommande()
+        {
+            if (System.Windows.Application.Current.MainWindow?.DataContext is MainViewModel mainVm)
+            {
+                mainVm.NavigateToBonsDeCommandeCommand.Execute(null);
+            }
+        }
+
+        [RelayCommand]
         private void NavigateToVentesHistorique()
         {
             if (System.Windows.Application.Current.MainWindow?.DataContext is MainViewModel mainVm)
@@ -910,15 +981,53 @@ namespace StoreFlow.Desktop.ViewModels
             // Purchases
             var purch = root.TryGetProperty("purchases", out var pEl) ? pEl : default;
             Purchases = ReadDecimal(purch, "net");
+            PurchasesBrut = ReadDecimal(purch, "brut");
             PurchasesInvoiceCount = ReadInt(purch, "nb_factures");
             PurchasesRemises = ReadDecimal(purch, "remises");
             PurchasesRetours = ReadDecimal(purch, "retours");
             PurchasesPaid = ReadDecimal(purch, "paye");
             PurchasesUnpaid = ReadDecimal(purch, "reste_a_payer");
+            PurchasesSettledRatePercent = Purchases > 0m ? Math.Round((PurchasesPaid / Purchases) * 100m, 1) : 0m;
+            PurchasesReturnsRatePercent = PurchasesBrut > 0m ? Math.Round((PurchasesRetours / PurchasesBrut) * 100m, 1) : 0m;
+
+            PurchasesSettledBadgeText = $"Réglé {PurchasesSettledRatePercent.ToString("0.#", FrCulture)}%";
+            if (Purchases <= 0m)
+            {
+                PurchasesSettledBadgeBg = "#F1F5F9";
+                PurchasesSettledBadgeFg = "#64748B";
+            }
+            else if (PurchasesSettledRatePercent >= 80m)
+            {
+                PurchasesSettledBadgeBg = "#ECFDF5";
+                PurchasesSettledBadgeFg = "#047857";
+            }
+            else if (PurchasesSettledRatePercent >= 40m)
+            {
+                PurchasesSettledBadgeBg = "#EEF2FF";
+                PurchasesSettledBadgeFg = "#4338CA";
+            }
+            else
+            {
+                PurchasesSettledBadgeBg = "#FEF3C7";
+                PurchasesSettledBadgeFg = "#92400E";
+            }
+
+            PurchasesReturnsBadgeText = $"Ret. {PurchasesReturnsRatePercent.ToString("0.#", FrCulture)}%";
+            if (PurchasesRetours <= 0m)
+            {
+                PurchasesReturnsBadgeBg = "#F1F5F9";
+                PurchasesReturnsBadgeFg = "#64748B";
+            }
+            else
+            {
+                PurchasesReturnsBadgeBg = PurchasesReturnsRatePercent >= 10m ? "#FFE4E6" : "#FFF7ED";
+                PurchasesReturnsBadgeFg = PurchasesReturnsRatePercent >= 10m ? "#BE123C" : "#C2410C";
+            }
+
             PurchasesSubtitle = PurchasesInvoiceCount > 0 || Purchases != 0
                 ? $"Payé : {FormatCompactCurrency(PurchasesPaid)} • Crédit Frs : {FormatCompactCurrency(PurchasesUnpaid)}"
                 : "Aucun achat sur la période";
-            PurchasesTooltip = $"{PurchasesInvoiceCount} bon{(PurchasesInvoiceCount > 1 ? "s" : "")} • Remises : {FormatCompactCurrency(PurchasesRemises)} • Retours : {FormatCompactCurrency(PurchasesRetours)}";
+            PurchasesTooltip = $"{PurchasesInvoiceCount} bon{(PurchasesInvoiceCount > 1 ? "s" : "")} • Brut : {FormatCompactCurrency(PurchasesBrut)} • Remises : {FormatCompactCurrency(PurchasesRemises)} • Retours : {FormatCompactCurrency(PurchasesRetours)}";
 
             // Expenses & Live Snapshots + BFR Net
             Expenses = ReadDecimal(root, "expenses");
@@ -941,9 +1050,14 @@ namespace StoreFlow.Desktop.ViewModels
 
             SupplierDebts = ReadDecimal(root, "supplier_debts");
             SupplierOverdue30 = ReadDecimal(root, "supplier_overdue_30");
+            SupplierOverdue60 = ReadDecimal(root, "supplier_overdue_60");
+            SupplierAdvanceCredit = ReadDecimal(root, "supplier_advance_credit");
+            DpoDays = ReadDecimal(root, "dpo_days");
             SupplierDebtsSubtitle = SupplierOverdue30 > 0m
-                ? $"Retard > 30j : {FormatCompactCurrency(SupplierOverdue30)}"
-                : "Aucune facture Frs > 30j";
+                ? $"DPO {DpoDays.ToString("0.#", FrCulture)}j • Retard > 30j : {FormatCompactCurrency(SupplierOverdue30)}"
+                : $"DPO {DpoDays.ToString("0.#", FrCulture)}j • Aucun retard > 30j";
+            SupplierDebtsTooltip = $"DPO : {DpoDays.ToString("0.#", FrCulture)}j • Retard > 30j : {FormatCompactCurrency(SupplierOverdue30)} • Retard > 60j : {FormatCompactCurrency(SupplierOverdue60)}"
+                + (SupplierAdvanceCredit > 0m ? $" • Avances Frs : {FormatCompactCurrency(SupplierAdvanceCredit)}" : string.Empty);
 
             Liquidity = ReadDecimal(root, "liquidity");
             AdminLiquidity = ReadDecimal(root, "admin_liquidity");
@@ -977,6 +1091,8 @@ namespace StoreFlow.Desktop.ViewModels
             PendingOrdersAmount = ReadDecimal(alerts, "pending_orders_amount");
             OpenDevisCount = ReadInt(alerts, "open_devis_count");
             OpenDevisAmount = ReadDecimal(alerts, "open_devis_amount");
+            OpenBonsCommandeCount = ReadInt(alerts, "open_bc_count");
+            OpenBonsCommandeAmount = ReadDecimal(alerts, "open_bc_amount");
         }
 
         private void ApplyAnalyticsJson(string json)
@@ -986,7 +1102,9 @@ namespace StoreFlow.Desktop.ViewModels
 
             BuildLineChart(root.TryGetProperty("line_chart", out var lineEl) ? lineEl : default);
             BuildDonutChart(root.TryGetProperty("donut_chart", out var donutEl) ? donutEl : default);
-            BuildTopClientsChart(root.TryGetProperty("top_clients", out var clientsEl) ? clientsEl : default);
+            CacheTopParties(
+                root.TryGetProperty("top_clients", out var clientsEl) ? clientsEl : default,
+                root.TryGetProperty("top_suppliers", out var suppliersEl) ? suppliersEl : default);
 
             _cachedTopProducts.Clear();
             if (root.TryGetProperty("top_products", out var prodEl) && prodEl.ValueKind == JsonValueKind.Array)
@@ -1230,21 +1348,75 @@ namespace StoreFlow.Desktop.ViewModels
             HasDonutData = true;
         }
 
-        private void BuildTopClientsChart(JsonElement el)
+        private void CacheTopParties(JsonElement clientsEl, JsonElement suppliersEl)
         {
-            var items = new List<(string Label, decimal Revenue, decimal Debt)>();
-            if (el.ValueKind == JsonValueKind.Array)
+            _cachedTopClients.Clear();
+            if (clientsEl.ValueKind == JsonValueKind.Array)
             {
-                foreach (var item in el.EnumerateArray())
+                foreach (var item in clientsEl.EnumerateArray())
                 {
-                    items.Add((
+                    _cachedTopClients.Add((
                         TruncateLabel(ReadString(item, "label", "Client"), 24),
                         ReadDecimal(item, "revenue"),
                         ReadDecimal(item, "debt")));
                 }
             }
 
-            if (items.Count == 0)
+            _cachedTopSuppliers.Clear();
+            if (suppliersEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in suppliersEl.EnumerateArray())
+                {
+                    _cachedTopSuppliers.Add((
+                        TruncateLabel(ReadString(item, "label", "Fournisseur"), 24),
+                        ReadDecimal(item, "net_purchases"),
+                        ReadDecimal(item, "current_debt"),
+                        ReadDecimal(item, "share_pct")));
+                }
+            }
+
+            RenderTopPartiesChart();
+        }
+
+        private void RenderTopPartiesChart()
+        {
+            if (IsPartiesSuppliersMode)
+            {
+                if (_cachedTopSuppliers.Count == 0)
+                {
+                    TopClientsSeries = Array.Empty<ISeries>();
+                    TopClientsYAxes = new[] { new Axis { Labels = Array.Empty<string>(), IsInverted = true } };
+                    HasTopClientsData = false;
+                    return;
+                }
+
+                var rowLabels = _cachedTopSuppliers.Select(x => x.Label).ToArray();
+                var shareSuffixes = _cachedTopSuppliers.Select(x => $"{x.SharePct.ToString("0.#", FrCulture)}%").ToArray();
+
+                TopClientsSeries = new ISeries[]
+                {
+                    CreateHorizontalBarSeries("Achats Nets", _cachedTopSuppliers.Select(x => x.NetPurchases).ToArray(), "#4F46E5", rowLabels, shareSuffixes),
+                    CreateHorizontalBarSeries("Dette Actuelle", _cachedTopSuppliers.Select(x => x.Debt).ToArray(), "#EA580C", rowLabels)
+                };
+
+                TopClientsYAxes = new[]
+                {
+                    new Axis
+                    {
+                        Labels = rowLabels,
+                        TextSize = 11,
+                        IsInverted = true,
+                        MinStep = 1,
+                        MinLimit = -0.5,
+                        MaxLimit = Math.Max(1.5, _cachedTopSuppliers.Count - 0.5)
+                    }
+                };
+
+                HasTopClientsData = true;
+                return;
+            }
+
+            if (_cachedTopClients.Count == 0)
             {
                 TopClientsSeries = Array.Empty<ISeries>();
                 TopClientsYAxes = new[] { new Axis { Labels = Array.Empty<string>(), IsInverted = true } };
@@ -1252,24 +1424,24 @@ namespace StoreFlow.Desktop.ViewModels
                 return;
             }
 
-            var rowLabels = items.Select(x => x.Label).ToArray();
+            var clientLabels = _cachedTopClients.Select(x => x.Label).ToArray();
 
             TopClientsSeries = new ISeries[]
             {
-                CreateHorizontalBarSeries("Chiffre d'Affaires", items.Select(x => x.Revenue).ToArray(), "#06B6D4", rowLabels),
-                CreateHorizontalBarSeries("Dette Actuelle", items.Select(x => x.Debt).ToArray(), "#EF4444", rowLabels)
+                CreateHorizontalBarSeries("Chiffre d'Affaires", _cachedTopClients.Select(x => x.Revenue).ToArray(), "#06B6D4", clientLabels),
+                CreateHorizontalBarSeries("Dette Actuelle", _cachedTopClients.Select(x => x.Debt).ToArray(), "#EF4444", clientLabels)
             };
 
             TopClientsYAxes = new[]
             {
                 new Axis
                 {
-                    Labels = rowLabels,
+                    Labels = clientLabels,
                     TextSize = 11,
                     IsInverted = true,
                     MinStep = 1,
                     MinLimit = -0.5,
-                    MaxLimit = Math.Max(1.5, items.Count - 0.5)
+                    MaxLimit = Math.Max(1.5, _cachedTopClients.Count - 0.5)
                 }
             };
 
@@ -1317,7 +1489,8 @@ namespace StoreFlow.Desktop.ViewModels
             string name,
             decimal[] values,
             string hexColor,
-            IReadOnlyList<string> rowLabels)
+            IReadOnlyList<string> rowLabels,
+            IReadOnlyList<string>? extraTooltipLabels = null)
         {
             // LiveChartsCore 2.0.5 RowSeries reads category header via XToolTipLabelFormatter
             // and series row value via YToolTipLabelFormatter.
@@ -1332,7 +1505,19 @@ namespace StoreFlow.Desktop.ViewModels
                     int idx = (int)Math.Round(point.Coordinate.SecondaryValue);
                     return (idx >= 0 && idx < rowLabels.Count) ? rowLabels[idx] : string.Empty;
                 },
-                YToolTipLabelFormatter = point => FormatCurrency((decimal)point.Coordinate.PrimaryValue)
+                YToolTipLabelFormatter = point =>
+                {
+                    var val = FormatCurrency((decimal)point.Coordinate.PrimaryValue);
+                    if (extraTooltipLabels != null)
+                    {
+                        int idx = (int)Math.Round(point.Coordinate.SecondaryValue);
+                        if (idx >= 0 && idx < extraTooltipLabels.Count && !string.IsNullOrEmpty(extraTooltipLabels[idx]))
+                        {
+                            return $"{val} ({extraTooltipLabels[idx]})";
+                        }
+                    }
+                    return val;
+                }
             };
         }
 
@@ -1411,9 +1596,13 @@ namespace StoreFlow.Desktop.ViewModels
         }
 
         private static string TruncateLabel(string text, int maxLen)
-            => string.IsNullOrEmpty(text) || text.Length <= maxLen
-                ? text
-                : text.Substring(0, maxLen - 1) + "…";
+        {
+            if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+            var clean = text.Replace("\r", " ").Replace("\n", " ").Trim();
+            return clean.Length <= maxLen
+                ? clean
+                : clean.Substring(0, maxLen - 1) + "…";
+        }
 
         private static string FormatCurrency(decimal amount)
             => $"{amount.ToString("N2", FrCulture)} DA";
