@@ -8,6 +8,7 @@ import 'database_service.dart';
 import 'connectivity_service.dart';
 import 'debt_service.dart';
 import 'profile_service.dart';
+import 'rpc_retry_helper.dart';
 
 class ReturnItemRequest {
   final String originalItemId;
@@ -159,7 +160,8 @@ class TransactionService {
 
         if (type == 'sale' && orderId == null) {
           final clientRequestId = const Uuid().v4();
-          final rpcRes = await _supabase.rpc(
+          final rpcRes = await RpcRetryHelper.executeIdempotentRpc(
+            _supabase,
             'process_sale_transaction',
             params: {
               'p_customer_id': partyId,
@@ -185,7 +187,8 @@ class TransactionService {
 
         if (type == 'purchase' && orderId == null) {
           final clientRequestId = const Uuid().v4();
-          final rpcRes = await _supabase.rpc(
+          final rpcRes = await RpcRetryHelper.executeIdempotentRpc(
+            _supabase,
             'process_purchase_transaction',
             params: {
               'p_supplier_id': partyId,

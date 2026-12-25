@@ -9,6 +9,7 @@ import 'database_service.dart';
 import 'driver_permission_service.dart';
 import 'local_storage_service.dart';
 import 'product_service.dart';
+import 'rpc_retry_helper.dart';
 import 'storage_service.dart';
 import '../utils/constants.dart';
 
@@ -576,7 +577,8 @@ class SyncService {
             .toList();
         final reqId =
             data['id']?.toString() ?? _resolveOfflineUuid(recordId.toString());
-        final rpcRes = await _supabase.rpc(
+        final rpcRes = await RpcRetryHelper.executeIdempotentRpc(
+          _supabase,
           'create_customer_order',
           params: {'p_items': rpcItems, 'p_client_request_id': reqId},
         );
@@ -601,7 +603,11 @@ class SyncService {
             rpcParams[key] = _resolveOfflineUuid(val);
           }
         }
-        final rpcRes = await _supabase.rpc(rpcName, params: rpcParams);
+        final rpcRes = await RpcRetryHelper.executeIdempotentRpc(
+          _supabase,
+          rpcName,
+          params: rpcParams,
+        );
         if (rpcRes is Map<String, dynamic>) {
           return rpcRes;
         }

@@ -12,6 +12,7 @@ import 'notification_service.dart';
 import 'sync_service.dart';
 import 'local_storage_service.dart';
 import 'cash_register_service.dart';
+import 'rpc_retry_helper.dart';
 import '../utils/constants.dart';
 
 List<Order> _parseOrders(List<dynamic> list) {
@@ -1064,15 +1065,15 @@ class OrderService {
 
     if (connected) {
       try {
-        final dynamic response = await _client
-            .rpc(
-              'create_customer_order',
-              params: {
-                'p_items': rpcItems,
-                'p_client_request_id': clientRequestId,
-              },
-            )
-            .timeout(const Duration(seconds: 15));
+        final dynamic response = await RpcRetryHelper.executeIdempotentRpc(
+          _client,
+          'create_customer_order',
+          params: {
+            'p_items': rpcItems,
+            'p_client_request_id': clientRequestId,
+          },
+          timeout: const Duration(seconds: 15),
+        );
 
         if (response is Map) {
           final orderMap = Map<String, dynamic>.from(response);

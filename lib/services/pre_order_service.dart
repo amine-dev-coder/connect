@@ -11,6 +11,7 @@ import 'database_service.dart';
 import 'connectivity_service.dart';
 import 'driver_permission_service.dart';
 import 'product_service.dart';
+import 'rpc_retry_helper.dart';
 import 'storage_service.dart';
 import 'sync_service.dart';
 
@@ -261,14 +262,21 @@ class PreOrderService {
       );
     }
 
-    final dynamic res = await _supabase.rpc('convert_pre_order_atomic', params: {
-      'p_pre_order_id': preOrderId,
-      'p_amount_paid': _round2(amountPaid < 0 ? 0.0 : amountPaid),
-      'p_payment_method': paymentMethod,
-      'p_register_id': registerId,
-      'p_notes': notes,
-      'p_allow_refused_or_cancelled': allowRefusedOrCancelled,
-    }).timeout(const Duration(seconds: 15));
+    final clientRequestId = const Uuid().v4();
+    final dynamic res = await RpcRetryHelper.executeIdempotentRpc(
+      _supabase,
+      'convert_pre_order_atomic',
+      params: {
+        'p_pre_order_id': preOrderId,
+        'p_amount_paid': _round2(amountPaid < 0 ? 0.0 : amountPaid),
+        'p_payment_method': paymentMethod,
+        'p_register_id': registerId,
+        'p_notes': notes,
+        'p_allow_refused_or_cancelled': allowRefusedOrCancelled,
+        'p_client_request_id': clientRequestId,
+      },
+      timeout: const Duration(seconds: 15),
+    );
 
     if (res is! Map) {
       throw Exception('Réponse invalide lors de la conversion serveur.');

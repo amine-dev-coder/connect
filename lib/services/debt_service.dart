@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:uuid/uuid.dart';
 import '../models/enums.dart';
 import '../models/profile.dart';
 import '../utils/constants.dart';
 import 'connectivity_service.dart';
 import 'database_service.dart';
 import 'persistent_cache_service.dart';
+import 'rpc_retry_helper.dart';
 
 String cleanDebtPartyName(String? raw) {
   if (raw == null) return '';
@@ -614,7 +616,13 @@ class DebtService {
       throw Exception('Session expirée : veuillez vous reconnecter.');
     }
 
-    final response = await _supabase.rpc(
+    final effectiveRequestId =
+        (clientRequestId != null && clientRequestId.trim().isNotEmpty)
+        ? clientRequestId.trim()
+        : const Uuid().v4();
+
+    final response = await RpcRetryHelper.executeIdempotentRpc(
+      _supabase,
       'process_payment_allocation',
       params: {
         'p_party_id': partyId,
@@ -626,8 +634,7 @@ class DebtService {
         'p_driver_id': actorId,
         if (registerId != null && registerId.isNotEmpty)
           'p_register_id': registerId,
-        if (clientRequestId != null && clientRequestId.isNotEmpty)
-          'p_client_request_id': clientRequestId,
+        'p_client_request_id': effectiveRequestId,
       },
     );
 
@@ -710,8 +717,10 @@ class DebtService {
     final rpcName = partyType == 'supplier'
         ? 'execute_supplier_exclusive_payment'
         : 'execute_exclusive_payment';
+    final effectiveRequestId = const Uuid().v4();
 
-    final response = await _supabase.rpc(
+    final response = await RpcRetryHelper.executeIdempotentRpc(
+      _supabase,
       rpcName,
       params: {
         'p_transaction_id': transactionId,
@@ -721,6 +730,7 @@ class DebtService {
         'p_reason': reason.trim().isEmpty ? 'Paiement exclusif' : reason.trim(),
         if (registerId != null && registerId.isNotEmpty)
           'p_register_id': registerId,
+        'p_client_request_id': effectiveRequestId,
       },
     );
 
