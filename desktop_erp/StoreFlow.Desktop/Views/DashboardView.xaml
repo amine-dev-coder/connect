@@ -78,11 +78,14 @@
         </Style>
     </UserControl.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="26,22,26,32">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
 
-            <!-- ==================== 1. EXECUTIVE SLATE HEADER & TOOLBAR ==================== -->
-            <Border CornerRadius="14" Padding="20,16" Margin="0,0,0,14">
+        <!-- ==================== 1. STICKY EXECUTIVE SLATE HEADER & TOOLBAR ==================== -->
+        <Border Grid.Row="0" CornerRadius="14" Padding="20,16" Margin="26,22,26,14">
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
                         <GradientStop Color="#0F172A" Offset="0"/>
@@ -215,9 +218,12 @@
                         </Button>
                     </StackPanel>
                 </DockPanel>
-            </Border>
+        </Border>
 
-            <!-- ==================== 2. ERROR BANNER ==================== -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="26,0,26,32">
+
+                <!-- ==================== 2. ERROR BANNER ==================== -->
             <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1" CornerRadius="10" Padding="14,10" Margin="0,0,0,14"
                     Visibility="{Binding HasErrorMessage, Converter={StaticResource BooleanToVisibilityConverter}}">
                 <DockPanel LastChildFill="True">
@@ -263,6 +269,19 @@
                                     <TextBlock Text="🛍️ " FontSize="12" VerticalAlignment="Center"/>
                                     <TextBlock Text="{Binding PipelineAlertsLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#075985" VerticalAlignment="Center"/>
                                     <TextBlock Text=" →" FontSize="12" FontWeight="Bold" Foreground="#0284C7" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Border>
+                        </Button>
+
+                        <!-- Open Supplier Bons de Commande Alert -->
+                        <Button Style="{StaticResource AlertPillButtonStyle}" Command="{Binding NavigateToBonsDeCommandeCommand}"
+                                Visibility="{Binding HasOpenBonsCommande, Converter={StaticResource BooleanToVisibilityConverter}}"
+                                ToolTip="Bons de commande fournisseurs ouverts en attente de réception">
+                            <Border Background="#FFF7ED" BorderBrush="#FDBA74" BorderThickness="1" CornerRadius="8" Padding="10,5">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="📋 " FontSize="12" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding OpenBonsCommandeLabel}" FontSize="12" FontWeight="SemiBold" Foreground="#9A3412" VerticalAlignment="Center"/>
+                                    <TextBlock Text=" →" FontSize="12" FontWeight="Bold" Foreground="#EA580C" VerticalAlignment="Center"/>
                                 </StackPanel>
                             </Border>
                         </Button>
@@ -435,11 +454,19 @@
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0">
+                        <DockPanel Grid.Row="0" LastChildFill="True">
                             <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="#EEF2FF" Margin="0,0,10,0">
                                 <TextBlock Text="🛒" FontSize="15" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
-                            <TextBlock Text="Volume des Achats" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center"/>
+                            <Border DockPanel.Dock="Right" Background="{Binding PurchasesReturnsBadgeBg}" CornerRadius="8" Padding="6,3" VerticalAlignment="Center"
+                                    ToolTip="Taux de retours fournisseurs sur achats bruts">
+                                <TextBlock Text="{Binding PurchasesReturnsBadgeText}" FontSize="10.5" FontWeight="Bold" Foreground="{Binding PurchasesReturnsBadgeFg}"/>
+                            </Border>
+                            <Border DockPanel.Dock="Right" Background="{Binding PurchasesSettledBadgeBg}" CornerRadius="8" Padding="6,3" Margin="0,0,4,0" VerticalAlignment="Center"
+                                    ToolTip="Part des achats nets réglés sur la période">
+                                <TextBlock Text="{Binding PurchasesSettledBadgeText}" FontSize="10.5" FontWeight="Bold" Foreground="{Binding PurchasesSettledBadgeFg}"/>
+                            </Border>
+                            <TextBlock Text="Volume des Achats" FontSize="13" FontWeight="SemiBold" Foreground="#475569" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
 
                         <Viewbox Grid.Row="1" StretchDirection="DownOnly" HorizontalAlignment="Left" MaxHeight="36" Margin="0,12,0,8">
@@ -580,8 +607,12 @@
                             <TextBlock Text="{Binding FormattedSupplierDebts}" FontSize="24" FontWeight="Bold" Foreground="#EA580C"/>
                         </Viewbox>
 
-                        <TextBlock Grid.Row="2" Text="{Binding SupplierDebtsSubtitle}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis"
-                                   ToolTip="{Binding SupplierDebtsSubtitle}"/>
+                        <DockPanel Grid.Row="2" LastChildFill="True">
+                            <Button DockPanel.Dock="Right" Content="Retards &gt; 30j →" Command="{Binding NavigateToDebtsCommand}" CommandParameter="supplier|overdue_30"
+                                    Background="Transparent" BorderThickness="0" Foreground="#4F46E5" FontSize="11" FontWeight="SemiBold" Cursor="Hand" Padding="0" Margin="6,0,0,0"/>
+                            <TextBlock Text="{Binding SupplierDebtsSubtitle}" FontSize="11" Foreground="#64748B" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                       ToolTip="{Binding SupplierDebtsTooltip}"/>
+                        </DockPanel>
                     </Grid>
                 </Border>
 
@@ -825,7 +856,7 @@
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- Top 5 Clients -->
+                <!-- Top 5 Clients / Top 5 Fournisseurs -->
                 <Border Grid.Column="0" Style="{StaticResource ChartPanelStyle}">
                     <Grid>
                         <Grid.RowDefinitions>
@@ -833,23 +864,54 @@
                             <RowDefinition Height="340"/>
                         </Grid.RowDefinitions>
 
-                        <DockPanel Grid.Row="0" Margin="0,0,0,12" LastChildFill="True">
-                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableWilayas}"
-                                                                    DefaultText="Wilayas"
-                                                                    Width="145"
-                                                                    Margin="0,0,8,0"
-                                                                    ApplyCommand="{Binding ApplyFiltersCommand}"/>
-                                <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableCommunes}"
-                                                                    DefaultText="Communes"
-                                                                    Width="150"
-                                                                    ApplyCommand="{Binding ApplyFiltersCommand}"/>
-                            </StackPanel>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="Top 5 Clients" FontSize="16" FontWeight="Bold" Foreground="#0F172A"/>
-                                <TextBlock Text="CA réalisé vs dette actuelle" FontSize="12" Foreground="#64748B" Margin="0,2,0,0"/>
-                            </StackPanel>
-                        </DockPanel>
+                        <StackPanel Grid.Row="0" Margin="0,0,0,12">
+                            <DockPanel LastChildFill="True">
+                                <Border DockPanel.Dock="Right" Background="#F1F5F9" CornerRadius="8" Padding="3" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button Content="Top 5 Clients" Padding="8,5" Command="{Binding ChangePartiesChartModeCommand}" CommandParameter="Clients">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPartiesClientsMode}" Value="True">
+                                                            <Setter Property="Background" Value="White"/>
+                                                            <Setter Property="Foreground" Value="#4F46E5"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                        <Button Content="Top 5 Fournisseurs" Padding="8,5" Command="{Binding ChangePartiesChartModeCommand}" CommandParameter="Suppliers">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource PillButtonStyle}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsPartiesSuppliersMode}" Value="True">
+                                                            <Setter Property="Background" Value="White"/>
+                                                            <Setter Property="Foreground" Value="#4F46E5"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="{Binding PartiesChartTitle}" FontSize="16" FontWeight="Bold" Foreground="#0F172A" VerticalAlignment="Center"/>
+                            </DockPanel>
+
+                            <DockPanel LastChildFill="True" Margin="0,6,0,0">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableWilayas}"
+                                                                        DefaultText="Wilayas"
+                                                                        Width="140"
+                                                                        Margin="0,0,8,0"
+                                                                        ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                                    <controls:ModernMultiSelectComboBox ItemsSource="{Binding AvailableCommunes}"
+                                                                        DefaultText="Communes"
+                                                                        Width="145"
+                                                                        ApplyCommand="{Binding ApplyFiltersCommand}"/>
+                                </StackPanel>
+                                <TextBlock Text="{Binding PartiesChartSubtitle}" FontSize="12" Foreground="#64748B" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                            </DockPanel>
+                        </StackPanel>
 
                         <lvc:CartesianChart Grid.Row="1"
                                             Background="Transparent"
@@ -858,7 +920,7 @@
                                             LegendPosition="Top"
                                             TooltipFindingStrategy="CompareOnlyY"/>
 
-                        <TextBlock Grid.Row="1" Text="Aucun client trouvé pour ces critères" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
+                        <TextBlock Grid.Row="1" Text="{Binding PartiesEmptyText}" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="{Binding ShowTopClientsEmpty, Converter={StaticResource BooleanToVisibilityConverter}}"/>
                     </Grid>
@@ -1051,7 +1113,7 @@
 
                         <!-- Summary Health Pills -->
                         <WrapPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
-                            <Button Command="{Binding NavigateToLowStockCommand}" CommandParameter="En stock (&gt; 0)"
+                            <Button Command="{Binding NavigateToLowStockCommand}" CommandParameter="Dormants (&gt; 90j)"
                                     Background="Transparent" BorderThickness="0" Cursor="Hand" Margin="0,0,8,4">
                                 <Border Background="#FEF3C7" BorderBrush="#FDE68A" BorderThickness="1" CornerRadius="8" Padding="10,5">
                                     <StackPanel Orientation="Horizontal">
@@ -1102,6 +1164,7 @@
                 </Border>
             </Grid>
 
-        </StackPanel>
-    </ScrollViewer>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

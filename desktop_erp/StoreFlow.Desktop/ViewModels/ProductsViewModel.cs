@@ -293,7 +293,8 @@ namespace StoreFlow.Desktop.ViewModels
             "En stock (normal > min)",
             "Stock faible (<= min)",
             "Ruptures & Négatifs (<= 0)",
-            "Déficits FIFO (< 0)"
+            "Déficits FIFO (< 0)",
+            "Dormants (> 90j)"
         };
 
         public List<string> SearchColumns { get; } = new()
@@ -469,6 +470,11 @@ namespace StoreFlow.Desktop.ViewModels
             _suppressFilter = true;
             try
             {
+                SelectedStatusFilter = "Produits actifs";
+                if (CategoryOptions.Count > 0) SelectedCategory = CategoryOptions[0];
+                SelectedBrand = "Toutes les marques";
+                SearchQuery = string.Empty;
+                SelectedSearchColumn = "Tous";
                 StockFilter = string.IsNullOrWhiteSpace(stockFilter) ? "Tous" : stockFilter;
                 CurrentPage = 1;
             }
